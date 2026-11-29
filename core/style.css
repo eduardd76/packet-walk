@@ -261,3 +261,15 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 #switches-status{min-height:1.2em;margin:0}
 #switches-apply{background:#1c483b;border-color:#5baf92;color:var(--mint)}
 @media(max-width:710px){.topo-id{flex-basis:100%}#switches{padding:12px}.twin-actions button{padding:7px 8px}}
+/* ---- Use cases in orange: their own colour, so they stand out from the mint packet path ---- */
+:root{--uc:#ff9f43;--uc-line:#8a5523;--uc-bg:#1d1913;--uc-active-bg:#3a2513}
+.uc-strip h2,#uc-count{color:var(--uc)}
+.uc-strip .uc{background:var(--uc-bg);border-color:var(--uc-line);border-left:3px solid var(--uc)}
+.uc-strip .uc .uc-group-name{color:#d08a4a}
+.uc-strip .uc::before{background:var(--uc)}
+.uc-strip .uc[aria-current=true]{background:var(--uc-active-bg);border-color:var(--uc);box-shadow:0 0 0 1px var(--uc),0 6px 18px #ff9f4322}
+.uc-strip .uc[aria-current=true] .uc-group-name,.uc-strip .uc[aria-current=true] .uc-n{color:var(--uc)}
+@media(hover:hover) and (pointer:fine){.uc-strip .uc:hover:not([aria-current=true]){background:#2a2014;border-color:var(--uc)}}
+.uc-strip .uc:focus-visible{outline:2px solid var(--uc);outline-offset:2px}
+.uc-active small{color:var(--uc)}
+.uc-active{border-left:3px solid var(--uc);padding-left:12px}
