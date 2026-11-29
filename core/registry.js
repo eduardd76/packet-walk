@@ -24,8 +24,81 @@ const PacketWalk = (() => {
     return {...row(leafIds, 9.6, .6, .1), ...row(spineIds, 6.6, 3.1, -2.9)};
   }
 
+  // ---- Use-case kit: the generic half of a pack's useCases API ----
+  // A pack supplies what is technology-specific (schema, typeLabels, packs, resolveFlow, available,
+  // entitiesFor); the kit adds find, label, applyValues (mapping form → config), and resolve
+  // ({type.id.key} and {topLevelKey} placeholders in verify commands).
+  function useCaseKit(spec) {
+    const {schema,typeLabels,resolveFlow}=spec;
+    const find=(cfg,type,id)=>cfg[type]?.find((item)=>item.id===id);
+    const label=(preset,cfg)=>{
+      const flow=resolveFlow(preset,cfg);
+      return preset.label.replace("{port}",flow.dstPort).replace("{protocol}",flow.protocol);
+    };
+    // Turn form text back into config values. Throws with a message that names the entity and field.
+    function coerce(field,raw,where) {
+      const text=typeof raw==="string"?raw.trim():raw;
+      if (field.type==="bool") return Boolean(raw);
+      if (field.optional&&text==="") return undefined;
+      if (field.type==="int") {
+        if (!/^\d+$/.test(text)) throw new Error(where+" · "+field.label+" needs a whole number.");
+        return Number(text);
+      }
+      if (field.type==="list") {
+        const parts=text.split(/[\s,]+/).filter(Boolean);
+        if (!parts.length) throw new Error(where+" · "+field.label+" needs at least one entry.");
+        return parts;
+      }
+      if (field.type==="ports") {
+        const parts=text.split(/[\s,]+/).filter(Boolean);
+        if (!parts.length||parts.some((p)=>!/^\d+$/.test(p))) throw new Error(where+" · "+field.label+" needs port numbers separated by commas.");
+        return parts.map(Number);
+      }
+      return text;
+    }
+    // values: [{type,id,key,raw}]. Returns a new config; the caller validates it.
+    function applyValues(cfg,values) {
+      const next=JSON.parse(JSON.stringify(cfg));
+      for (const {type,id,key,raw} of values) {
+        const item=find(next,type,id), field=schema[type]?.find((f)=>f.key===key);
+        if (!item||!field) throw new Error("Unknown field "+type+"/"+id+"/"+key+".");
+        const value=coerce(field,raw,typeLabels[type]+" "+(item.name||id));
+        if (value===undefined) delete item[key]; else item[key]=value;
+      }
+      return next;
+    }
+    function resolve(template,cfg) {
+      return template.replace(/\{([^}]+)\}/g,(match,path)=>{
+        const [type,id,key]=path.split(".");
+        const value=id===undefined?cfg[type]:find(cfg,type,id)?.[key];
+        return value===undefined||typeof value==="object"?match:String(value);
+      });
+    }
+    return {find,label,applyValues,resolve,...spec};
+  }
+
+  // ---- Small IPv4/MAC helpers shared by packs ----
+  const net = {
+    ipNumber(value) {
+      if (typeof value!=="string"||!/^\d{1,3}(\.\d{1,3}){3}$/.test(value)) return null;
+      const parts=value.split(".").map(Number);
+      return parts.every((p)=>p<=255)?parts.reduce((a,b)=>a*256+b,0):null;
+    },
+    // "192.168.10.1/24" → {ip, length, size, network}; null if malformed.
+    parsePrefix(text) {
+      const [address,len]=String(text).split("/"), ip=net.ipNumber(address), length=Number(len);
+      if (ip===null||!/^\d{1,2}$/.test(len??"")||length>32) return null;
+      const size=2**(32-length);
+      return {ip,length,size,network:Math.floor(ip/size)*size};
+    },
+    inPrefix: (prefix,ip) => Math.floor(ip/prefix.size)*prefix.size===prefix.network,
+    isMac: (value) => typeof value==="string"&&/^[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}$/i.test(value),
+  };
+
   return {
     registerTech,
+    useCaseKit,
+    net,
     tech: (id) => techs.get(id),
     techs: () => [...techs.values()],
     layout: {clos},

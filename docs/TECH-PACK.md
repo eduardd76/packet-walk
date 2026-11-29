@@ -2,7 +2,7 @@
 
 A technology pack teaches one forwarding technology: Cisco ACI today, and later VXLAN EVPN, OSPF, a firewall, and so on. The core draws the 3D scene, runs the timeline, and shows the inspector and switch commands. The pack decides **what happens to the packet, and why**.
 
-`tech/aci/` is the reference pack. Read it next to this page.
+`tech/evpn/` is the smallest complete pack, and `tech/aci/` the largest. Read one next to this page.
 
 ## Files
 
@@ -42,8 +42,9 @@ Why classic scripts and not ES modules: `index.html` must work when it is opened
     sample,                           // demo config object
     validate(cfg),                    // throw Error(readable message), or return an index
     trace(cfg, index, flow),          // return a run (below)
-    useCases,                         // {packs, schema, typeLabels, available, resolveFlow, label,
-                                      //  entitiesFor, applyValues, resolve, find}; see tech/aci/packs.js
+    useCases,                         // Core.useCaseKit({schema, typeLabels, packs, available,
+                                      //   resolveFlow, entitiesFor}) adds find, label, applyValues,
+                                      //   resolve; see tech/evpn/packs.js
     legacyStorageKey,                 // optional: read saved configs from an older key once
     ui: { ... },                      // optional hooks, below
   });
@@ -104,7 +105,7 @@ Step IDs with roles in the scene and app:
 | `policy` | Drawn red when `outcome` is `deny`; the outcome reads "Dropped on …" |
 | `stop` | Ends the run without delivery |
 
-Use `PacketWalk.layout.clos(leafIds, spineIds)` for leaf/spine positions, or set `xyz` yourself. The scene fits whatever you return.
+Use `PacketWalk.layout.clos(leafIds, spineIds)` for leaf/spine positions, or set `xyz` yourself. The scene fits whatever you return. `PacketWalk.net` has IPv4 and MAC helpers (`ipNumber`, `parsePrefix`, `inPrefix`, `isMac`).
 
 ## Tests you get for free
 

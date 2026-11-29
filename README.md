@@ -8,7 +8,12 @@ Packet Walk is an open-source, explainable forwarding simulator. It animates a p
 
 It complements emulators such as EVE-NG, GNS3, and containerlab rather than replacing them. Emulators run vendor images and show *what* a device does. Packet Walk models the forwarding logic and shows *why*. It needs no images or licences, and it runs offline in a browser.
 
-**First technology: Cisco ACI.** A leaf-spine pod (two leaves and two spines in the sample, up to 8 leaves and 4 spines) with routing, bridging, endpoint learning and the spine proxy, ARP and BUM flooding, L3Out, and contract direction (vzAny, preferred group, reverse filter ports). More technologies plug in as packs: see [docs/TECH-PACK.md](docs/TECH-PACK.md) to write one, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, and [CONTRIBUTING.md](CONTRIBUTING.md) for the accuracy rules.
+**Technologies** (pick one in the header, or open `?tech=aci` / `?tech=evpn`):
+
+- **Cisco ACI.** A leaf-spine pod (two leaves and two spines in the sample, up to 8 leaves and 4 spines) with routing, bridging, endpoint learning and the spine proxy, ARP and BUM flooding, L3Out, and contract direction (vzAny, preferred group, reverse filter ports).
+- **VXLAN BGP EVPN** (NX-OS style). L2VNI bridging with Type-2 MAC routes, symmetric IRB through the L3VNI, the distributed anycast gateway, ARP suppression, BUM by ingress replication or multicast, and glean for silent hosts. See [VXLAN EVPN](#vxlan-evpn) below.
+
+More technologies plug in as packs: see [docs/TECH-PACK.md](docs/TECH-PACK.md) to write one, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, and [CONTRIBUTING.md](CONTRIBUTING.md) for the accuracy rules.
 
 **Try it in your browser:** https://eduardd76.github.io/packet-walk/
 
@@ -93,6 +98,25 @@ The four "inside" rows never leave the leaf: they have no VXLAN encapsulation, s
 
 **Flooding and ARP.** Each BD can set `unknownUnicast` (`"proxy"`, the default, or `"flood"`), `arpFlooding` (default `false`), and `gipo`, the BD's multicast group from APIC. All three are optional. Flooded traffic gets local copies on the ingress leaf and one fabric copy to the GIPo, which the spines replicate to every leaf where the BD is deployed. ARP is allowed by the implicit ARP rule, never by contracts. Routed traffic is never flooded. The twin assumes the spine COOP database knows every endpoint, so it does not show glean. It does not model IP multicast.
 
+## VXLAN EVPN
+
+Pick **VXLAN EVPN** in the header (or open `?tech=evpn`). The sample is fabric DC1: two leaves (VTEPs 10.0.0.1 and 10.0.0.2), two spines, VRF TENANT1 with L3VNI 50001, and two L2VNIs. VNI 10010 (Web, VLAN 10) uses ingress replication with ARP suppression on. VNI 10020 (App, VLAN 20) uses multicast group 239.1.1.20 with ARP suppression off.
+
+| Source → destination | Input | Expected result in the sample |
+| --- | --- | --- |
+| Web-1 → Web-2 | TCP/443 | Bridged with L2VNI 10010; Leaf-1 knows Web-2's MAC from a Type-2 route (nve1 → 10.0.0.2) |
+| Web-1 → Web-2 | TCP/443, destination not learned | Unknown unicast, flooded by ingress replication to the Type-3 flood list |
+| Web-1 → Web-3 | TCP/443 | Bridged inside Leaf-1 |
+| Web-1 → App-1 | TCP/8080 | Symmetric IRB: routed into L3VNI 50001 with Leaf-2's router MAC, routed again on Leaf-2 |
+| Web-1 → App-1 | TCP/8080, Spine-1 unavailable | Uses Spine-2 |
+| Web-1 → App-2 | TCP/8080 | Routed between VLANs inside Leaf-1 |
+| Web-1 → Web-2 | ARP request | Answered by Leaf-1 from its ARP suppression cache; nothing crosses the fabric |
+| App-2 → App-1 | ARP request | Suppression off: flooded to group 239.1.1.20, replicated by the spine |
+| Web-1 → App-1 | ARP request | Off-subnet: Web-1 ARPs for its gateway and the anycast gateway answers |
+| Web-1 → App-1 | TCP/8080, destination not learned | Silent host: only the subnet route, so Leaf-1 gleans and drops the first packet |
+
+There is no policy step: standard VXLAN carries only the VNI, with no group tag like ACI's pcTag. The pack's **Model scope** panel lists what is simplified.
+
 ## Files and scope
 
 | Path | Responsibility |
@@ -105,6 +129,7 @@ The four "inside" rows never leave the leaf: they have no VXLAN encapsulation, s
 | `tech/aci/config.js`, `tech/aci/sample-fabric.json` | ACI validation and sample fabric |
 | `tech/aci/packs.js` | ACI use cases: traces, the objects they need, and verify commands |
 | `tech/aci/pack.js` | Registers ACI with the core |
+| `tech/evpn/` | The VXLAN EVPN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, `trace.test.js` |
 
 The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing, bridging, and the contract behaviour described above. The editor reads the simulator's JSON format. The app has no APIC connector and makes no changes to lab switches. Compare a modelled flow with your own APIC and leaf evidence when testing real traffic.
 
@@ -114,7 +139,7 @@ The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing
 node --test
 ```
 
-Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
+Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` encodes the EVPN table, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
 
 ## License
 

@@ -5,6 +5,7 @@
 const TwinPacks = (() => {
   const Lab = typeof AciLab!=="undefined" ? AciLab : require("./model.js");
   const Config = typeof TwinConfig!=="undefined" ? TwinConfig : require("./config.js");
+  const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   // Editable fields per entity type. IDs are never editable, so presets keep working on a mapped config.
   const schema = {
     endpoints:[{key:"name",label:"Name",type:"text"},{key:"leaf",label:"Leaf",type:"ref",of:"leaves"},{key:"ip",label:"IPv4 address",type:"text"},
@@ -153,11 +154,6 @@ const TwinPacks = (() => {
     const {source,destination,permit,avoid,portFrom,replyTo}=preset.flow, contract=permit??portFrom??avoid??replyTo;
     return source!==destination&&side(source,preset,cfg)&&side(destination,preset,cfg)&&(!contract||Boolean(find(cfg,"contracts",contract)));
   };
-  const label = (preset,cfg) => {
-    const flow=resolveFlow(preset,cfg);
-    return preset.label.replace("{port}",flow.dstPort).replace("{protocol}",flow.protocol);
-  };
-
   // The config a pack needs, derived from its presets: endpoints → EPGs → BDs → VRFs, the contracts
   // between those EPGs, and both leaves. Deriving it keeps the form right when a learner remaps things.
   function entitiesFor(pack,cfg) {
@@ -186,51 +182,8 @@ const TwinPacks = (() => {
     return [...list,...cfg.leaves.map(({id})=>({type:"leaves",id}))];
   }
 
-  // Turn form text back into config values. Throws with a message that names the entity and field.
-  function coerce(field,raw,where) {
-    const text=typeof raw==="string"?raw.trim():raw;
-    if (field.type==="bool") return Boolean(raw);
-    if (field.optional&&text==="") return undefined;
-    if (field.type==="int") {
-      if (!/^\d+$/.test(text)) throw new Error(where+" · "+field.label+" needs a whole number.");
-      return Number(text);
-    }
-    if (field.type==="list") {
-      const parts=text.split(/[\s,]+/).filter(Boolean);
-      if (!parts.length) throw new Error(where+" · "+field.label+" needs at least one entry.");
-      return parts;
-    }
-    if (field.type==="ports") {
-      const parts=text.split(/[\s,]+/).filter(Boolean);
-      if (!parts.length||parts.some((p)=>!/^\d+$/.test(p))) throw new Error(where+" · "+field.label+" needs port numbers separated by commas.");
-      return parts.map(Number);
-    }
-    return text;
-  }
-
-  // values: [{type,id,key,raw}]. Returns a new config; the caller validates it with TwinConfig.validate.
-  function applyValues(cfg,values) {
-    const next=JSON.parse(JSON.stringify(cfg));
-    for (const {type,id,key,raw} of values) {
-      const item=find(next,type,id), field=schema[type]?.find((f)=>f.key===key);
-      if (!item||!field) throw new Error("Unknown field "+type+"/"+id+"/"+key+".");
-      const value=coerce(field,raw,typeLabels[type]+" "+(item.name||id));
-      if (value===undefined) delete item[key]; else item[key]=value;
-    }
-    return next;
-  }
-
-  // Fill {type.id.key} placeholders (and {tenant}) from the active config, so commands use the learner's values.
-  function resolve(template,cfg) {
-    return template.replace(/\{([^}]+)\}/g,(match,path)=>{
-      if (path==="tenant") return cfg.tenant;
-      const [type,id,key]=path.split(".");
-      const value=find(cfg,type,id)?.[key];
-      return value===undefined?match:String(value);
-    });
-  }
-
-  return {schema,typeLabels,packs,available,resolveFlow,outsideAddress,label,entitiesFor,applyValues,resolve,find};
+  // find, label, applyValues and resolve come from the core kit.
+  return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,outsideAddress,entitiesFor});
 })();
 
 if (typeof module!=="undefined") module.exports=TwinPacks;

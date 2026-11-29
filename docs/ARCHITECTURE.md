@@ -5,12 +5,13 @@
 ```
 index.html          loads core/registry.js, each tech pack, then core/scene.js and core/app.js
 core/
-  registry.js       PacketWalk global: registerTech(), tech(id), techs(), layout.clos()
+  registry.js       PacketWalk global: registerTech(), tech(id), techs(), layout.clos(), useCaseKit(), net
   scene.js          3D canvas projection; draws any run from its nodes, links, and steps
   app.js            state, timeline, inspector, CLI box, use cases, mapping form, editor, storage
   style.css
   contract.test.js  checks every registered pack's runs against the scene contract
 tech/aci/           the Cisco ACI pack (model, config, use cases, golden traces, pack.js)
+tech/evpn/          the VXLAN BGP EVPN pack, same structure
 docs/               ARCHITECTURE.md (this file), TECH-PACK.md (how to write a pack)
 ```
 
@@ -49,7 +50,7 @@ Today's `checkFor()` in `tech/aci/model.js` is the first such table: ACI on NX-O
 
 1. **Publish the ACI twin as it is.** ✅
 2. **Extract the core.** ✅ `core/` and `tech/aci/`, a pack registry, a contract test for every pack, and a free topology (ACI now takes 1–8 leaves and 1–4 spines with any IDs, laid out automatically).
-3. **Second technology: VXLAN BGP EVPN.** It is close to ACI (VNIs, VTEPs, anycast gateway) but uses BGP EVPN route types 2 and 5 instead of COOP and the spine proxy. If the core is right, the second pack needs no scene changes.
+3. **Second technology: VXLAN BGP EVPN.** ✅ `tech/evpn/`: L2VNI bridging, symmetric IRB, anycast gateway, ARP suppression, ingress replication and multicast BUM, glean. It needed no changes to `core/scene.js` or `core/app.js`. The core gained only shared helpers (`useCaseKit`, `net`). Next for EVPN: Type-5 prefix routes and a border leaf.
 4. **Second vendor for the same technology** (for example EVPN on Arista EOS). This proves the vendor layer is separate from the semantics.
 5. **Topology import** from containerlab (and EVE-NG/GNS3 exports), so an emulated lab can be explained step by step.
 6. **Community packs**, each with its golden traces and sources (see CONTRIBUTING.md).
