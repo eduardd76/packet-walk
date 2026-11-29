@@ -2,15 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Packet Walk</title><link rel="stylesheet" href="core/style.css?v=17">
+<title>Packet Walk</title><link rel="stylesheet" href="core/style.css?v=19">
 <!-- Load order: core registry, then each technology pack (its modules, then pack.js), then the core scene and app. -->
-<script defer src="core/registry.js?v=17"></script>
-<script defer src="tech/aci/config.js?v=17"></script><script defer src="tech/aci/model.js?v=17"></script><script defer src="tech/aci/packs.js?v=17"></script><script defer src="tech/aci/pack.js?v=17"></script>
-<script defer src="tech/evpn/config.js?v=17"></script><script defer src="tech/evpn/model.js?v=17"></script><script defer src="tech/evpn/packs.js?v=17"></script><script defer src="tech/evpn/pack.js?v=17"></script>
-<script defer src="core/scene.js?v=17"></script><script defer src="core/app.js?v=17"></script>
+<script defer src="core/registry.js?v=19"></script>
+<script defer src="tech/aci/config.js?v=19"></script><script defer src="tech/aci/model.js?v=19"></script><script defer src="tech/aci/packs.js?v=19"></script><script defer src="tech/aci/pack.js?v=19"></script>
+<script defer src="tech/evpn/config.js?v=19"></script><script defer src="tech/evpn/model.js?v=19"></script><script defer src="tech/evpn/packs.js?v=19"></script><script defer src="tech/evpn/pack.js?v=19"></script>
+<script defer src="core/scene.js?v=19"></script><script defer src="core/app.js?v=19"></script>
 </head>
 <body>
-<header class="top"><div class="brand"><strong>Packet Walk</strong><span>/</span><span id="tech-name"></span></div><label class="tech-picker" id="tech-picker" hidden>Technology<select id="tech"></select></label></header>
+<header class="top"><div class="brand"><strong>Packet Walk</strong><span>/</span><span id="tech-name"></span></div><label class="tech-picker" id="tech-picker" hidden><span class="tp-label">Technology</span><select id="tech"></select></label></header>
 <main>
 <section class="twin-bar" aria-label="Fabric configuration">
 <h1 id="title"></h1>
@@ -26,22 +26,29 @@
 <section class="viewport" aria-label="3D ACI fabric">
 <div class="viewtop"><div><span class="status-dot"></span><span id="view-label">SINGLE-POD FABRIC</span></div><div class="viewtools"><button id="cli-toggle" aria-pressed="true" aria-label="Show switch commands" title="Show the switch command for each step">&gt;_</button><button id="reset-view" aria-label="Reset camera">⌂</button></div></div>
 <canvas id="scene" aria-label="3D fabric with open leaf chassis containing clickable forwarding constructs"></canvas>
-<div class="cli" id="cli" aria-live="polite"><div class="cli-head"><span>CHECK IT ON</span><strong id="cli-on"></strong><button id="cli-copy" type="button">Copy</button></div><code id="cli-cmd"></code><p id="cli-why"></p></div>
 <div class="viewbottom"><div class="legend"><span><i></i>Packet path</span></div><span class="orbit-hint">Drag to orbit · Select a block</span></div>
 </section>
+<div class="cli" id="cli" aria-live="polite"><div class="cli-head"><span>CHECK IT ON</span><strong id="cli-on"></strong><button id="cli-copy" type="button">Copy</button></div><code id="cli-cmd"></code><p id="cli-why"></p></div>
 <section class="transport" aria-label="Walkthrough timeline">
 <div class="transport-row"><div class="controls"><button id="play" class="play">▷ Play</button><button id="previous" aria-label="Previous step">‹</button><button id="next" aria-label="Next step">›</button><button id="restart" aria-label="Restart walkthrough">↺</button></div></div>
 <div class="stages" id="stages" aria-label="Jump to step"></div>
 </section>
 </div>
 <aside class="sidebar">
-<section class="trace-panel" aria-label="Choose a use case and trace traffic">
-<div id="examples" class="pack">
-<label class="pack-picker">Use case<select id="pack"></select></label>
+<section class="trace-panel" aria-label="Use cases and traces">
+<div class="uc-head">
+<h2 class="small-heading" id="uc-heading">USE CASES <span id="uc-count"></span></h2>
+<button id="uc-toggle" class="uc-toggle" type="button" aria-expanded="false" aria-controls="uc-list"><span class="uc-toggle-text"><strong id="uc-current"></strong><small id="uc-where"></small></span><span class="uc-chev" aria-hidden="true">▾</span></button>
+</div>
+<nav class="uc-scroll" aria-labelledby="uc-heading"><div id="uc-list" class="uc-list" data-collapsed="true"></div></nav>
+<!-- renderPack() moves this body under the active use case -->
+<div id="examples" class="pack uc-body">
 <p id="pack-summary" class="pack-summary"></p>
-<div id="pack-presets" class="scenario-group" role="group" aria-label="Traces for this use case"></div>
-<div class="pack-actions"><button id="map-pack" type="button">Map to your lab…</button></div>
-<details id="pack-verify" class="pack-verify"><summary>Verify on your switches</summary><ul id="pack-commands"></ul></details>
+<button id="pack-more" class="pack-more" type="button" aria-expanded="false" aria-controls="pack-summary">More</button>
+<div class="small-heading trace-head">TRACES</div>
+<div id="pack-presets" class="scenario-group trace-list" role="group" aria-label="Traces for this use case"></div>
+<div class="pack-actions"><button id="map-pack" type="button">⇄ Map to your lab…</button></div>
+<details id="pack-verify" class="pack-verify"><summary>Verify on switches</summary><ul id="pack-commands"></ul></details>
 </div>
 <details class="custom-trace"><summary>Custom trace</summary>
 <form id="flow" class="flow-form">

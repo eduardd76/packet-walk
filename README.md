@@ -36,7 +36,7 @@ Open http://127.0.0.1:8000/. Python only serves static files. Press Ctrl+C in th
 
 **Quick way: one use case at a time.**
 
-1. Pick a **Use case** in the right column, for example *Routing between leaves* or *ARP*.
+1. Pick a use case from the **Use cases** list in the right column, for example *Routing between leaves* or *ARP*. Each trace in it shows its expected outcome (delivered, dropped, no path) before you run it.
 2. Click **Map to your lab…**. The form lists only the objects that use case needs: its endpoints, EPGs, BDs, VRF, contracts, and the two leaves. Replace the sample names, IPs, MACs, interfaces, VLANs, VNIDs, pcTags, and contract ports with your own.
 3. Click **Validate and trace**. The traces for the use case run on your values. Their ports follow your contracts: *Permit* uses the contract's first port, and *Deny* picks a port the contract does not allow.
 4. Open **Verify on your switches** for leaf CLI and APIC commands, filled in with your addresses and VNIDs.
