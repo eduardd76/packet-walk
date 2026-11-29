@@ -120,6 +120,8 @@ function selectFlow(flow, example=null) {
     button.addEventListener("click",()=>jump(i));
     return button;
   }));
+  // The devices on the path change with each trace, and so do the focus buttons.
+  renderFocusTargets();
   jump(0);
 }
 
@@ -162,34 +164,51 @@ function updateConfiguration(cfg,validated) {
   fillSelect("destination",choices,destination);
   $("unavailable-field").hidden=!ui.failable;
   if (ui.failable) fillSelect("unavailable",[["","None"],...ui.failable.choices(cfg)]);
-  renderFocusTargets(cfg);
   renderPack();
   selectFlow({source,destination,protocol:prev?.protocol??"TCP",traffic:prev?.traffic,externalIp:prev?.externalIp,
     ...Object.fromEntries((ui.options??[]).map(({key})=>[key,prev?.[key]])),dstPort:
     Number.isInteger(prev?.dstPort)&&prev.dstPort>=1&&prev.dstPort<=65535?prev.dstPort:8443});
-  const currentFocus=document.querySelector("[data-focus][aria-pressed=true]")?.dataset.focus??"fabric";
-  focusCamera(currentFocus);
 }
 
-// Camera focus buttons: the whole view, then one per device the pack offers (leaves, for ACI).
-function renderFocusTargets(cfg) {
-  const current=document.querySelector("[data-focus][aria-pressed=true]")?.dataset.focus;
-  const targets=[["fabric","Full fabric"],...(ui.focusTargets?.(cfg)??[])];
-  $("view-switch").replaceChildren(...targets.map(([id,name])=>{
+// Camera focus: "Full fabric", then one button per device the pack offers (leaves). With more than four,
+// only the devices on the packet's path (drawn open) get buttons; the rest are in a compact select.
+let focusTarget="fabric";
+function renderFocusTargets() {
+  const targets=ui.focusTargets?.(configuration)??[];
+  const many=targets.length>4, onPath=([id])=>run.nodes[id]&&!run.nodes[id].compact;
+  const shown=many?targets.filter(onPath):targets, rest=many?targets.filter((t)=>!onPath(t)):[];
+  const buttons=[["fabric","Full fabric"],...shown].map(([id,name])=>{
     const button=document.createElement("button");
+    button.type="button";
     button.dataset.focus=id;
     button.textContent=name;
-    button.setAttribute("aria-pressed",String(id===(targets.some(([t])=>t===current)?current:"fabric")));
     button.addEventListener("click",()=>focusCamera(id));
     return button;
-  }));
+  });
+  const extra=[];
+  if (rest.length) {
+    const select=document.createElement("select");
+    select.id="focus-other";
+    select.setAttribute("aria-label","Focus another device, not on this path");
+    select.append(new Option("+"+rest.length+" more…",""),...rest.map(([id,name])=>new Option(name,id)));
+    select.addEventListener("change",()=>focusCamera(select.value||"fabric"));
+    extra.push(select);
+  }
+  $("view-switch").replaceChildren(...buttons,...extra);
+  // Keep the focus across traces unless that device is no longer on the path.
+  focusCamera(run.nodes[focusTarget]&&!run.nodes[focusTarget].compact&&targets.some(([id])=>id===focusTarget)?focusTarget:"fabric");
 }
 
 function focusCamera(target) {
-  scene.focus(target);
-  $("view-label").textContent=target==="fabric"?ui.viewLabel??"FABRIC":run.nodes[target].label.toUpperCase()+" · CHASSIS";
+  focusTarget=run.nodes[target]?target:"fabric";
+  scene.focus(focusTarget);
+  const node=run.nodes[focusTarget];
+  $("view-label").textContent=focusTarget==="fabric"?ui.viewLabel??"FABRIC":
+    node.label.toUpperCase()+(node.compact?" · NOT ON THIS PATH":" · CHASSIS");
   document.querySelectorAll("[data-focus]").forEach((item)=>
-    item.setAttribute("aria-pressed",String(item.dataset.focus===target)));
+    item.setAttribute("aria-pressed",String(item.dataset.focus===focusTarget)));
+  const other=$("focus-other");
+  if (other) { other.value=[...other.options].some((o)=>o.value===focusTarget)?focusTarget:""; other.dataset.active=String(other.value!==""); }
 }
 
 $("flow").addEventListener("submit",(event)=>{
@@ -392,6 +411,208 @@ $("play").onclick=()=>{
   lastTime=performance.now();
   paintInspector();
 };
+
+// ---- Switches: add, rename and remove leaves and spines, choose the links, import from the environment ----
+// Everything technology-specific comes from ui.topology: leaf fields, defaults for a new switch, which
+// config items point at a leaf, and the importers. The dialog edits a draft; Apply validates it with the pack.
+const topo=ui.topology, Topology=PacketWalk.topology;
+let draft, moves={};
+const copyTopo=(cfg)=>({leaves:cfg.leaves.map((l)=>({...l})),spines:cfg.spines.map((s)=>({...s})),links:cfg.links.map(([a,b])=>[a,b])});
+const draftCfg=()=>({...configuration,...draft});
+const topoStatus=(text)=>{ $("switches-status").textContent=text; };
+const needs={ipv4:(v)=>PacketWalk.net.ipNumber(v)===null?"an IPv4 address such as 10.0.0.1":"",
+  mac:(v)=>PacketWalk.net.isMac(v)?"":"a MAC address like 5254.0001.0001",text:(v)=>v.trim()?"":"a value"};
+const fieldsOf=(kind)=>[{key:"name",label:"Name",type:"text"},...(kind==="leaves"?topo.leafFields:[])];
+const linked=(leaf,spine)=>draft.links.some(([a,b])=>a===leaf&&b===spine);
+
+function topoRow(item,kind) {
+  const row=document.createElement("div"), id=document.createElement("code"), remove=document.createElement("button");
+  row.className="topo-row";
+  id.className="topo-id";
+  id.textContent=item.id;
+  id.title="ID: endpoints, links and use cases refer to it";
+  const inputs=fieldsOf(kind).map((field)=>{
+    const label=document.createElement("label"), input=document.createElement("input");
+    input.type="text"; input.spellcheck=false; input.autocomplete="off"; input.value=item[field.key]??"";
+    if (field.type==="ipv4") input.inputMode="decimal";
+    Object.assign(input.dataset,{kind,id:item.id,key:field.key});
+    input.addEventListener("input",()=>{
+      item[field.key]=input.value.trim();
+      input.removeAttribute("aria-invalid");
+      if (field.key==="name") renderLinks();
+    });
+    label.append(field.label,input);
+    return label;
+  });
+  remove.type="button"; remove.className="topo-remove"; remove.textContent="✕";
+  remove.setAttribute("aria-label","Remove "+(item.name||item.id));
+  remove.disabled=draft[kind].length<=1;
+  remove.addEventListener("click",()=>{
+    draft[kind]=draft[kind].filter((x)=>x!==item);
+    draft.links=draft.links.filter(([a,b])=>(kind==="leaves"?a:b)!==item.id);
+    renderTopo();
+    const users=Topology.leafUsers(configuration,topo.leafRefs,(leaf)=>leaf===item.id&&!moves[leaf]);
+    topoStatus("Removed "+(item.name||item.id)+"."+(users.length?" "+users.length+" "+(users.length===1?"item uses":"items use")+" it: choose where they go below, or keep the leaf.":""));
+  });
+  row.append(id,...inputs,remove);
+  return row;
+}
+
+function renderLinks() {
+  const cell=(tag,content,cls)=>{ const el=document.createElement(tag); if (cls) el.className=cls; el.append(content); return el; };
+  const head=document.createElement("tr");
+  head.append(cell("th","Leaf ↓ Spine →","corner"),...draft.spines.map((s)=>{ const th=cell("th",s.name||s.id); th.scope="col"; return th; }));
+  const rows=draft.leaves.map((leaf)=>{
+    const tr=document.createElement("tr"), name=cell("th",leaf.name||leaf.id);
+    name.scope="row";
+    const warn=document.createElement("small");
+    warn.className="no-links";
+    warn.textContent=" no uplinks";
+    warn.hidden=draft.spines.some((s)=>linked(leaf.id,s.id));
+    name.append(warn);
+    tr.append(name,...draft.spines.map((spine)=>{
+      const box=document.createElement("input");
+      box.type="checkbox";
+      box.checked=linked(leaf.id,spine.id);
+      box.setAttribute("aria-label",(leaf.name||leaf.id)+" to "+(spine.name||spine.id));
+      box.addEventListener("change",()=>{
+        draft.links=box.checked?[...draft.links,[leaf.id,spine.id]]:draft.links.filter(([a,b])=>!(a===leaf.id&&b===spine.id));
+        warn.hidden=draft.spines.some((s)=>linked(leaf.id,s.id));
+        countLinks();
+      });
+      return cell("td",box);
+    }));
+    return tr;
+  });
+  $("link-matrix").replaceChildren(cell("thead",head),cell("tbody",""));
+  $("link-matrix").tBodies[0].replaceChildren(...rows);
+  countLinks();
+}
+function countLinks() {
+  $("link-count").textContent="· "+draft.links.length+" of "+draft.leaves.length*draft.spines.length;
+}
+
+// Items (endpoints, L3Outs, …) on a leaf that is no longer in the draft: move them, or keep the leaf.
+function orphanGroups() {
+  const ids=new Set(draft.leaves.map(({id})=>id)), groups=new Map();
+  for (const user of Topology.leafUsers(configuration,topo.leafRefs,(leaf)=>!ids.has(leaf))) {
+    if (!groups.has(user.leaf)) groups.set(user.leaf,[]);
+    groups.get(user.leaf).push(user);
+  }
+  for (const leaf of Object.keys(moves)) if (!groups.has(leaf)||!ids.has(moves[leaf])) delete moves[leaf];
+  return groups;
+}
+function renderMoves() {
+  const groups=orphanGroups();
+  $("topo-moves").replaceChildren(...[...groups].map(([leafId,users])=>{
+    const box=document.createElement("div"), text=document.createElement("p"), pick=document.createElement("select"), keep=document.createElement("button");
+    const old=configuration.leaves.find(({id})=>id===leafId), name=old?.name??leafId;
+    const names=users.map((u)=>u.name), shown=names.slice(0,4).join(", ")+(names.length>4?" and "+(names.length-4)+" more":"");
+    const counts=[...new Set(users.map((u)=>u.label))].map((label)=>{
+      const n=users.filter((u)=>u.label===label).length;
+      return n+" "+label+(n===1?"":"s");
+    }).join(" and ");
+    box.className="topo-move";
+    text.textContent=name+" is not in the new topology, but "+counts+(users.length===1?" uses":" use")+" it: "+shown+". Move "+(users.length===1?"it":"them")+" to";
+    pick.setAttribute("aria-label","Move the items on "+name+" to");
+    pick.append(new Option("Choose a leaf…",""),...draft.leaves.map((l)=>new Option(l.name||l.id,l.id)));
+    pick.value=moves[leafId]??"";
+    pick.addEventListener("change",()=>{ if (pick.value) moves[leafId]=pick.value; else delete moves[leafId]; });
+    keep.type="button";
+    keep.textContent="Keep "+name;
+    keep.disabled=!old||draft.leaves.length>=(topo.limits?.leaves??Infinity);
+    keep.addEventListener("click",()=>{
+      draft.leaves.push({...old});
+      draft.links.push(...configuration.links.filter(([a,b])=>a===leafId&&draft.spines.some((s)=>s.id===b)).map(([a,b])=>[a,b]));
+      delete moves[leafId];
+      renderTopo();
+      topoStatus(name+" is back, with its links to the spines that still exist.");
+    });
+    box.append(text,pick,keep);
+    return box;
+  }));
+}
+
+function renderTopo() {
+  $("leaf-rows").replaceChildren(...draft.leaves.map((l)=>topoRow(l,"leaves")));
+  $("spine-rows").replaceChildren(...draft.spines.map((s)=>topoRow(s,"spines")));
+  $("leaf-count").textContent="· "+draft.leaves.length+(topo.limits?" of up to "+topo.limits.leaves:"");
+  $("spine-count").textContent="· "+draft.spines.length+(topo.limits?" of up to "+topo.limits.spines:"");
+  $("add-leaf").disabled=draft.leaves.length>=(topo.limits?.leaves??Infinity);
+  $("add-spine").disabled=draft.spines.length>=(topo.limits?.spines??Infinity);
+  renderLinks();
+  renderMoves();
+}
+
+$("edit-switches").hidden=!topo;
+if (topo) {
+  $("edit-switches").onclick=()=>{
+    draft=copyTopo(configuration);
+    moves={};
+    renderTopo();
+    topoStatus("");
+    const importers=topo.importers??[];
+    $("topo-import").hidden=!importers.length;
+    fillSelect("import-kind",importers.map(({id,label})=>[id,label]));
+    $("import-kind").onchange();
+    $("switches").showModal();
+  };
+  $("import-kind").onchange=()=>{
+    const importer=(topo.importers??[]).find(({id})=>id===$("import-kind").value);
+    $("import-help").textContent=importer?.help??"";
+    $("import-text").placeholder=importer?.placeholder??"";
+  };
+  $("close-switches").onclick=()=>$("switches").close();
+  $("switches-reset").onclick=()=>{ draft=copyTopo(configuration); moves={}; renderTopo(); topoStatus("Changes discarded."); };
+  for (const kind of ["leaves","spines"]) {
+    $(kind==="leaves"?"add-leaf":"add-spine").onclick=()=>{
+      const item=(kind==="leaves"?topo.newLeaf:topo.newSpine)(draftCfg());
+      draft[kind].push(item);
+      draft.links.push(...(kind==="leaves"?draft.spines.map((s)=>[item.id,s.id]):draft.leaves.map((l)=>[l.id,item.id])));
+      renderTopo();
+      $(kind==="leaves"?"leaf-rows":"spine-rows").lastElementChild?.querySelector("input")?.focus();
+      topoStatus("Added "+item.name+", linked to every "+(kind==="leaves"?"spine":"leaf")+".");
+    };
+  }
+  $("link-all").onclick=()=>{
+    draft.links=Topology.fullMesh(draft.leaves.map(({id})=>id),draft.spines.map(({id})=>id));
+    renderLinks();
+    topoStatus("Every leaf is linked to every spine.");
+  };
+  $("import-run").onclick=()=>{
+    const importer=(topo.importers??[]).find(({id})=>id===$("import-kind").value);
+    try {
+      const text=$("import-text").value;
+      if (text.length>524288) throw new Error("Paste under 512 KB.");
+      const result=importer.parse(text,draftCfg());
+      draft={leaves:result.leaves,spines:result.spines,links:result.links};
+      moves={};
+      renderTopo();
+      topoStatus(result.notes.join(" ")+" Review the switches, then Validate and apply.");
+    } catch(error) { topoStatus(error.message); }
+  };
+  $("switches-form").addEventListener("submit",(event)=>{
+    event.preventDefault();
+    try {
+      for (const kind of ["leaves","spines"]) for (const item of draft[kind]) for (const field of fieldsOf(kind)) {
+        const need=(needs[field.type]??needs.text)(String(item[field.key]??""));
+        if (!need) continue;
+        const input=[...$("switches").querySelectorAll("input[data-key]")].find((el)=>el.dataset.kind===kind&&el.dataset.id===item.id&&el.dataset.key===field.key);
+        input?.setAttribute("aria-invalid","true");
+        input?.focus();
+        throw new Error((item.name||item.id)+" · "+field.label+" needs "+need+".");
+      }
+      for (const [leafId,users] of orphanGroups()) if (!moves[leafId])
+        throw new Error("Choose a leaf for the "+users.length+" "+(users.length===1?"item":"items")+" on "+(configuration.leaves.find(({id})=>id===leafId)?.name??leafId)+", or keep that leaf.");
+      const next=Topology.applyTopology(configuration,draft,topo.leafRefs,moves);
+      const validated=validate(next);
+      updateConfiguration(next,validated);
+      if (!persist(next)) { draft=copyTopo(next); moves={}; renderTopo();
+        topoStatus("Applied for this session. Browser storage is unavailable: use Edit configuration → Export current JSON to keep it."); return; }
+      $("switches").close();
+    } catch(error) { topoStatus(error.message); }
+  });
+}
 
 const pretty=(obj)=>JSON.stringify(obj,null,2);
 $("configure").onclick=()=>{

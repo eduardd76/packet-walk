@@ -80,11 +80,11 @@ const TwinConfig = (() => {
     const text=(v)=>typeof v==="string"&&v.trim().length>0&&v.length<=80;
     const unique=(values,label)=>check(new Set(values).size===values.length,"Duplicate "+label+".");
     check(cfg && cfg.version===1 && text(cfg.tenant),"Use version 1 and a tenant name.");
-    const groups={leaves:[1,8],spines:[1,4],apps:[1,12],vrfs:[1,12],bds:[1,48],epgs:[1,60],endpoints:[2,100],contracts:[0,120]};
+    const groups={leaves:[1,24],spines:[1,8],apps:[1,12],vrfs:[1,12],bds:[1,48],epgs:[1,60],endpoints:[2,100],contracts:[0,120]};
     const index={};
     for (const [key,[min,max]] of Object.entries(groups)) {
       const items=cfg[key];
-      check(Array.isArray(items)&&items.length>=min&&items.length<=max,"Expected "+min+"–"+max+" entries in "+key+".");
+      check(Array.isArray(items)&&items.length>=min&&items.length<=max,"Expected "+min+"–"+max+" entries in "+key+(Array.isArray(items)?" (found "+items.length+").":"."));
       for (const item of items) check(item&&typeof item.id==="string"&&/^[a-zA-Z][\w-]{0,31}$/.test(item.id)&&text(item.name),
         "Each "+key+" entry needs an ID and name.");
       unique(items.map(({id})=>id),key+" ID");

@@ -43,10 +43,21 @@ Open http://127.0.0.1:8000/. Python only serves static files. Press Ctrl+C in th
 
 The mapping is saved in this browser, and each use case you map adds to the same configuration. **Edit configuration → Export current JSON** keeps a copy.
 
+**Your switches: the Switches dialog (no JSON).**
+
+Click **Switches** next to *Edit configuration*. You can:
+
+- **Add, rename and remove** leaves (up to 24) and spines (up to 8). A new switch gets the next free ID and name (`l103` / *Leaf 103* after *Leaf 102*) and, for a leaf, the next free TEP in the same subnet (EVPN: the next VTEP and router MAC). A new leaf is linked to every spine, and a new spine to every leaf.
+- **Choose the links** in the leaf × spine grid. A leaf with no uplinks is flagged; traces to it show *no path*.
+- **Import from your environment.** ACI: paste the JSON of `moquery -c topSystem -o json` (or `/api/class/topSystem.json`), optionally followed by `moquery -c fabricLink -o json`. Leaves (with their TEPs), spines and links are built from it; controllers are ignored; without fabricLink every leaf is linked to every spine. Node IDs become `l<id>` and `s<id>`, so a fabric with nodes 101, 102, 201 and 202 keeps the sample use cases. EVPN: paste `show nve peers` from one or more leaves; every peer VTEP that is not a leaf yet is added with its router MAC.
+- **Keep your tenants.** EPGs, endpoints and policy are not touched. If a leaf you remove (or that an import does not contain) still has endpoints or an L3Out, the dialog lists them and asks where to move them, or lets you keep the leaf. Nothing is applied until every one has a home and the pack's validation passes.
+
+In a large fabric the 3D view keeps the leaves the packet uses as open chassis in front, and draws every other leaf as a small closed box in rows behind them, with their links faint. The camera buttons show *Full fabric* and the path leaves; the other leaves are in the **+N more…** list.
+
 **Full way: the whole fabric as JSON.**
 
 1. Make a copy of `tech/aci/sample-fabric.json`. Keep `version` set to 1.
-2. List your leaves (1–8, each with a TEP) and spines (1–4). IDs are yours to choose, and the 3D view lays them out automatically. Put the available leaf-to-spine links in `links`, as `[leafId, spineId]` pairs. The use-case traces refer to the sample's IDs (`l101`, `s201`, …), so keep those if you want them to run on your config.
+2. List your leaves (1–24, each with a TEP) and spines (1–8), or build them in the **Switches** dialog described above. IDs are yours to choose, and the 3D view lays them out automatically. Put the available leaf-to-spine links in `links`, as `[leafId, spineId]` pairs. The use-case traces refer to the sample's IDs (`l101`, `s201`, …), so keep those if you want them to run on your config.
 3. Enter the VRFs, BDs, application profiles, and EPGs. Every BD refers to a VRF and has a gateway address with a prefix. It can also carry the optional flooding settings described below. Every EPG refers to an application and a BD. Use your lab's VNIDs and pcTags.
 4. Map each endpoint to an EPG and leaf, with its IPv4 address, MAC in `xxxx.xxxx.xxxx` form, port, and tagged VLAN. Each contract specifies a consumer EPG, provider EPG, protocol, and destination port list.
 5. Open **Edit configuration → Import JSON → Validate and apply**. Select the endpoints and protocol, set the destination port, and click **Trace flow**. Click a stage or press **Play** to see the decision in the 3D chassis.

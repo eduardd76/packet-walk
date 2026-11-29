@@ -2,8 +2,11 @@
 
 const AciLab = (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
-  // Device positions in the 3D scene: any number of leaves in front, spines behind (core Clos layout).
-  const placement = (cfg) => Core.layout.clos(cfg.leaves.map(({id})=>id), cfg.spines.map(({id})=>id));
+  // Device positions in the 3D scene (core Clos layout). focus = the leaves this trace uses: in a large
+  // fabric they stay open chassis in front, and every other leaf is drawn compact behind them.
+  const placement = (cfg,focus) => Core.layout.fabric(cfg.leaves.map(({id})=>id), cfg.spines.map(({id})=>id), focus);
+  const leafNode = (leaf,plan) => ({...leaf,type:"Leaf",label:leaf.name,xyz:plan.xyz[leaf.id],
+    ...(plan.compact.has(leaf.id)?{compact:true}:{pipeline:true,standby})});
   // Leaves are drawn as an open chassis with one block per step ("pipeline"); before a leaf receives
   // traffic it shows these placeholder blocks.
   const standby = ["Decap","VRF lookup","EPG / BD","Deliver"];
@@ -197,9 +200,8 @@ const AciLab = (() => {
       enforceAtIngress?(!permits?"deny":noPath?"unreachable":"deliver"):
       (noPath?"unreachable":!permits?"deny":"deliver");
 
-    const layout=placement(cfg);
-    const node=(id)=>({...index.leaves.get(id),type:"Leaf",pipeline:true,standby,label:index.leaves.get(id).name,xyz:layout[id]});
-    const nodes=Object.fromEntries(cfg.leaves.map(({id})=>[id,node(id)]));
+    const plan=placement(cfg,gatewayArp?[source.leaf]:[source.leaf,destination.leaf]), layout=plan.xyz;
+    const nodes=Object.fromEntries(cfg.leaves.map((leaf)=>[leaf.id,leafNode(leaf,plan)]));
     for(const s of cfg.spines) nodes[s.id]={type:"Spine",label:s.name,xyz:layout[s.id]};
     nodes.web={type:"Endpoint",label:source.name,xyz:[layout[source.leaf][0]-(local?1.5:0),0,3.5]};
     nodes.app=gatewayArp?{type:"Endpoint",label:source.name+" · ARP reply",xyz:[layout[source.leaf][0]+1.5,0,3.5]}:
@@ -438,9 +440,8 @@ const AciLab = (() => {
     const outcome=!outs.length?"unsupported":!inbound&&!route?"unreachable":
       inbound?(noPath?"unreachable":!permits?"deny":"deliver"):(!permits?"deny":noPath?"unreachable":"deliver");
 
-    const layout=placement(cfg);
-    const node=(id)=>({...index.leaves.get(id),type:"Leaf",pipeline:true,standby,label:index.leaves.get(id).name,xyz:layout[id]});
-    const nodes=Object.fromEntries(cfg.leaves.map(({id})=>[id,node(id)]));
+    const plan=placement(cfg,[compute,border]), layout=plan.xyz;
+    const nodes=Object.fromEntries(cfg.leaves.map((leaf)=>[leaf.id,leafNode(leaf,plan)]));
     for(const s of cfg.spines) nodes[s.id]={type:"Spine",label:s.name,xyz:layout[s.id]};
     const routerLabel=l3out?"Router "+l3out.peer:"External network";
     const routerLeaf=border??compute;

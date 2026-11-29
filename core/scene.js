@@ -2,6 +2,7 @@
 // Packet Walk 3D scene: a hand-written canvas projection, no WebGL. It draws only from the run a
 // tech pack's trace() returns. Node capabilities, not technology names, decide the shape:
 //   node.pipeline → open chassis with one block per step (node.standby labels before traffic arrives)
+//   node.compact → closed, dimmed device with its name only (a leaf the current packet does not use);
 //   node.type==="Endpoint" → small host box; anything else → device box.
 // Step IDs with roles: ingress (enters from the "web" node), transit (via run.spine),
 // deliver (exits to the "app" node), policy (red when run.outcome is "deny").
@@ -21,7 +22,8 @@ function createScene(canvas, onSelect) {
     step:["#24444c","#31565f","#1e3840"],
     done:["#275249","#35675e","#21483e"],
     active:["#28715f","#409a83","#235b50"],
-    blocked:["#733739","#9d5150","#572c33"]
+    blocked:["#733739","#9d5150","#572c33"],
+    compact:["#16262c","#1f343b","#122127"]
   };
   let previous = "";
   let pointer = null;
@@ -199,14 +201,20 @@ function createScene(canvas, onSelect) {
       return [destination];
     });
 
-    for (let i=-8;i<=8;i++) {
-      line([i,-1,-5],[i,-1,5],"#19363c");
-      if (Math.abs(i)<=5) line([-8,-1,i],[8,-1,i],"#19363c");
+    // Floor grid: the sample's 16x10 grid, grown to cover larger fabrics.
+    const all=Object.values(run.nodes).map((node)=>node.xyz);
+    const gx=Math.max(8,Math.ceil(Math.max(...all.map(([x])=>Math.abs(x)))+3));
+    const gz=Math.min(-5,Math.floor(Math.min(...all.map(([,,z])=>z))-2));
+    for (let i=-gx;i<=gx;i++) {
+      line([i,-1,gz],[i,-1,5],"#19363c");
+      if (i>=gz&&i<=5) line([-gx,-1,i],[gx,-1,i],"#19363c");
     }
     if (showFabric) {
+      // With compact leaves the mesh gets dense: their links are faint, so the open leaves' links
+      // (and the packet path drawn over them) stand out.
       for (const [a,b] of run.links) {
-        const down=[a,b].includes(run.unavailableSpine);
-        line(xyz(a),xyz(b),down?"#805361":"#466972",1.4,down?[4,5]:[]);
+        const down=[a,b].includes(run.unavailableSpine), faint=run.nodes[a]?.compact||run.nodes[b]?.compact;
+        line(xyz(a),xyz(b),down?"#805361":faint?"rgba(70,105,114,.28)":"#466972",faint?1:1.4,down?[4,5]:[]);
       }
     }
     const tagSize = showFabric ? (w<550?8:12) : 13;
@@ -222,6 +230,8 @@ function createScene(canvas, onSelect) {
         for (const offset of [-1.95,-1.75,-1.55,-1.35,1.35,1.55,1.75,1.95]) {
           box([x+offset,y-.048,z+1.36],.061,.035,.055,palettes.node,"#719299");
         }
+      } else if (node.compact) {
+        box([x,y-.12,z],.98,.42,.3,palettes.compact,active?mint:"#3a5359");
       } else {
         box(node.xyz,node.type==="Endpoint"?.82:1.04,.47,.47,
           down?palettes.down:active?palettes.active:palettes.node,active?mint:"#53737b");
@@ -252,9 +262,11 @@ function createScene(canvas, onSelect) {
           }
         }
         label(node.label,[x,y+.02,z+1.51],current.at===id?mint:"#e3faf4",tagSize,scale*4.9);
+      } else if (node.compact) {
+        label(node.label,[x,y-.08,z+.1],"#8ca7ab",showFabric?(w<550?7:10):13,scale*2.3);
       } else {
         label((id==="app"?run.host:node.label)+(id===run.unavailableSpine?" · down":""),[x,y+.23,z],
-          id===run.unavailableSpine?red:"#e3faf4",tagSize,scale*3.0);
+          id===run.unavailableSpine?red:"#e3faf4",tagSize,scale*(node.type==="Endpoint"?3.0:2.6));
         // The leaf port and VLAN, on the access link a third of the way from the endpoint to its leaf.
         const leaf=node.port&&run.links.find(([a])=>a===id)?.[1];
         if (leaf) {

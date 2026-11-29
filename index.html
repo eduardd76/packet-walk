@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Packet Walk</title><link rel="stylesheet" href="core/style.css?v=23">
+<title>Packet Walk</title><link rel="stylesheet" href="core/style.css?v=24">
 <!-- Load order: core registry, then each technology pack (its modules, then pack.js), then the core scene and app. -->
-<script defer src="core/registry.js?v=23"></script>
-<script defer src="tech/aci/config.js?v=23"></script><script defer src="tech/aci/model.js?v=23"></script><script defer src="tech/aci/packs.js?v=23"></script><script defer src="tech/aci/pack.js?v=23"></script>
-<script defer src="tech/evpn/config.js?v=23"></script><script defer src="tech/evpn/model.js?v=23"></script><script defer src="tech/evpn/packs.js?v=23"></script><script defer src="tech/evpn/pack.js?v=23"></script>
-<script defer src="core/scene.js?v=23"></script><script defer src="core/app.js?v=23"></script>
+<script defer src="core/registry.js?v=24"></script>
+<script defer src="tech/aci/config.js?v=24"></script><script defer src="tech/aci/model.js?v=24"></script><script defer src="tech/aci/packs.js?v=24"></script><script defer src="tech/aci/topology.js?v=24"></script><script defer src="tech/aci/pack.js?v=24"></script>
+<script defer src="tech/evpn/config.js?v=24"></script><script defer src="tech/evpn/model.js?v=24"></script><script defer src="tech/evpn/packs.js?v=24"></script><script defer src="tech/evpn/topology.js?v=24"></script><script defer src="tech/evpn/pack.js?v=24"></script>
+<script defer src="core/scene.js?v=24"></script><script defer src="core/app.js?v=24"></script>
 </head>
 <body>
 <header class="top"><div class="brand"><strong>Packet Walk</strong><span>/</span><span id="tech-name"></span></div><label class="tech-picker" id="tech-picker" hidden><span class="tp-label">Technology</span><select id="tech"></select></label></header>
@@ -15,7 +15,7 @@
 <section class="twin-bar" aria-label="Fabric configuration">
 <h1 id="title"></h1>
 <details class="apps"><summary><h2 id="tenant"></h2></summary><div id="applications" class="applications"></div></details>
-<button id="configure" type="button">Edit configuration</button>
+<div class="twin-actions"><button id="edit-switches" type="button" hidden>Switches</button><button id="configure" type="button">Edit configuration</button></div>
 </section>
 <nav class="uc-strip" aria-labelledby="uc-heading">
 <h2 class="small-heading" id="uc-heading">USE CASES <span id="uc-count"></span></h2>
@@ -80,6 +80,24 @@
 <form id="mapper-form" class="mapper-form"><div id="mapper-fields"></div>
 <p id="mapper-status" role="status"></p>
 <div class="editor-actions"><button id="mapper-apply" type="submit">Validate and trace</button><button id="mapper-reset" type="button">Reset to sample values</button></div>
+</form>
+</dialog>
+<dialog id="switches" aria-labelledby="switches-title">
+<div class="panel-top"><h2 id="switches-title">Switches</h2><button id="close-switches" aria-label="Close" type="button">✕</button></div>
+<p id="switches-intro">Add, rename and remove leaves and spines, and choose which leaf connects to which spine. Tenants, endpoints and policy stay as they are.</p>
+<form id="switches-form" class="topo" novalidate>
+<section class="topo-sec" aria-labelledby="leaves-head"><div class="topo-head"><h3 class="small-heading" id="leaves-head">LEAVES <span id="leaf-count"></span></h3><button type="button" id="add-leaf">+ Add leaf</button></div><div id="leaf-rows" class="topo-rows"></div></section>
+<section class="topo-sec" aria-labelledby="spines-head"><div class="topo-head"><h3 class="small-heading" id="spines-head">SPINES <span id="spine-count"></span></h3><button type="button" id="add-spine">+ Add spine</button></div><div id="spine-rows" class="topo-rows"></div></section>
+<section class="topo-sec" aria-labelledby="links-head"><div class="topo-head"><h3 class="small-heading" id="links-head">LINKS <span id="link-count"></span></h3><button type="button" id="link-all">Link all</button></div><div class="matrix-wrap"><table id="link-matrix" class="matrix"></table></div></section>
+<details id="topo-import" class="topo-import"><summary>Import from your environment</summary>
+<label class="topo-kind">Format<select id="import-kind"></select></label>
+<p id="import-help"></p>
+<textarea id="import-text" rows="7" spellcheck="false" autocapitalize="off" aria-label="Pasted switch output"></textarea>
+<div class="editor-actions"><button type="button" id="import-run">Read switches</button></div>
+</details>
+<div id="topo-moves" class="topo-moves"></div>
+<p id="switches-status" role="status"></p>
+<div class="editor-actions"><button id="switches-apply" type="submit">Validate and apply</button><button id="switches-reset" type="button">Discard changes</button></div>
 </form>
 </dialog>
 <dialog id="editor" aria-labelledby="editor-title">

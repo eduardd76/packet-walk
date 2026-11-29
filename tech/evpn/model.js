@@ -14,6 +14,11 @@
 const EvpnLab = (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const standby = ["Decap","VRF lookup","MAC lookup","Deliver"];
+  // Device positions (core Clos layout). focus = the leaves this trace uses: in a large fabric they stay
+  // open chassis in front, and every other leaf is drawn compact behind them.
+  const placement = (cfg,focus) => Core.layout.fabric(cfg.leaves.map(({id})=>id), cfg.spines.map(({id})=>id), focus);
+  const leafNode = (l,plan) => ({...l,type:"Leaf",label:l.name,tep:l.vtep,xyz:plan.xyz[l.id],
+    ...(plan.compact.has(l.id)?{compact:true}:{pipeline:true,standby})});
   // "192.168.10.1/24" → "192.168.10.0/24"
   const subnet=(gateway)=>{
     const p=Core.net.parsePrefix(gateway);
@@ -106,10 +111,10 @@ const EvpnLab = (() => {
     const noPath=crossesFabric&&!spine;
     const outcome=!sameVrf&&!gatewayArp?"unsupported":glean||noPath?"unreachable":"deliver";
 
-    const layout=Core.layout.clos(cfg.leaves.map(({id})=>id),cfg.spines.map(({id})=>id));
-    const nodes=Object.fromEntries(cfg.leaves.map((l)=>[l.id,{...l,type:"Leaf",pipeline:true,standby,label:l.name,tep:l.vtep,xyz:layout[l.id]}]));
-    for (const s of cfg.spines) nodes[s.id]={type:"Spine",label:s.name,xyz:layout[s.id]};
     const answeredHere=gatewayArp||suppressed;
+    const plan=placement(cfg,answeredHere?[src.leaf]:[src.leaf,dst.leaf]), layout=plan.xyz;
+    const nodes=Object.fromEntries(cfg.leaves.map((l)=>[l.id,leafNode(l,plan)]));
+    for (const s of cfg.spines) nodes[s.id]={type:"Spine",label:s.name,xyz:layout[s.id]};
     const besideSrc=sameLeaf||answeredHere||glean;
     nodes.web={type:"Endpoint",label:src.name,port:src.port+" · VLAN "+srcVni.vlan,xyz:[layout[src.leaf][0]-(besideSrc?1.5:0),0,3.5]};
     nodes.app=answeredHere?{type:"Endpoint",label:src.name+" · ARP reply",port:src.port+" · VLAN "+srcVni.vlan,xyz:[layout[src.leaf][0]+1.5,0,3.5]}:
@@ -304,8 +309,8 @@ const EvpnLab = (() => {
     const noPath=Boolean(border)&&!local&&!spine;
     const outcome=!outs.length?"unsupported":!inbound&&!route?"unreachable":noPath?"unreachable":"deliver";
 
-    const layout=Core.layout.clos(cfg.leaves.map(({id})=>id),cfg.spines.map(({id})=>id));
-    const nodes=Object.fromEntries(cfg.leaves.map((l)=>[l.id,{...l,type:"Leaf",pipeline:true,standby,label:l.name,tep:l.vtep,xyz:layout[l.id]}]));
+    const plan=placement(cfg,[compute.id,border?.id]), layout=plan.xyz;
+    const nodes=Object.fromEntries(cfg.leaves.map((l)=>[l.id,leafNode(l,plan)]));
     for (const s of cfg.spines) nodes[s.id]={type:"Spine",label:s.name,xyz:layout[s.id]};
     const routerLeaf=(border??compute).id;
     const routerLabel=ext?"Router "+ext.peer:"External network";

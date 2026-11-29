@@ -17,12 +17,60 @@ const PacketWalk = (() => {
   }
 
   // ---- Layout helpers a pack can use to place devices in the 3D scene ----
-  // Two-tier Clos (leaf/spine): leaves in a row in front, spines in a row behind and above.
-  // Spacing fits the leaf chassis drawn by core/scene.js; the scene scales the whole view to fit.
-  function clos(leafIds, spineIds) {
-    const row = (ids, gap, y, z) => Object.fromEntries(ids.map((id, i) => [id, [(i-(ids.length-1)/2)*gap, y, z]]));
-    return {...row(leafIds, 9.6, .6, .1), ...row(spineIds, 6.6, 3.1, -2.9)};
+  // Two-tier Clos (leaf/spine). Up to 4 leaves: one row of open chassis in front, spines behind and above
+  // (the 2x2 sample keeps the exact coordinates it always had). More leaves: the leaves the packet uses
+  // ("focus", at most a few) stay open in the front row, in config order; every other leaf is drawn compact
+  // (closed, name only) in rows behind them, and the spines move back above those rows. The scene scales the
+  // whole view to fit. Without a focus list every leaf stays open in one row, as before.
+  const leafGap=9.6, compactGap=2.6, compactRow=1.6;
+  function fabric(leafIds, spineIds, focus) {
+    const round=(v)=>Math.round(v*1000)/1000;
+    const row=(ids,gap,y,z)=>ids.map((id,i)=>[id,[round((i-(ids.length-1)/2)*gap),y,round(z)]]);
+    const wanted=new Set(focus??[]);
+    const open=leafIds.length<=4||!leafIds.some((id)=>wanted.has(id))?leafIds:leafIds.filter((id)=>wanted.has(id));
+    if (open.length===leafIds.length)
+      return {xyz:Object.fromEntries([...row(leafIds,leafGap,.6,.1),...row(spineIds,spineIds.length>4?2.8:6.6,3.1,-2.9)]),compact:new Set()};
+    const rest=leafIds.filter((id)=>!wanted.has(id));
+    // At most 3 rows, at least 6 per row: wide and shallow suits the wide viewport. Nearest row first.
+    const cols=Math.min(rest.length,Math.max(6,Math.ceil(rest.length/3)));
+    const rows=Array.from({length:Math.ceil(rest.length/cols)},(_,i)=>rest.slice(i*cols,(i+1)*cols));
+    const front=-3.1, back=front-(rows.length-1)*compactRow;
+    // Spines closer together than in the small layout, so they span about as much as the leaf rows.
+    return {xyz:Object.fromEntries([...row(open,leafGap,.6,.1),
+      ...rows.flatMap((ids,i)=>row(ids,compactGap,.6,front-i*compactRow)),
+      ...row(spineIds,spineIds.length>4?2.8:4.4,3.1,back-2.3)]),compact:new Set(rest)};
   }
+  const clos=(leafIds,spineIds,focus)=>fabric(leafIds,spineIds,focus).xyz;
+
+  // ---- Topology helpers for the switch editor and importers (technology-neutral) ----
+  // next(["l101","l102"]) → "l103"; next(["Leaf-1","Leaf-2"]) → "Leaf-3". Keeps the prefix and zero padding
+  // of the highest numbered value and never returns one already in use.
+  function next(values, fallback) {
+    const used=new Set(values);
+    const numbered=values.map((v)=>/^(.*?)(\d+)$/.exec(String(v))).filter(Boolean);
+    const top=numbered.sort((a,b)=>Number(b[2])-Number(a[2]))[0];
+    const [prefix,width,start]=top?[top[1],top[2].length,Number(top[2])+1]:[fallback,1,values.length+1];
+    for (let n=start;;n++) { const value=prefix+String(n).padStart(width,"0"); if (!used.has(value)) return value; }
+  }
+  const fullMesh=(leafIds,spineIds)=>leafIds.flatMap((leaf)=>spineIds.map((spine)=>[leaf,spine]));
+  // refs: [{list, key, label}] from the pack, e.g. {list:"endpoints", key:"leaf", label:"endpoint"}.
+  // Returns every config item that points at a leaf not in leafIds (or at one given leaf).
+  function leafUsers(cfg, refs, test) {
+    return (refs??[]).flatMap(({list,key,label})=>(cfg[list]??[]).filter((item)=>test(item[key]))
+      .map((item)=>({list,key,label,id:item.id,name:item.name??item.id,leaf:item[key]})));
+  }
+  // A new config with the leaves, spines and links replaced. moves = {oldLeafId: newLeafId} re-homes what
+  // pointed at a removed leaf. Links to devices that no longer exist are dropped. The caller validates.
+  function applyTopology(cfg, topo, refs, moves={}) {
+    const next=JSON.parse(JSON.stringify(cfg));
+    next.leaves=topo.leaves.map((l)=>({...l}));
+    next.spines=topo.spines.map((s)=>({...s}));
+    const leafIds=new Set(next.leaves.map(({id})=>id)), spineIds=new Set(next.spines.map(({id})=>id));
+    next.links=topo.links.filter(([a,b])=>leafIds.has(a)&&spineIds.has(b)).map(([a,b])=>[a,b]);
+    for (const {list,key} of refs??[]) for (const item of next[list]??[]) if (moves[item[key]]) item[key]=moves[item[key]];
+    return next;
+  }
+  const topology={next,fullMesh,leafUsers,applyTopology};
 
   // ---- Use-case kit: the generic half of a pack's useCases API ----
   // A pack supplies what is technology-specific (schema, typeLabels, packs, resolveFlow, available,
@@ -93,6 +141,27 @@ const PacketWalk = (() => {
     },
     inPrefix: (prefix,ip) => Math.floor(ip/prefix.size)*prefix.size===prefix.network,
     isMac: (value) => typeof value==="string"&&/^[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}$/i.test(value),
+    ipString: (n) => [24,16,8,0].map((s)=>Math.floor(n/2**s)%256).join("."),
+    // The next free host address after the highest one in use, inside that address's /24 (then below it).
+    nextIp(addresses, fallback="10.0.0.1") {
+      const nums=addresses.map(net.ipNumber).filter((n)=>n!==null), used=new Set(nums);
+      if (!nums.length) return fallback;
+      const top=Math.max(...nums), base=Math.floor(top/256)*256;
+      for (const n of [...Array.from({length:254-top%256},(_,i)=>top+1+i),...Array.from({length:top%256},(_,i)=>top-1-i)])
+        if (n%256>0&&n%256<255&&!used.has(n)) return net.ipString(n);
+      for (let n=base+256;n<2**32;n+=1) if (n%256>0&&n%256<255&&!used.has(n)) return net.ipString(n);
+      return fallback;
+    },
+    macNumber: (mac) => net.isMac(mac)?parseInt(mac.replace(/\./g,""),16):null,
+    macString: (n) => n.toString(16).padStart(12,"0").replace(/(.{4})(?=.)/g,"$1."),
+    // The next MAC after the highest one in use (48-bit values fit a JS number exactly).
+    nextMac(macs, fallback="0200.0000.0001") {
+      const nums=macs.map(net.macNumber).filter((n)=>n!==null), used=new Set(nums);
+      if (!nums.length) return fallback;
+      let n=Math.max(...nums)+1;
+      while (used.has(n)) n++;
+      return net.macString(n%2**48);
+    },
   };
 
   return {
@@ -101,7 +170,8 @@ const PacketWalk = (() => {
     net,
     tech: (id) => techs.get(id),
     techs: () => [...techs.values()],
-    layout: {clos},
+    layout: {clos, fabric},
+    topology,
   };
 })();
 

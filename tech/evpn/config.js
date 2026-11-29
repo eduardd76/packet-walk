@@ -40,11 +40,11 @@ const EvpnConfig = (() => {
     const unique=(values,label)=>check(new Set(values).size===values.length,"Duplicate "+label+".");
     check(cfg&&cfg.version===1&&text(cfg.fabric),"Use version 1 and a fabric name.");
     check(isMac(cfg.anycastGatewayMac),"anycastGatewayMac must look like xxxx.xxxx.xxxx.");
-    const groups={leaves:[1,8],spines:[1,4],vrfs:[1,8],vnis:[1,32],endpoints:[2,100]};
+    const groups={leaves:[1,24],spines:[1,8],vrfs:[1,8],vnis:[1,32],endpoints:[2,100]};
     const index={};
     for (const [key,[min,max]] of Object.entries(groups)) {
       const items=cfg[key];
-      check(Array.isArray(items)&&items.length>=min&&items.length<=max,"Expected "+min+"–"+max+" entries in "+key+".");
+      check(Array.isArray(items)&&items.length>=min&&items.length<=max,"Expected "+min+"–"+max+" entries in "+key+(Array.isArray(items)?" (found "+items.length+").":"."));
       for (const item of items) check(item&&typeof item.id==="string"&&/^[a-zA-Z][\w-]{0,31}$/.test(item.id)&&text(item.name),
         "Each "+key+" entry needs an ID and name.");
       unique(items.map(({id})=>id),key+" ID");

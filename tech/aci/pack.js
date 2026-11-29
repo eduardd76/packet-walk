@@ -6,6 +6,7 @@
   const Config = typeof TwinConfig!=="undefined" ? TwinConfig : require("./config.js");
   const Lab = typeof AciLab!=="undefined" ? AciLab : require("./model.js");
   const Packs = typeof TwinPacks!=="undefined" ? TwinPacks : require("./packs.js");
+  const Topo = typeof AciTopology!=="undefined" ? AciTopology : require("./topology.js");
 
   Core.registerTech({
     id:"aci",
@@ -24,6 +25,16 @@
         cards:cfg.apps.map((app)=>({title:app.name,info:cfg.epgs.filter((e)=>e.app===app.id)
           .map((epg)=>epg.name+" · "+index.bds.get(epg.bd).name).join(" / ")||"No endpoint groups"}))}),
       focusTargets:(cfg)=>cfg.leaves.map(({id,name})=>[id,name]),
+      // The Switches dialog: leaf fields, smart defaults, what points at a leaf, and the APIC import.
+      topology:{
+        leafFields:[{key:"tep",label:"TEP address",type:"ipv4"}],
+        limits:Topo.limits, newLeaf:Topo.newLeaf, newSpine:Topo.newSpine,
+        leafRefs:[{list:"endpoints",key:"leaf",label:"endpoint"},{list:"l3outs",key:"leaf",label:"L3Out"}],
+        importers:[{id:"apic",label:"APIC: topSystem and fabricLink (JSON)",parse:Topo.parseApic,
+          help:"On the APIC run moquery -c topSystem -o json, and optionally moquery -c fabricLink -o json, or open /api/class/topSystem.json and /api/class/fabricLink.json. "+
+            "Paste the output here (both, one after the other). Controllers are ignored. Leaves become l<node ID> and spines s<node ID>, so nodes 101, 102, 201 and 202 keep the sample use cases.",
+          placeholder:'{"totalCount":"3","imdata":[{"topSystem":{"attributes":{"id":"101","name":"leaf-101","role":"leaf","address":"10.0.72.64"}}}, …]}'}],
+      },
       // Flow sources and destinations. "ext" is the core's outside-address endpoint (asks for an IP).
       endpoints:(cfg,index)=>{
         const list=cfg.endpoints.map((ep)=>[ep.id,ep.name+" · "+ep.ip+" ("+index.leaves.get(ep.leaf).name+")"]);

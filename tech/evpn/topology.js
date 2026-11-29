@@ -1,0 +1,61 @@
+"use strict";
+// VXLAN EVPN switch editor hooks: the leaf fields, smart defaults for new switches, and the
+// "show nve peers" import. Pure functions, wired into the core's Switches dialog through ui.topology.
+const EvpnTopology = (() => {
+  const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
+  const {next}=Core.topology, net=Core.net;
+  const limits={leaves:24,spines:8};
+
+  // The next router MAC. Labs often number them like 5254.0001.0001, 5254.0002.0002: keep that pattern
+  // when every existing MAC follows it, otherwise take the MAC after the highest one.
+  function nextRmac(macs) {
+    const pattern=macs.map((m)=>/^([0-9a-f]{4})\.(\d{4})\.\2$/i.exec(m??""));
+    if (pattern.length&&pattern.every(Boolean)&&new Set(pattern.map((m)=>m[1].toLowerCase())).size===1) {
+      const used=new Set(macs.map((m)=>m.toLowerCase()));
+      for (let n=Math.max(...pattern.map((m)=>Number(m[2])))+1;n<=9999;n++) {
+        const group=String(n).padStart(4,"0"), mac=pattern[0][1]+"."+group+"."+group;
+        if (!used.has(mac.toLowerCase())) return mac;
+      }
+    }
+    return net.nextMac(macs,"5254.0001.0001");
+  }
+  const newLeaf=(cfg)=>({id:next(cfg.leaves.map(({id})=>id),"leaf"),name:next(cfg.leaves.map(({name})=>name),"Leaf-"),
+    vtep:net.nextIp(cfg.leaves.map(({vtep})=>vtep),"10.0.0.1"),rmac:nextRmac(cfg.leaves.map(({rmac})=>rmac))});
+  const newSpine=(cfg)=>({id:next(cfg.spines.map(({id})=>id),"spine"),name:next(cfg.spines.map(({name})=>name),"Spine-")});
+
+  // text: "show nve peers" output from one or more leaves. Every peer VTEP that is not a leaf yet becomes
+  // a new leaf, linked to every spine; known VTEPs keep their leaf and take the router MAC from the output.
+  // Returns {leaves, spines, links, notes}.
+  function parseNvePeers(text,cfg) {
+    if (typeof text!=="string"||!text.trim()) throw new Error("Paste the output of show nve peers first.");
+    if (text.length>524288) throw new Error("Paste under 512 KB of switch output.");
+    const peers=new Map();
+    for (const line of text.split(/\r?\n/)) {
+      const m=/^\s*nve\d+\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(\S+)(.*)$/i.exec(line);
+      if (!m||net.ipNumber(m[1])===null) continue;
+      const mac=/\b([0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})\b/i.exec(m[3])?.[1];
+      peers.set(m[1],{ip:m[1],state:m[2],rmac:mac??peers.get(m[1])?.rmac});
+    }
+    if (!peers.size) throw new Error("No peers found. Paste lines like \"nve1  10.0.0.2  Up  CP  01:15:09 5254.0002.0002\" from show nve peers.");
+    const leaves=cfg.leaves.map((l)=>({...l}));
+    let added=0, updated=0;
+    for (const peer of peers.values()) {
+      const known=leaves.find((l)=>l.vtep===peer.ip);
+      if (known) { if (peer.rmac&&peer.rmac.toLowerCase()!==known.rmac.toLowerCase()) { known.rmac=peer.rmac; updated++; } continue; }
+      const leaf=newLeaf({leaves,spines:cfg.spines});
+      leaves.push({...leaf,vtep:peer.ip,rmac:peer.rmac&&!leaves.some((l)=>l.rmac.toLowerCase()===peer.rmac.toLowerCase())?peer.rmac:leaf.rmac});
+      added++;
+    }
+    if (leaves.length>limits.leaves) throw new Error("That makes "+leaves.length+" leaves; Packet Walk draws up to "+limits.leaves+". Paste fewer peers.");
+    const links=[...cfg.links.map(([a,b])=>[a,b]),...leaves.slice(cfg.leaves.length).flatMap(({id})=>cfg.spines.map((s)=>[id,s.id]))];
+    const down=[...peers.values()].filter((p)=>!/^up$/i.test(p.state)).length;
+    const notes=["Read "+peers.size+(peers.size===1?" peer":" peers")+": "+added+" new "+(added===1?"leaf":"leaves")+" (linked to every spine)"+
+      (updated?", "+updated+" router "+(updated===1?"MAC":"MACs")+" updated":"")+(down?"; "+down+" not Up":"")+".",
+      "A switch does not list itself as a peer: add the leaf you ran the command on if it is missing. Spines are not in this output, so they stay as they are."];
+    return {leaves,spines:cfg.spines.map((s)=>({...s})),links,notes};
+  }
+
+  return {limits,nextRmac,newLeaf,newSpine,parseNvePeers};
+})();
+
+if (typeof module!=="undefined") module.exports=EvpnTopology;

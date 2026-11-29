@@ -1,0 +1,43 @@
+"use strict";
+// EVPN switch editor hooks: smart defaults (VTEP, router MAC) and the "show nve peers" import.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const Config = require("./config.js");
+const Topo = require("./topology.js");
+
+test("new EVPN leaves get the next leaf ID, VTEP and router MAC", () => {
+  assert.deepEqual(Topo.newLeaf(Config.demo), {id: "leaf3", name: "Leaf-3", vtep: "10.0.0.3", rmac: "5254.0003.0003"});
+  assert.deepEqual(Topo.newSpine(Config.demo), {id: "spine3", name: "Spine-3"});
+});
+
+test("the router MAC follows the lab's pattern, or else the next MAC", () => {
+  assert.equal(Topo.nextRmac(["5254.0001.0001", "5254.0007.0007"]), "5254.0008.0008");
+  assert.equal(Topo.nextRmac(["5254.0001.0001", "5254.0002.0002", "5254.0003.0003"]), "5254.0004.0004");
+  assert.equal(Topo.nextRmac(["00aa.bb00.0001", "00aa.bb00.0002"]), "00aa.bb00.0003");
+  assert.equal(Topo.nextRmac([]), "5254.0001.0001");
+});
+
+const output = `
+Interface Peer-IP                                 State LearnType Uptime   Router-Mac
+--------- --------------------------------------  ----- --------- -------- -----------------
+nve1      10.0.0.2                                Up    CP        01:15:09 5254.0002.0009
+nve1      10.0.0.3                                Up    CP        01:15:09 5254.0003.0003
+nve1      10.0.0.4                                Down  CP        0.000000 n/a
+`;
+
+test("show nve peers adds unknown VTEPs as leaves linked to every spine", () => {
+  const r = Topo.parseNvePeers(output, Config.demo);
+  assert.deepEqual(r.leaves.map((l) => [l.id, l.vtep, l.rmac]), [["leaf1", "10.0.0.1", "5254.0001.0001"], ["leaf2", "10.0.0.2", "5254.0002.0009"],
+    ["leaf3", "10.0.0.3", "5254.0003.0003"], ["leaf4", "10.0.0.4", "5254.0003.0004"]]);  // leaf2 no longer fits the pattern: next MAC
+  assert.equal(r.links.length, 8);
+  assert.deepEqual(r.spines, Config.demo.spines);
+  assert.match(r.notes[0], /3 peers: 2 new leaves .*1 router MAC updated; 1 not Up/);
+  Config.validate({...Config.demo, ...r});
+});
+
+test("show nve peers explains bad input", () => {
+  assert.throws(() => Topo.parseNvePeers("", Config.demo), /show nve peers/);
+  assert.throws(() => Topo.parseNvePeers("Interface Peer-IP State\n", Config.demo), /No peers found/);
+  const many = Array.from({length: 23}, (_, i) => "nve1  10.0.1." + (i + 1) + "  Up  CP  01:00:00 n/a").join("\n");
+  assert.throws(() => Topo.parseNvePeers(many, Config.demo), /25 leaves; Packet Walk draws up to 24/);
+});

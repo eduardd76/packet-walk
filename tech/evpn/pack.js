@@ -5,6 +5,7 @@
   const Config = typeof EvpnConfig!=="undefined" ? EvpnConfig : require("./config.js");
   const Lab = typeof EvpnLab!=="undefined" ? EvpnLab : require("./model.js");
   const Packs = typeof EvpnPacks!=="undefined" ? EvpnPacks : require("./packs.js");
+  const Topo = typeof EvpnTopology!=="undefined" ? EvpnTopology : require("./topology.js");
 
   Core.registerTech({
     id:"evpn",
@@ -21,6 +22,15 @@
         cards:cfg.vrfs.map((vrf)=>({title:vrf.name+" · L3VNI "+vrf.l3vni,
           info:cfg.vnis.filter((v)=>v.vrf===vrf.id).map((v)=>v.name+" · VLAN "+v.vlan+" · VNI "+v.vni).join(" / ")||"No L2VNIs"}))}),
       focusTargets:(cfg)=>cfg.leaves.map(({id,name})=>[id,name]),
+      // The Switches dialog: leaf fields, smart defaults, what points at a leaf, and the show nve peers import.
+      topology:{
+        leafFields:[{key:"vtep",label:"VTEP (NVE source)",type:"ipv4"},{key:"rmac",label:"Router MAC",type:"mac"}],
+        limits:Topo.limits, newLeaf:Topo.newLeaf, newSpine:Topo.newSpine,
+        leafRefs:[{list:"endpoints",key:"leaf",label:"host"},{list:"externals",key:"leaf",label:"border connection"}],
+        importers:[{id:"nve",label:"NX-OS: show nve peers",parse:Topo.parseNvePeers,
+          help:"Run show nve peers on one or more leaves and paste the output. Every peer VTEP that is not a leaf yet is added with its router MAC and linked to every spine. Existing leaves, spines and hosts stay.",
+          placeholder:"Interface Peer-IP          State LearnType Uptime   Router-Mac\nnve1      10.0.0.3         Up    CP        01:15:09 5254.0003.0003"}],
+      },
       endpoints:(cfg,index)=>{
         const list=cfg.endpoints.map((ep)=>[ep.id,ep.name+" · "+ep.ip+" ("+index.leaves.get(ep.leaf).name+")"]);
         return cfg.externals?.length?[...list,["ext","Outside the fabric (via border leaf)…"]]:list;

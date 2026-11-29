@@ -11,6 +11,7 @@ tech/<id>/
   model.js        trace(): the forwarding and policy logic (pure function)
   config.js       sample config + validate()
   packs.js        use cases: presets, verify commands, mapping-form schema
+  topology.js     optional: Switches dialog hooks (new-switch defaults, importers)
   pack.js         registers everything with PacketWalk.registerTech(...)
   *.test.js       golden traces (Node's built-in runner)
 ```
@@ -21,7 +22,8 @@ Then add the scripts to `index.html`, after `core/registry.js` and before `core/
 
 ```html
 <script defer src="tech/<id>/config.js?v=N"></script><script defer src="tech/<id>/model.js?v=N"></script>
-<script defer src="tech/<id>/packs.js?v=N"></script><script defer src="tech/<id>/pack.js?v=N"></script>
+<script defer src="tech/<id>/packs.js?v=N"></script><script defer src="tech/<id>/topology.js?v=N"></script>
+<script defer src="tech/<id>/pack.js?v=N"></script>
 ```
 
 Once two or more packs are loaded, a **Technology** picker appears in the header. `?tech=<id>` in the URL opens a pack directly.
@@ -59,7 +61,8 @@ Why classic scripts and not ES modules: `index.html` must work when it is opened
 | --- | --- | --- |
 | `endpoints(cfg, index)` → `[[id, label]]` | Source and destination lists. Include `["ext", "…"]` to offer an outside address (the core then asks for an IP and sets `flow.externalIp`). | required |
 | `summary(cfg, index)` → `{title, cards:[{title, info}]}` | Heading next to the title, with an expandable list | the pack name |
-| `focusTargets(cfg)` → `[[nodeId, name]]` | Camera buttons after "Full fabric" | none |
+| `focusTargets(cfg)` → `[[nodeId, name]]` | Camera buttons after "Full fabric". With more than four, only targets drawn open in the current run get buttons; the rest go in a "+N more…" select | none |
+| `topology` → see below | The **Switches** dialog (add, rename, remove switches, links, import) | button hidden |
 | `failable` → `{label, choices(cfg)}` | "Unavailable …" select; the chosen ID is passed as `flow.unavailableSpine` | hidden |
 | `options` → `[{key, label, default, title}]` | Checkboxes in Custom trace; each becomes `flow[key]` | none |
 | `traffic` → `[[value, label]]`, `noPorts` → `[value]` | Traffic types, and those without L4 ports | IP unicast |
@@ -69,12 +72,31 @@ Why classic scripts and not ES modules: `index.html` must work when it is opened
 | `viewLabel`, `tagline`, `mapperIntro`, `editorIntro` | Text | generic text |
 | `notes` → `[paragraph]`, `links` → `[[text, url]]` | The "Model scope" panel | hidden |
 
+### The Switches dialog (`ui.topology`)
+
+The core edits `cfg.leaves`, `cfg.spines` and `cfg.links` (`[leafId, spineId]` pairs) in a draft, then validates the result with the pack's `validate`. Everything technology-specific comes from this hook:
+
+```js
+topology: {
+  leafFields: [{key:"tep", label:"TEP address", type:"ipv4"}],   // type: "ipv4" | "mac" | "text"; name is always shown
+  limits: {leaves:24, spines:8},                                   // optional: disables "Add" at the limit
+  newLeaf(cfg) → {id, name, ...leafFields},                        // smart defaults for the next leaf
+  newSpine(cfg) → {id, name},
+  leafRefs: [{list:"endpoints", key:"leaf", label:"endpoint"}],    // config items that point at a leaf
+  importers: [{id, label, help, placeholder,
+               parse(text, cfg) → {leaves, spines, links, notes:[string]}}],  // throw Error(message) on bad input
+}
+```
+
+`cfg` passed to `newLeaf`, `newSpine` and `parse` is the config with the draft topology. The core helpers in `PacketWalk.topology` make these short: `next(values, fallback)` continues a numbering (`l102` → `l103`, `Leaf-2` → `Leaf-3`), `fullMesh(leafIds, spineIds)`, `leafUsers(cfg, leafRefs, test)` and `applyTopology(cfg, topo, leafRefs, moves)`; `PacketWalk.net.nextIp(addresses)` and `net.nextMac(macs)` pick the next free address. When a leaf that `leafRefs` items use disappears, the dialog asks where to move them (`moves = {oldLeafId: newLeafId}`) or lets the user keep it. See `tech/aci/topology.js` (APIC topSystem/fabricLink import) and `tech/evpn/topology.js` (`show nve peers` import).
+
 ## The run: what `trace()` returns
 
 ```js
 {
   nodes: {
     [id]: {type, label, xyz:[x,y,z],      // every device and endpoint
+           compact?,                      // a leaf the packet does not use: small closed box, faint links
            pipeline?, standby?,           // pipeline: draw an open chassis with one block per step;
                                           // standby: block labels before traffic reaches it
            port?, tep?},                  // port: label on the endpoint's access link
@@ -105,7 +127,7 @@ Step IDs with roles in the scene and app:
 | `policy` | Drawn red when `outcome` is `deny`; the outcome reads "Dropped on …" |
 | `stop` | Ends the run without delivery |
 
-Use `PacketWalk.layout.clos(leafIds, spineIds)` for leaf/spine positions, or set `xyz` yourself. The scene fits whatever you return. `PacketWalk.net` has IPv4 and MAC helpers (`ipNumber`, `parsePrefix`, `inPrefix`, `isMac`).
+Use `PacketWalk.layout.fabric(leafIds, spineIds, focus)` for leaf/spine positions, or set `xyz` yourself. The scene fits whatever you return. `focus` lists the leaves this trace uses (source and destination leaf, border leaf). It returns `{xyz, compact}`: with up to four leaves every leaf stays an open chassis in one row (the 2×2 sample's coordinates never change); with more, the focus leaves are open in front and the others are in `compact` (a `Set`), placed in up to three rows behind. Give a compact leaf `compact:true` and no `pipeline`, so the scene draws it as a small closed box with its name; never put a step on a compact node (`core/topology.test.js` checks this on a 12-leaf fabric). `layout.clos(...)` returns just `xyz`. `PacketWalk.net` has IPv4 and MAC helpers (`ipNumber`, `parsePrefix`, `inPrefix`, `isMac`).
 
 ## Tests you get for free
 
