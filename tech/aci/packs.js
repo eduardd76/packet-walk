@@ -7,7 +7,7 @@ const TwinPacks = (() => {
   const Config = typeof TwinConfig!=="undefined" ? TwinConfig : require("./config.js");
   // Editable fields per entity type. IDs are never editable, so presets keep working on a mapped config.
   const schema = {
-    endpoints:[{key:"name",label:"Name",type:"text"},{key:"leaf",label:"Leaf",type:"leaf"},{key:"ip",label:"IPv4 address",type:"text"},
+    endpoints:[{key:"name",label:"Name",type:"text"},{key:"leaf",label:"Leaf",type:"ref",of:"leaves"},{key:"ip",label:"IPv4 address",type:"text"},
       {key:"mac",label:"MAC (xxxx.xxxx.xxxx)",type:"text"},{key:"port",label:"Interface",type:"text"},{key:"vlan",label:"Access VLAN",type:"int"}],
     epgs:[{key:"name",label:"Name",type:"text"},{key:"pcTag",label:"pcTag",type:"int"},{key:"isolated",label:"Intra-EPG isolation",type:"bool"},
       {key:"preferredGroup",label:"Preferred-group member",type:"bool",optional:true}],
@@ -24,7 +24,7 @@ const TwinPacks = (() => {
       {key:"reverseFilterPorts",label:"Reverse filter ports",type:"bool",optional:true,default:true}],
     externalEpgs:[{key:"name",label:"Name",type:"text"},{key:"pcTag",label:"pcTag",type:"int"},
       {key:"subnets",label:"Subnets (longest prefix wins)",type:"list"}],
-    l3outs:[{key:"name",label:"Name",type:"text"},{key:"leaf",label:"Border leaf",type:"leaf"},{key:"port",label:"Interface",type:"text"},
+    l3outs:[{key:"name",label:"Name",type:"text"},{key:"leaf",label:"Border leaf",type:"ref",of:"leaves"},{key:"port",label:"Interface",type:"text"},
       {key:"vlan",label:"Sub-interface VLAN",type:"int",optional:true},{key:"ip",label:"Interface IP / prefix",type:"text"},
       {key:"peer",label:"Peer router IP",type:"text"},{key:"protocol",label:"Routing protocol",type:"enum",options:["BGP","OSPF","EIGRP","Static"]},
       {key:"routes",label:"Routes learned from the peer",type:"list"}],

@@ -14,7 +14,7 @@ If the real behaviour varies by platform or release, say so in the step text, an
 
 ## Adding to the ACI pack
 
-- Read `CLAUDE.md`. It lists the cross-file contracts that are easy to break: step IDs, the fixed `web`/`app` node keys, and the demo duplicated in `sample-fabric.json`.
+- The ACI pack lives in `tech/aci/`. Read `CLAUDE.md`: it lists the cross-file contracts that are easy to break: step IDs, the fixed `web`/`app` node keys, and the demo duplicated in `tech/aci/sample-fabric.json`.
 - All policy decisions go through `decide()` in `model.js`. Do not add a second contract check.
 - A new step ID needs a `case` in `checkFor()` (the switch command for that step). The tests fail if any step has no command.
 - Preset ports come from contracts: use `permit:`, `avoid:`, `replyTo:`, or `portFrom:`, never a fixed `dstPort`. Then a learner's mapped config still gets the right result.
@@ -22,7 +22,7 @@ If the real behaviour varies by platform or release, say so in the step text, an
 
 ## Adding a technology or vendor
 
-This is planned but not built yet: the code is still ACI-shaped. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Open an issue first to agree on the scope and the first golden traces before you write the model.
+Follow [docs/TECH-PACK.md](docs/TECH-PACK.md): a pack is a folder under `tech/` that registers itself with the core. `core/contract.test.js` picks it up automatically. Open an issue first to agree on the scope and the first golden traces before you write the model. Vendor command sets (the same technology on NX-OS, EOS, or Junos) are planned. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Commands shown to learners
 

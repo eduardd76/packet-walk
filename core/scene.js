@@ -1,6 +1,12 @@
 "use strict";
+// Packet Walk 3D scene: a hand-written canvas projection, no WebGL. It draws only from the run a
+// tech pack's trace() returns. Node capabilities, not technology names, decide the shape:
+//   node.pipeline → open chassis with one block per step (node.standby labels before traffic arrives)
+//   node.type==="Endpoint" → small host box; anything else → device box.
+// Step IDs with roles: ingress (enters from the "web" node), transit (via run.spine),
+// deliver (exits to the "app" node), policy (red when run.outcome is "deny").
 
-function createAciScene(canvas, onSelect) {
+function createScene(canvas, onSelect) {
   const ctx = canvas.getContext("2d");
   const mint = "#7cf6c9";
   const red = "#ff9b92";
@@ -17,7 +23,6 @@ function createAciScene(canvas, onSelect) {
     active:["#28715f","#409a83","#235b50"],
     blocked:["#733739","#9d5150","#572c33"]
   };
-  const standby = ["Decap","VRF lookup","EPG / BD","Deliver"].map((label)=>({label}));
   let previous = "";
   let pointer = null;
   let hitRegions = [];
@@ -73,13 +78,13 @@ function createAciScene(canvas, onSelect) {
 
   function layoutStages(run) {
     const steps = new Map();
-    const leaves = Object.entries(run.nodes).filter(([,node])=>node.type==="Leaf");
+    const leaves = Object.entries(run.nodes).filter(([,node])=>node.pipeline);
     const layout = {};
     for (const [id,node] of leaves) {
       const [x,y,z] = node.xyz;
       const current = run.steps.filter(({at})=>at===id);
       // Keep the boards visible before they receive traffic, including after a drop.
-      const stages = current.length ? current : standby;
+      const stages = current.length ? current : (node.standby??[]).map((label)=>({label}));
       layout[id] = stages.map((stage,i) => {
         const row = Math.floor(i/3);
         const column = row%2===0 ? i%3 : 2-i%3;
@@ -120,8 +125,8 @@ function createAciScene(canvas, onSelect) {
     const visible = Object.entries(run.nodes).filter(([id])=>showFabric || id===camera.target);
     const extents = visible.flatMap(([,node]) => {
       const [x,y,z]=node.xyz;
-      const spread=node.type==="Leaf" ? 2.62 : 1.05;
-      const depth=node.type==="Leaf" ? 1.36 : .47;
+      const spread=node.pipeline ? 2.62 : 1.05;
+      const depth=node.pipeline ? 1.36 : .47;
       return [[-spread,-depth],[-spread,depth],[spread,-depth],[spread,depth]]
         .flatMap(([dx,dz])=>[view([x+dx,y+.39,z+dz]),view([x+dx,y-.51,z+dz])]);
     });
@@ -208,7 +213,7 @@ function createAciScene(canvas, onSelect) {
     for (const [id,node] of visible.sort(([,a],[,b])=>view(a.xyz).d-view(b.xyz).d)) {
       const [x,y,z]=node.xyz;
       const active=current.at===id, down=id===run.unavailableSpine;
-      if (node.type==="Leaf") {
+      if (node.pipeline) {
         box([x,y-.20,z],2.62,1.35,.35,palettes.chassis,active?mint:"#53737b");
         box([x-2.52,y+.32,z],.08,1.35,.52,palettes.rail,"#56737b");
         box([x+2.52,y+.32,z],.08,1.35,.52,palettes.rail,"#56737b");
@@ -232,7 +237,7 @@ function createAciScene(canvas, onSelect) {
 
     for (const [id,node] of visible) {
       const [x,y,z]=node.xyz;
-      if (node.type==="Leaf") {
+      if (node.pipeline) {
         const entries=layout[id].slice().sort((a,b)=>view(a.xyz).d-view(b.xyz).d);
         for (const {stage,xyz:point,index,compact} of entries) {
           const isCurrent=index===step;

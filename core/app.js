@@ -1,9 +1,18 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const {demo,validate}=TwinConfig;
-const storageKey="vexpertai.aci-twin.v1";
-const scene=createAciScene($("scene"),jump);
+// The active technology pack: ?tech=<id> in the URL, else the last one used, else the first registered.
+const techKey="packetwalk.tech";
+const tech=(()=>{
+  let id=new URLSearchParams(location.search).get("tech");
+  try { id??=localStorage.getItem(techKey); } catch { /* per-viewer convenience only */ }
+  return PacketWalk.tech(id)??PacketWalk.techs()[0];
+})();
+try { localStorage.setItem(techKey,tech.id); } catch { /* ignore */ }
+const ui=tech.ui??{}, UC=tech.useCases;
+const demo=tech.sample, validate=tech.validate;
+const storageKey="packetwalk."+tech.id+".config";
+const scene=createScene($("scene"),jump);
 const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
 const duration=5200;
 let configuration, index, run;
@@ -20,7 +29,7 @@ function fillFacts(id,facts) {
 }
 
 // The switch command for the current step, shown on the diagram so it stays visible while the packet moves.
-const cliKey="vexpertai.aci-twin.cli";
+const cliKey="packetwalk.cli";
 let cliOn=true;
 try { cliOn=localStorage.getItem(cliKey)!=="off"; } catch { /* Keep the default when storage is unavailable. */ }
 function paintCheck(check) {
@@ -47,12 +56,10 @@ $("cli-copy").addEventListener("click",async()=>{
 
 function paintInspector() {
   const active=run.steps[step];
-  const {source,destination,protocol,dstPort}=run;
   $("step-index").textContent="STEP "+(step+1)+" / "+run.steps.length+" · "+run.nodes[active.at].label.toUpperCase();
   $("step-title").textContent=active.title;
   $("step-description").textContent=active.detail;
-  fillFacts("packet",[["Source",source.ip+" · "+source.epg.name],["Destination",destination.ip+" · "+destination.epg.name],
-    run.traffic==="arp"?["Packet","ARP request · who has "+run.arpTarget+"?"]:["Protocol",protocol+" "+run.srcPort+" → "+dstPort]]);
+  fillFacts("packet",ui.flowFacts?ui.flowFacts(run):[["Source",run.source.name],["Destination",run.destination.name]]);
   fillFacts("facts",active.facts);
   paintCheck(active.check);
   const policy=run.steps.findIndex(({id})=>id==="policy");
@@ -93,11 +100,11 @@ function selectFlow(flow, example=null) {
   $("port").value=flow.dstPort;
   $("sport").value=flow.srcPort??51000;
   $("unavailable").value=flow.unavailableSpine??"";
-  $("learned").checked=flow.learned!==false;
-  $("traffic").value=flow.traffic==="arp"?"arp":"unicast";
+  for (const option of ui.options??[]) $("opt-"+option.key).checked=flow[option.key]??option.default;
+  $("traffic").value=flow.traffic??$("traffic").options[0]?.value??"";
   if (flow.externalIp) $("external-ip").value=flow.externalIp;
   syncTraffic();
-  run=AciLab.trace(configuration,index,flow);
+  run=tech.trace(configuration,index,flow);
   run.revision=++revision;
   $("flow-error").textContent="";
   document.querySelectorAll("[data-example]").forEach((button)=>
@@ -117,14 +124,15 @@ function selectFlow(flow, example=null) {
 
 function currentFlow() {
   return {source:$("source").value,destination:$("destination").value,protocol:$("protocol").value,
-    dstPort:$("port").valueAsNumber,srcPort:$("sport").valueAsNumber,unavailableSpine:$("unavailable").value||undefined,learned:$("learned").checked,
-    traffic:$("traffic").value,externalIp:$("external-ip").value.trim()};
+    dstPort:$("port").valueAsNumber,srcPort:$("sport").valueAsNumber,unavailableSpine:$("unavailable").value||undefined,
+    traffic:$("traffic").value,externalIp:$("external-ip").value.trim(),
+    ...Object.fromEntries((ui.options??[]).map(({key})=>[key,$("opt-"+key).checked]))};
 }
 
-// An ARP request has no L4 protocol or port, so those inputs do not apply.
+// Some traffic types (ARP) have no L4 protocol or port, so those inputs do not apply.
 function syncTraffic() {
   $("external-field").hidden=$("source").value!=="ext"&&$("destination").value!=="ext";
-  const isArp=$("traffic").value==="arp";
+  const isArp=(ui.noPorts??[]).includes($("traffic").value);
   $("protocol").disabled=isArp;
   $("port").disabled=isArp;
   $("sport").disabled=isArp;
@@ -135,36 +143,50 @@ function updateConfiguration(cfg,validated) {
   const prev=run&&currentFlow();
   configuration=cfg;
   index=validated;
-  $("tenant").textContent=cfg.tenant+" · "+cfg.apps.length+(cfg.apps.length===1?" application":" applications");
-  $("applications").replaceChildren(...cfg.apps.map((app)=>{
-    const epgs=cfg.epgs.filter((e)=>e.app===app.id);
+  const summary=ui.summary?.(cfg,index)??{title:tech.name,cards:[]};
+  $("tenant").textContent=summary.title;
+  $("applications").replaceChildren(...summary.cards.map((item)=>{
     const card=document.createElement("article"), title=document.createElement("h3"), info=document.createElement("p");
-    title.textContent=app.name;
-    info.textContent=epgs.map((epg)=>epg.name+" · "+index.bds.get(epg.bd).name).join(" / ")||"No endpoint groups";
+    title.textContent=item.title;
+    info.textContent=item.info;
     card.append(title,info);
     return card;
   }));
-  const endpoints=cfg.endpoints.map((ep)=>[ep.id,ep.name+" · "+ep.ip+" ("+index.leaves.get(ep.leaf).name+")"]);
-  const known=(id)=>index.endpoints.has(id)||(id==="ext"&&cfg.l3outs?.length>0);
-  const source=known(prev?.source)?prev.source:endpoints[0][0];
+  const choices=ui.endpoints(cfg,index);
+  const known=(id)=>choices.some(([value])=>value===id);
+  const source=known(prev?.source)?prev.source:choices[0][0];
   const destination=known(prev?.destination)&&prev.destination!==source?prev.destination:
-    endpoints.find(([id])=>id!==source)[0];
-  // Outside addresses are reachable only through an L3Out, so offer them only when one exists.
-  const choices=cfg.l3outs?.length?[...endpoints,["ext","Outside the fabric (via L3Out)…"]]:endpoints;
+    choices.find(([id])=>id!==source)[0];
   fillSelect("source",choices,source);
   fillSelect("destination",choices,destination);
-  fillSelect("unavailable",[["","None"],...cfg.spines.map(({id,name})=>[id,name])]);
-  for(const leaf of cfg.leaves) document.querySelector('[data-focus="'+leaf.id+'"]').textContent=leaf.name;
+  $("unavailable-field").hidden=!ui.failable;
+  if (ui.failable) fillSelect("unavailable",[["","None"],...ui.failable.choices(cfg)]);
+  renderFocusTargets(cfg);
   renderPack();
-  selectFlow({source,destination,protocol:prev?.protocol??"TCP",traffic:prev?.traffic,learned:prev?.learned,externalIp:prev?.externalIp,dstPort:
+  selectFlow({source,destination,protocol:prev?.protocol??"TCP",traffic:prev?.traffic,externalIp:prev?.externalIp,
+    ...Object.fromEntries((ui.options??[]).map(({key})=>[key,prev?.[key]])),dstPort:
     Number.isInteger(prev?.dstPort)&&prev.dstPort>=1&&prev.dstPort<=65535?prev.dstPort:8443});
-  const currentFocus=document.querySelector("[data-focus][aria-pressed=true]").dataset.focus;
+  const currentFocus=document.querySelector("[data-focus][aria-pressed=true]")?.dataset.focus??"fabric";
   focusCamera(currentFocus);
+}
+
+// Camera focus buttons: the whole view, then one per device the pack offers (leaves, for ACI).
+function renderFocusTargets(cfg) {
+  const current=document.querySelector("[data-focus][aria-pressed=true]")?.dataset.focus;
+  const targets=[["fabric","Full fabric"],...(ui.focusTargets?.(cfg)??[])];
+  $("view-switch").replaceChildren(...targets.map(([id,name])=>{
+    const button=document.createElement("button");
+    button.dataset.focus=id;
+    button.textContent=name;
+    button.setAttribute("aria-pressed",String(id===(targets.some(([t])=>t===current)?current:"fabric")));
+    button.addEventListener("click",()=>focusCamera(id));
+    return button;
+  }));
 }
 
 function focusCamera(target) {
   scene.focus(target);
-  $("view-label").textContent=target==="fabric"?"SINGLE-POD FABRIC":run.nodes[target].label.toUpperCase()+" · CHASSIS";
+  $("view-label").textContent=target==="fabric"?ui.viewLabel??"FABRIC":run.nodes[target].label.toUpperCase()+" · CHASSIS";
   document.querySelectorAll("[data-focus]").forEach((item)=>
     item.setAttribute("aria-pressed",String(item.dataset.focus===target)));
 }
@@ -176,12 +198,13 @@ $("flow").addEventListener("submit",(event)=>{
     $("flow-error").textContent="Select two different endpoints.";
     return;
   }
-  if (flow.traffic!=="arp"&&[flow.srcPort,flow.dstPort].some((p)=>!Number.isInteger(p)||p<1||p>65535)) {
+  if (!(ui.noPorts??[]).includes(flow.traffic)&&[flow.srcPort,flow.dstPort].some((p)=>!Number.isInteger(p)||p<1||p>65535)) {
     $("flow-error").textContent="Ports must be whole numbers from 1 to 65535.";
     return;
   }
+  const problem=ui.checkFlow?.(flow);
+  if (problem) { $("flow-error").textContent=problem; return; }
   if (flow.source==="ext"||flow.destination==="ext") {
-    if (flow.traffic==="arp") { $("flow-error").textContent="ARP stays inside one subnet. Choose IP unicast for traffic through an L3Out."; return; }
     if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(flow.externalIp)||flow.externalIp.split(".").some((n)=>Number(n)>255)) {
       $("flow-error").textContent="Enter an IPv4 address outside the fabric, for example 198.19.99.10."; return;
     }
@@ -189,34 +212,34 @@ $("flow").addEventListener("submit",(event)=>{
   selectFlow(flow);
 });
 // ---- Use-case packs (definitions and pure helpers live in packs.js) ----
-const packKey="vexpertai.aci-twin.pack";
-let currentPack=TwinPacks.packs[0];
-try { currentPack=TwinPacks.packs.find((p)=>p.id===localStorage.getItem(packKey))??currentPack; } catch { /* per-viewer convenience only */ }
+const packKey="packetwalk."+tech.id+".usecase";
+let currentPack=UC.packs[0];
+try { currentPack=UC.packs.find((p)=>p.id===localStorage.getItem(packKey))??currentPack; } catch { /* per-viewer convenience only */ }
 
-const groups=[...new Set(TwinPacks.packs.map((p)=>p.group))];
+const groups=[...new Set(UC.packs.map((p)=>p.group))];
 $("pack").replaceChildren(...groups.map((group)=>{
   const optgroup=document.createElement("optgroup");
   optgroup.label=group;
-  optgroup.append(...TwinPacks.packs.filter((p)=>p.group===group).map((p)=>new Option(p.title,p.id)));
+  optgroup.append(...UC.packs.filter((p)=>p.group===group).map((p)=>new Option(p.title,p.id)));
   return optgroup;
 }));
 
-const endpointName=(id,flow)=>id==="ext"?"External "+flow.externalIp:TwinPacks.find(configuration,"endpoints",id)?.name??id;
-function runPreset(preset) { selectFlow(TwinPacks.resolveFlow(preset,configuration),preset.id); }
-function firstPreset() { return currentPack.presets.find((p)=>TwinPacks.available(p,configuration)); }
+const endpointName=(id,flow)=>id==="ext"?"External "+flow.externalIp:UC.find(configuration,"endpoints",id)?.name??id;
+function runPreset(preset) { selectFlow(UC.resolveFlow(preset,configuration),preset.id); }
+function firstPreset() { return currentPack.presets.find((p)=>UC.available(p,configuration)); }
 
 function renderPack() {
   $("pack").value=currentPack.id;
   $("pack-summary").textContent=currentPack.summary;
   $("pack-presets").replaceChildren(...currentPack.presets.map((preset)=>{
-    const button=document.createElement("button"), ok=TwinPacks.available(preset,configuration);
+    const button=document.createElement("button"), ok=UC.available(preset,configuration);
     button.type="button";
     button.dataset.example=preset.id;
     button.disabled=!ok;
     if (ok) {
-      const flow=TwinPacks.resolveFlow(preset,configuration);
-      button.textContent=TwinPacks.label(preset,configuration);
-      button.title=endpointName(flow.source,flow)+" → "+endpointName(flow.destination,flow)+(flow.traffic==="arp"?" · ARP":" · "+flow.protocol+"/"+flow.dstPort);
+      const flow=UC.resolveFlow(preset,configuration);
+      button.textContent=UC.label(preset,configuration);
+      button.title=endpointName(flow.source,flow)+" → "+endpointName(flow.destination,flow)+((ui.noPorts??[]).includes(flow.traffic)?" · "+flow.traffic.toUpperCase():" · "+flow.protocol+"/"+flow.dstPort);
     } else {
       button.textContent=preset.label.replace(/ ?\{protocol\}\/\{port\}/,"");
       button.title="Not available: this trace needs objects that are missing from your configuration.";
@@ -226,13 +249,13 @@ function renderPack() {
   }));
   $("pack-commands").replaceChildren(...currentPack.verify.map((command)=>{
     const item=document.createElement("li"), code=document.createElement("code");
-    code.textContent=TwinPacks.resolve(command,configuration);
+    code.textContent=UC.resolve(command,configuration);
     item.append(code);
     return item;
   }));
 }
 $("pack").addEventListener("change",()=>{
-  currentPack=TwinPacks.packs.find((p)=>p.id===$("pack").value);
+  currentPack=UC.packs.find((p)=>p.id===$("pack").value);
   try { localStorage.setItem(packKey,currentPack.id); } catch { /* ignore */ }
   renderPack();
   const preset=firstPreset();
@@ -246,9 +269,9 @@ function fieldControl(field,type,id,value) {
     control=document.createElement("input");
     control.type="checkbox";
     control.checked=(value??field.default)===true;
-  } else if (field.type==="enum"||field.type==="leaf") {
+  } else if (field.type==="enum"||field.type==="ref") {
     control=document.createElement("select");
-    const options=field.type==="leaf"?configuration.leaves.map((l)=>[l.id,l.name]):field.options.map((o)=>[o,o]);
+    const options=field.type==="ref"?ui.choices(field.of,configuration):field.options.map((o)=>[o,o]);
     if (field.optional) options.unshift(["","Default"]);
     control.append(...options.map(([v,label])=>new Option(label,v)));
     control.value=value??"";
@@ -267,18 +290,17 @@ function fieldControl(field,type,id,value) {
   return label;
 }
 function fillMapper(values) {
-  $("mapper-fields").replaceChildren(...TwinPacks.entitiesFor(currentPack,configuration).map(({type,id})=>{
-    const item=TwinPacks.find(configuration,type,id), from=TwinPacks.find(values,type,id)??item;
+  $("mapper-fields").replaceChildren(...UC.entitiesFor(currentPack,configuration).map(({type,id})=>{
+    const item=UC.find(configuration,type,id), from=UC.find(values,type,id)??item;
     const fieldset=document.createElement("fieldset"), legend=document.createElement("legend");
-    legend.textContent=TwinPacks.typeLabels[type]+" · "+item.name;
-    fieldset.append(legend,...TwinPacks.schema[type].map((field)=>fieldControl(field,type,id,from[field.key])));
+    legend.textContent=UC.typeLabels[type]+" · "+item.name;
+    fieldset.append(legend,...UC.schema[type].map((field)=>fieldControl(field,type,id,from[field.key])));
     return fieldset;
   }));
 }
 $("map-pack").onclick=()=>{
   $("mapper-title").textContent="Map “"+currentPack.title+"” to your lab";
-  $("mapper-intro").textContent="Replace the sample values with your own: names, addresses, VLANs, VNIDs, pcTags and contract ports. "+
-    "Only the objects this use case uses are listed. Their IDs stay the same, so the traces keep working.";
+  $("mapper-intro").textContent=ui.mapperIntro??"Replace the sample values with your own. Only the objects this use case uses are listed.";
   $("mapper-status").textContent="";
   fillMapper(configuration);
   $("mapper").showModal();
@@ -293,7 +315,7 @@ $("mapper-form").addEventListener("submit",(event)=>{
   const values=[...$("mapper-fields").querySelectorAll("[data-key]")].map((el)=>
     ({type:el.dataset.type,id:el.dataset.id,key:el.dataset.key,raw:el.type==="checkbox"?el.checked:el.value}));
   try {
-    const next=TwinPacks.applyValues(configuration,values);
+    const next=UC.applyValues(configuration,values);
     updateConfiguration(next,validate(next));
     persist(next);
     $("mapper").close();
@@ -305,7 +327,6 @@ $("mapper-form").addEventListener("submit",(event)=>{
 function persist(cfg) {
   try { localStorage.setItem(storageKey,JSON.stringify(cfg)); return true; } catch { return false; }
 }
-document.querySelectorAll("[data-focus]").forEach((button)=>button.addEventListener("click",()=>focusCamera(button.dataset.focus)));
 $("previous").onclick=()=>jump(step-1);
 $("next").onclick=()=>jump(step+1);
 $("restart").onclick=()=>jump(0);
@@ -342,7 +363,7 @@ $("export-config").onclick=()=>{
   const url=URL.createObjectURL(new Blob([pretty(configuration)],{type:"application/json"}));
   const link=document.createElement("a");
   link.href=url;
-  link.download="aci-twin.json";
+  link.download="packet-walk-"+tech.id+".json";
   link.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
@@ -373,9 +394,45 @@ function draw(now) {
   scene.draw(run,step,reducedMotion.matches||(!playing&&phase===0)?.65:phase);
 }
 
+// ---- Static, per-technology page content ----
+function renderTechChrome() {
+  document.title="Packet Walk · "+tech.name;
+  $("tech-name").textContent=tech.name;
+  $("title").replaceChildren(ui.title??tech.title??tech.name,Object.assign(document.createElement("span"),{textContent:"."}));
+  $("title").title=ui.tagline??"";
+  $("editor-intro").textContent=ui.editorIntro??"Import a JSON file or edit it below. Valid configurations are saved in this browser.";
+  fillSelect("traffic",ui.traffic??[["unicast","IP unicast"]]);
+  $("unavailable-label").textContent=ui.failable?.label??"Unavailable device";
+  $("flow-options").replaceChildren(...(ui.options??[]).map((option)=>{
+    const label=document.createElement("label"), input=document.createElement("input");
+    label.className="check";
+    label.title=option.title??"";
+    input.type="checkbox";
+    input.id="opt-"+option.key;
+    input.checked=option.default!==false;
+    label.append(input,option.label);
+    return label;
+  }));
+  const notes=(ui.notes??[]).map((text)=>Object.assign(document.createElement("p"),{textContent:text}));
+  const links=document.createElement("p");
+  (ui.links??[]).forEach(([text,url],i)=>{
+    if (i) links.append(" · ");
+    links.append(Object.assign(document.createElement("a"),{href:url,textContent:text}));
+  });
+  $("notes").replaceChildren(...notes,...(ui.links?.length?[links]:[]));
+  $("model-notes").hidden=!notes.length;
+  // Technology picker, shown only when more than one pack is loaded.
+  const all=PacketWalk.techs();
+  $("tech-picker").hidden=all.length<2;
+  fillSelect("tech",all.map(({id,name})=>[id,name]),tech.id);
+  $("tech").onchange=()=>{ location.search="?tech="+encodeURIComponent($("tech").value); };
+}
+renderTechChrome();
+
 let initial=demo;
 try {
-  const saved=JSON.parse(localStorage.getItem(storageKey));
+  // Read the current key, then the pack's pre-rename key once, so saved labs survive upgrades.
+  const saved=JSON.parse(localStorage.getItem(storageKey)??(tech.legacyStorageKey&&localStorage.getItem(tech.legacyStorageKey)));
   if(saved) { validate(saved); initial=saved; }
 } catch { /* Fall back to the sample if stored data is unavailable or invalid. */ }
 updateConfiguration(initial,validate(initial));

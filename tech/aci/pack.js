@@ -1,0 +1,50 @@
+"use strict";
+// Cisco ACI technology pack: registers the ACI model with the Packet Walk core.
+// Everything the UI needs to know about ACI is here; core/app.js stays technology-neutral.
+(() => {
+  const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
+  const Config = typeof TwinConfig!=="undefined" ? TwinConfig : require("./config.js");
+  const Lab = typeof AciLab!=="undefined" ? AciLab : require("./model.js");
+  const Packs = typeof TwinPacks!=="undefined" ? TwinPacks : require("./packs.js");
+
+  Core.registerTech({
+    id:"aci",
+    name:"Cisco ACI",
+    title:"ACI Digital Twin",
+    sample:Config.demo,
+    validate:Config.validate,
+    trace:Lab.trace,
+    useCases:Packs,
+    // Configs saved before the Packet Walk rename are read once from this key.
+    legacyStorageKey:"vexpertai.aci-twin.v1",
+    ui:{
+      viewLabel:"SINGLE-POD FABRIC",
+      tagline:"Model your applications and follow a packet through the switches, endpoint groups, and contracts that decide its path.",
+      summary:(cfg,index)=>({title:cfg.tenant+" · "+cfg.apps.length+(cfg.apps.length===1?" application":" applications"),
+        cards:cfg.apps.map((app)=>({title:app.name,info:cfg.epgs.filter((e)=>e.app===app.id)
+          .map((epg)=>epg.name+" · "+index.bds.get(epg.bd).name).join(" / ")||"No endpoint groups"}))}),
+      focusTargets:(cfg)=>cfg.leaves.map(({id,name})=>[id,name]),
+      // Flow sources and destinations. "ext" is the core's outside-address endpoint (asks for an IP).
+      endpoints:(cfg,index)=>{
+        const list=cfg.endpoints.map((ep)=>[ep.id,ep.name+" · "+ep.ip+" ("+index.leaves.get(ep.leaf).name+")"]);
+        return cfg.l3outs?.length?[...list,["ext","Outside the fabric (via L3Out)…"]]:list;
+      },
+      traffic:[["unicast","IP unicast"],["arp","ARP request"]],
+      noPorts:["arp"],
+      failable:{label:"Unavailable spine",choices:(cfg)=>cfg.spines.map(({id,name})=>[id,name])},
+      options:[{key:"learned",label:"Destination learned on ingress leaf",default:true,
+        title:"When off, the ingress leaf has not learned the remote destination yet: the packet goes through the spine proxy and the egress leaf applies policy."}],
+      checkFlow:(flow)=>flow.traffic==="arp"&&(flow.source==="ext"||flow.destination==="ext")?
+        "ARP stays inside one subnet. Choose IP unicast for traffic through an L3Out.":"",
+      flowFacts:(run)=>[["Source",run.source.ip+" · "+run.source.epg.name],["Destination",run.destination.ip+" · "+run.destination.epg.name],
+        run.traffic==="arp"?["Packet","ARP request · who has "+run.arpTarget+"?"]:["Protocol",run.protocol+" "+run.srcPort+" → "+run.dstPort]],
+      // Choices for mapping-form fields of type "ref".
+      choices:(of,cfg)=>(cfg[of]??[]).map(({id,name})=>[id,name]),
+      mapperIntro:"Replace the sample values with your own: names, addresses, VLANs, VNIDs, pcTags and contract ports. "+
+        "Only the objects this use case uses are listed. Their IDs stay the same, so the traces keep working.",
+      editorIntro:"Import a twin JSON file or edit it below. You can change applications, EPGs, BDs, VRFs, endpoints, contracts, switches, TEPs, and fabric links. Valid configurations are saved in this browser.",
+      notes:["The twin models known IPv4 endpoints, tagged static attachments, directional TCP or UDP destination-port permits, and intra-EPG isolation. It supports same-leaf and cross-leaf forwarding within a VRF. Each trace is a simulation from the supplied configuration. The JSON format is specific to this twin. The blocks inside each chassis represent logical lookup and policy decisions using APIC constructs. The order is a teaching sequence, and exact hardware stages vary by platform and traffic type. The alternate-spine trace starts with one fabric path unavailable and represents the state after convergence. When the destination is not learned on the ingress leaf, the egress leaf applies policy. L2 traffic goes to the spine proxy, or is flooded through the BD's multicast group (GIPo) when the BD is set to flood unknown unicast. ARP requests follow the BD's ARP flooding setting and are allowed by the implicit ARP rule rather than by contracts. The twin assumes every endpoint is known to the spine COOP database, so spine glean is not shown. IP multicast (IGMP snooping, PIM) is not modeled. L3Out traffic is classified by longest prefix against the VRF's external EPG subnets. 0.0.0.0/0 uses the reserved pcTag 15 as a destination and the VRF pcTag as a source. Policy follows the default ingress enforcement direction, so it runs on the leaf with the endpoint. Contracts are evaluated per pcTag pair: forward on the destination port, the return rule on the source port when reverse filter ports are on, vzAny, the preferred group, and the implicit deny. Stateful filters, TCP flags, taboo contracts and contract priorities are not modeled. Proxy ARP for isolated EPGs is not modeled. Shared L3Outs, transit routing, and BD subnet advertisement are not modeled. The internal VLAN IDs a leaf uses are switch-local and are described but not shown. The command shown on the diagram for each step is what to run on that switch (or the APIC) to see the same state in a real fabric. Commands marked “syntax varies” differ between NX-OS releases."],
+      links:[["Cisco ACI Contract Guide", "https://www.cisco.com/c/en/us/products/collateral/networking/cloud-networking/application-centric-infrastructure/contract-guide.html"], ["Cisco ACI forwarding", "https://www.cisco.com/c/en/us/td/docs/dcn/aci/apic/6x/aci-fundamentals/cisco-aci-fundamentals-62x/fundamentals-62x.html"]],
+    },
+  });
+})();

@@ -1,0 +1,64 @@
+"use strict";
+// The core contract every technology pack must meet. It discovers tech/*/pack.js on its own, so a new
+// pack is tested the moment it is added: every use-case trace must produce a run the scene and app can draw.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const PacketWalk = require("./registry.js");
+
+const techDir = path.join(__dirname, "..", "tech");
+for (const dir of fs.readdirSync(techDir)) {
+  const file = path.join(techDir, dir, "pack.js");
+  if (fs.existsSync(file)) require(file);
+}
+
+test("at least one technology pack is registered", () => {
+  assert.ok(PacketWalk.techs().length >= 1);
+});
+
+test("the registry rejects incomplete and duplicate packs", () => {
+  assert.throws(() => PacketWalk.registerTech({id: "broken"}), /missing: name, sample, validate, trace, useCases/);
+  const first = PacketWalk.techs()[0];
+  assert.throws(() => PacketWalk.registerTech(first), /registered twice/);
+});
+
+test("the Clos layout places every device apart, centred on zero", () => {
+  const layout = PacketWalk.layout.clos(["a", "b", "c"], ["x", "y"]);
+  assert.deepEqual(layout.b, [0, .6, .1]);
+  assert.equal(layout.a[0], -layout.c[0]);
+  assert.equal(new Set(Object.values(layout).map((p) => p.join())).size, 5);
+});
+
+for (const tech of PacketWalk.techs()) {
+  const ui = tech.ui ?? {};
+  test(tech.id + ": the sample validates and every UI hook it declares works on it", () => {
+    const index = tech.validate(tech.sample);
+    assert.ok(Array.isArray(ui.endpoints(tech.sample, index)) && ui.endpoints(tech.sample, index).length >= 2);
+    if (ui.summary) assert.ok(typeof ui.summary(tech.sample, index).title === "string");
+    if (ui.focusTargets) assert.ok(ui.focusTargets(tech.sample).every(([id, name]) => id && name));
+    if (ui.failable) assert.ok(Array.isArray(ui.failable.choices(tech.sample)));
+  });
+
+  for (const useCase of tech.useCases.packs) {
+    for (const preset of useCase.presets) {
+      test(tech.id + " / " + useCase.id + " / " + preset.id + ": the run meets the scene contract", () => {
+        const index = tech.validate(tech.sample);
+        const run = tech.trace(tech.sample, index, tech.useCases.resolveFlow(preset, tech.sample));
+        assert.ok(["deliver", "deny", "unreachable", "unsupported"].includes(run.outcome), "outcome " + run.outcome);
+        assert.ok(run.nodes.web && run.nodes.app, "the source and destination nodes are named web and app");
+        for (const [id, node] of Object.entries(run.nodes)) {
+          assert.ok(node.label && Array.isArray(node.xyz) && node.xyz.length === 3, id + " needs a label and xyz");
+        }
+        for (const [a, b] of run.links) assert.ok(run.nodes[a] && run.nodes[b], "link " + a + "-" + b + " uses known nodes");
+        assert.ok(run.steps.length > 0);
+        assert.equal(new Set(run.steps.map((s) => s.id)).size, run.steps.length, "step IDs are unique");
+        for (const s of run.steps) {
+          assert.ok(run.nodes[s.at], s.id + " happens on a known node");
+          assert.ok(s.label && s.title && s.detail && Array.isArray(s.facts), s.id + " has label, title, detail, facts");
+          if (s.id === "transit") assert.ok(run.nodes[run.spine], "transit needs run.spine");
+        }
+      });
+    }
+  }
+}

@@ -1,22 +1,26 @@
 # Architecture
 
-## Today: one technology, wired in
+## Layout
 
-The current code is a single Cisco ACI simulator:
+```
+index.html          loads core/registry.js, each tech pack, then core/scene.js and core/app.js
+core/
+  registry.js       PacketWalk global: registerTech(), tech(id), techs(), layout.clos()
+  scene.js          3D canvas projection; draws any run from its nodes, links, and steps
+  app.js            state, timeline, inspector, CLI box, use cases, mapping form, editor, storage
+  style.css
+  contract.test.js  checks every registered pack's runs against the scene contract
+tech/aci/           the Cisco ACI pack (model, config, use cases, golden traces, pack.js)
+docs/               ARCHITECTURE.md (this file), TECH-PACK.md (how to write a pack)
+```
 
-| File | Role | Technology-specific? |
-| --- | --- | --- |
-| `scene.js` | 3D canvas projection, packet animation, step blocks inside each switch | Partly: it draws a leaf/spine chassis and uses a fixed layout |
-| `app.js` | State, timeline, inspector, CLI box, use-case picker, map-to-your-lab form | Mostly generic |
-| `model.js` | `trace()`: forwarding and policy decisions, step text, switch commands | ACI |
-| `config.js` | Config schema, validation, sample fabric | ACI, with a fixed `l101`/`l102`/`s201`/`s202` topology |
-| `packs.js` | Use cases: presets, verify commands, mapping-form schema | ACI |
+The core knows nothing about ACI. Everything it needs comes from the pack's registration (`docs/TECH-PACK.md`): the sample, `validate`, `trace`, use cases, and optional UI hooks such as which devices can be focused or failed, which flow options exist, and the Model scope text.
 
-The contract that makes a split possible already exists. **Every trace returns the same `run` shape**, and the scene, timeline, inspector, and CLI box consume only that shape:
+The contract between a pack and the core is the **run** that `trace()` returns:
 
 ```js
 run = {
-  nodes: {id: {type, label, xyz, tep?, port?}},   // devices and endpoints
+  nodes: {id: {type, label, xyz, pipeline?, standby?, port?, tep?}},
   links: [[a, b], ...],
   steps: [{id, label, title, at, detail, facts: [[k, v]], check: {on, cmd, why, approx}}],
   outcome: "deliver" | "deny" | "unreachable" | "unsupported",
@@ -24,32 +28,13 @@ run = {
 }
 ```
 
-## Target: a core plus technology packs plus vendor command sets
+The scene draws by capability, not by technology. A node with `pipeline: true` is an open chassis with one block per step, and any other node is a box. So a new technology needs no scene changes unless it needs a new device shape.
 
-```
-core/        topology + automatic layout, 3D scene, timeline, inspector, CLI box,
-             use-case picker, mapping form, persistence
-devices/     device types: shape, port layout, pipeline stages
-             (leaf, spine, router, firewall, host, ...)
-tech/aci/    schema, validate(), trace(), use cases, golden traces
-tech/evpn/   VXLAN BGP EVPN: same interface, different semantics
-vendors/     command sets per technology: nxos, eos, junos, ...
-```
+### Storage
 
-### A technology pack
+Per technology: `packetwalk.<id>.config` (the validated config) and `packetwalk.<id>.usecase`. Shared: `packetwalk.tech` (last pack) and `packetwalk.cli` (command box on or off). A pack can name a `legacyStorageKey`; ACI reads its pre-rename key `vexpertai.aci-twin.v1` once, so saved labs survive.
 
-```js
-{
-  id: "aci",
-  schema,                 // what the mapping form edits
-  sample,                 // the demo configuration
-  validate(cfg),          // throws a readable Error, returns an index
-  trace(cfg, index, flow) // returns run (shape above), step.check left empty
-  useCases,               // today's packs.js entries
-}
-```
-
-### A vendor command set
+## Planned: vendor command sets
 
 The same EVPN trace needs NX-OS, EOS, or Junos commands. So commands move out of `trace()` and into a table keyed by step ID:
 
@@ -58,12 +43,12 @@ The same EVPN trace needs NX-OS, EOS, or Junos commands. So commands move out of
   commands: { lookup: (step, ctx) => ({cmd: "show bgp evpn route-type mac-ip " + ctx.dst.ip, why: "..."}) } }
 ```
 
-Today's `checkFor()` in `model.js` is the first such table: ACI on NX-OS.
+Today's `checkFor()` in `tech/aci/model.js` is the first such table: ACI on NX-OS. Moving it behind a `vendors/` lookup is the next structural step, once a second vendor needs it.
 
 ## Roadmap
 
-1. **Publish the ACI twin as it is.** ✅ This repository.
-2. **Extract the core.** Free the topology: any number of devices, automatic layout, IDs no longer locked. Move ACI into `tech/aci/`. Keep every existing test green during the move.
+1. **Publish the ACI twin as it is.** ✅
+2. **Extract the core.** ✅ `core/` and `tech/aci/`, a pack registry, a contract test for every pack, and a free topology (ACI now takes 1–8 leaves and 1–4 spines with any IDs, laid out automatically).
 3. **Second technology: VXLAN BGP EVPN.** It is close to ACI (VNIs, VTEPs, anycast gateway) but uses BGP EVPN route types 2 and 5 instead of COOP and the spine proxy. If the core is right, the second pack needs no scene changes.
 4. **Second vendor for the same technology** (for example EVPN on Arista EOS). This proves the vendor layer is separate from the semantics.
 5. **Topology import** from containerlab (and EVE-NG/GNS3 exports), so an emulated lab can be explained step by step.

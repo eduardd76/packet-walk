@@ -80,7 +80,7 @@ const TwinConfig = (() => {
     const text=(v)=>typeof v==="string"&&v.trim().length>0&&v.length<=80;
     const unique=(values,label)=>check(new Set(values).size===values.length,"Duplicate "+label+".");
     check(cfg && cfg.version===1 && text(cfg.tenant),"Use version 1 and a tenant name.");
-    const groups={leaves:[2,2],spines:[2,2],apps:[1,12],vrfs:[1,12],bds:[1,48],epgs:[1,60],endpoints:[2,100],contracts:[0,120]};
+    const groups={leaves:[1,8],spines:[1,4],apps:[1,12],vrfs:[1,12],bds:[1,48],epgs:[1,60],endpoints:[2,100],contracts:[0,120]};
     const index={};
     for (const [key,[min,max]] of Object.entries(groups)) {
       const items=cfg[key];
@@ -90,12 +90,9 @@ const TwinConfig = (() => {
       unique(items.map(({id})=>id),key+" ID");
       index[key]=new Map(items.map((item)=>[item.id,item]));
     }
-    for (const [key,expected] of [["leaves",["l101","l102"]],["spines",["s201","s202"]]]) {
-      check(expected.every((id)=>index[key].has(id)),key+" must use IDs "+expected.join(", ")+". You can rename the switches.");
-    }
     check(cfg.leaves.every(({tep})=>ipNumber(tep)!==null),"Leaf TEPs must be IPv4 addresses.");
     unique(cfg.leaves.map(({tep})=>ipNumber(tep)),"leaf TEP");
-    check(Array.isArray(cfg.links)&&cfg.links.length<=4&&cfg.links.every((p)=>Array.isArray(p)&&p.length===2&&index.leaves.has(p[0])&&index.spines.has(p[1])),
+    check(Array.isArray(cfg.links)&&cfg.links.length<=cfg.leaves.length*cfg.spines.length&&cfg.links.every((p)=>Array.isArray(p)&&p.length===2&&index.leaves.has(p[0])&&index.spines.has(p[1])),
       "Each link must contain a leaf ID followed by a spine ID.");
     unique(cfg.links.map((link)=>link.join("/")),"fabric link");
     for (const vrf of cfg.vrfs) {

@@ -8,7 +8,9 @@ Packet Walk is an open-source, explainable forwarding simulator. It animates a p
 
 It complements emulators such as EVE-NG, GNS3, and containerlab rather than replacing them. Emulators run vendor images and show *what* a device does. Packet Walk models the forwarding logic and shows *why*. It needs no images or licences, and it runs offline in a browser.
 
-**First technology: Cisco ACI.** A two-leaf, two-spine pod with routing, bridging, endpoint learning and the spine proxy, ARP and BUM flooding, L3Out, and contract direction (vzAny, preferred group, reverse filter ports). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how more technologies and vendors plug in, and [CONTRIBUTING.md](CONTRIBUTING.md) to add one.
+**First technology: Cisco ACI.** A leaf-spine pod (two leaves and two spines in the sample, up to 8 leaves and 4 spines) with routing, bridging, endpoint learning and the spine proxy, ARP and BUM flooding, L3Out, and contract direction (vzAny, preferred group, reverse filter ports). More technologies plug in as packs: see [docs/TECH-PACK.md](docs/TECH-PACK.md) to write one, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, and [CONTRIBUTING.md](CONTRIBUTING.md) for the accuracy rules.
+
+**Try it in your browser:** https://eduardd76.github.io/packet-walk/
 
 ![A packet dropped at Leaf 102's policy check, with the command to prove it on the switch](docs/screenshot.png)
 
@@ -38,8 +40,8 @@ The mapping is saved in this browser, and each use case you map adds to the same
 
 **Full way: the whole fabric as JSON.**
 
-1. Make a copy of `sample-fabric.json`. Keep `version` set to 1.
-2. Map the four switch IDs to your switches by changing their names. Keep `l101`, `l102`, `s201`, and `s202` as the topology IDs, and enter the two leaf TEPs. Put the available leaf-to-spine links in `links`, as `[leafId, spineId]` pairs.
+1. Make a copy of `tech/aci/sample-fabric.json`. Keep `version` set to 1.
+2. List your leaves (1–8, each with a TEP) and spines (1–4). IDs are yours to choose, and the 3D view lays them out automatically. Put the available leaf-to-spine links in `links`, as `[leafId, spineId]` pairs. The use-case traces refer to the sample's IDs (`l101`, `s201`, …), so keep those if you want them to run on your config.
 3. Enter the VRFs, BDs, application profiles, and EPGs. Every BD refers to a VRF and has a gateway address with a prefix. It can also carry the optional flooding settings described below. Every EPG refers to an application and a BD. Use your lab's VNIDs and pcTags.
 4. Map each endpoint to an EPG and leaf, with its IPv4 address, MAC in `xxxx.xxxx.xxxx` form, port, and tagged VLAN. Each contract specifies a consumer EPG, provider EPG, protocol, and destination port list.
 5. Open **Edit configuration → Import JSON → Validate and apply**. Select the endpoints and protocol, set the destination port, and click **Trace flow**. Click a stage or press **Play** to see the decision in the 3D chassis.
@@ -93,16 +95,18 @@ The four "inside" rows never leave the leaf: they have no VXLAN encapsulation, s
 
 ## Files and scope
 
-| File | Responsibility |
+| Path | Responsibility |
 | --- | --- |
-| `index.html`, `style.css` | Page, configuration editor, and walkthrough layout |
-| `config.js`, `sample-fabric.json` | Model validation and sample fabric data |
-| `model.js` | Deterministic forwarding, policy decisions, and step explanations |
-| `scene.js` | 3D fabric, switch cutaways, and packet animation |
-| `packs.js` | Use cases: their traces, the objects they need, and their verify commands |
-| `app.js` | Use-case picker, map-to-your-lab form, flow controls, timeline, configuration import/export, and browser persistence |
+| `index.html` | Page and script load order |
+| `core/registry.js` | Technology-pack registry and layout helpers |
+| `core/scene.js` | 3D fabric, switch cutaways, and packet animation |
+| `core/app.js`, `core/style.css` | Use-case picker, map-to-your-lab form, flow controls, timeline, command box, configuration import/export, and browser persistence |
+| `tech/aci/model.js` | ACI forwarding, policy decisions, step explanations, and switch commands |
+| `tech/aci/config.js`, `tech/aci/sample-fabric.json` | ACI validation and sample fabric |
+| `tech/aci/packs.js` | ACI use cases: traces, the objects they need, and verify commands |
+| `tech/aci/pack.js` | Registers ACI with the core |
 
-This is a teaching simulator for a two-leaf, two-spine ACI pod with known IPv4 endpoints. It models same-VRF routing, bridging, and simple directional TCP/UDP contracts. The editor reads the simulator's JSON format. The web app has no APIC connector and makes no changes to lab switches. Compare a modeled flow with your own APIC and leaf evidence when testing real traffic.
+The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing, bridging, and the contract behaviour described above. The editor reads the simulator's JSON format. The app has no APIC connector and makes no changes to lab switches. Compare a modelled flow with your own APIC and leaf evidence when testing real traffic.
 
 ## Tests
 
@@ -110,7 +114,7 @@ This is a teaching simulator for a two-leaf, two-spine ACI pod with known IPv4 e
 node --test
 ```
 
-Node's built-in test runner, no install. `trace.test.js` encodes the "Try a few traces" table above, and `packs.test.js` checks every use case, its mapping form, and that every step has a switch command. CI runs the same command on every push.
+Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
 
 ## License
 

@@ -444,3 +444,25 @@ test("Validation: preferred-group members need the VRF setting; 'any' is allowed
   both.contracts.find((c) => c.id === "any-metrics").provider = "any";
   assert.throws(() => TwinConfig.validate(both), /Invalid consumer\/provider/);
 });
+
+test("the topology is no longer fixed: a third leaf and a third spine validate and trace", () => {
+  const cfg = structuredClone(TwinConfig.demo);
+  cfg.leaves.push({id: "leaf103", name: "Leaf 103", tep: "192.0.2.103"});
+  cfg.spines.push({id: "spine203", name: "Spine 203"});
+  cfg.links.push(["leaf103", "s201"], ["leaf103", "spine203"], ["l101", "spine203"]);
+  cfg.endpoints.push({id: "web04", name: "Web-04", epg: "web", leaf: "leaf103", ip: "198.51.100.13", mac: "0200.0000.0013", port: "Eth1/13", vlan: 110});
+  const index = TwinConfig.validate(cfg);
+  const run = AciLab.trace(cfg, index, {source: "web01", destination: "web04", protocol: "TCP", dstPort: 8443});
+  assert.equal(run.outcome, "deliver");
+  assert.equal(run.spine, "s201", "the first spine both leaves reach");
+  assert.equal(step(run, "deliver").at, "leaf103");
+  assert.ok(run.nodes.leaf103.xyz[0] > run.nodes.l102.xyz[0], "leaves are laid out left to right");
+  const viaNew = AciLab.trace(cfg, index, {source: "web01", destination: "web04", protocol: "TCP", dstPort: 8443, unavailableSpine: "s201"});
+  assert.equal(viaNew.spine, "spine203");
+});
+
+test("validation still rejects a link to an unknown switch", () => {
+  const cfg = structuredClone(TwinConfig.demo);
+  cfg.links.push(["l101", "nope"]);
+  assert.throws(() => TwinConfig.validate(cfg), /leaf ID followed by a spine ID/);
+});

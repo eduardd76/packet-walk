@@ -1,7 +1,12 @@
 "use strict";
 
 const AciLab = (() => {
-  const layout = {l101:[-4.8,.6,.1],l102:[4.8,.6,.1],s201:[-3.3,3.1,-2.9],s202:[3.3,3.1,-2.9]};
+  const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
+  // Device positions in the 3D scene: any number of leaves in front, spines behind (core Clos layout).
+  const placement = (cfg) => Core.layout.clos(cfg.leaves.map(({id})=>id), cfg.spines.map(({id})=>id));
+  // Leaves are drawn as an open chassis with one block per step ("pipeline"); before a leaf receives
+  // traffic it shows these placeholder blocks.
+  const standby = ["Decap","VRF lookup","EPG / BD","Deliver"];
 
   // ---- Prefix helpers for L3Out routing and external-EPG classification ----
   const ip4=(value)=>{
@@ -192,8 +197,9 @@ const AciLab = (() => {
       enforceAtIngress?(!permits?"deny":noPath?"unreachable":"deliver"):
       (noPath?"unreachable":!permits?"deny":"deliver");
 
-    const node=(id)=>({...index.leaves.get(id),type:"Leaf",label:index.leaves.get(id).name,xyz:layout[id]});
-    const nodes={l101:node("l101"),l102:node("l102")};
+    const layout=placement(cfg);
+    const node=(id)=>({...index.leaves.get(id),type:"Leaf",pipeline:true,standby,label:index.leaves.get(id).name,xyz:layout[id]});
+    const nodes=Object.fromEntries(cfg.leaves.map(({id})=>[id,node(id)]));
     for(const s of cfg.spines) nodes[s.id]={type:"Spine",label:s.name,xyz:layout[s.id]};
     nodes.web={type:"Endpoint",label:source.name,xyz:[layout[source.leaf][0]-(local?1.5:0),0,3.5]};
     nodes.app=gatewayArp?{type:"Endpoint",label:source.name+" · ARP reply",xyz:[layout[source.leaf][0]+1.5,0,3.5]}:
@@ -432,8 +438,9 @@ const AciLab = (() => {
     const outcome=!outs.length?"unsupported":!inbound&&!route?"unreachable":
       inbound?(noPath?"unreachable":!permits?"deny":"deliver"):(!permits?"deny":noPath?"unreachable":"deliver");
 
-    const node=(id)=>({...index.leaves.get(id),type:"Leaf",label:index.leaves.get(id).name,xyz:layout[id]});
-    const nodes={l101:node("l101"),l102:node("l102")};
+    const layout=placement(cfg);
+    const node=(id)=>({...index.leaves.get(id),type:"Leaf",pipeline:true,standby,label:index.leaves.get(id).name,xyz:layout[id]});
+    const nodes=Object.fromEntries(cfg.leaves.map(({id})=>[id,node(id)]));
     for(const s of cfg.spines) nodes[s.id]={type:"Spine",label:s.name,xyz:layout[s.id]};
     const routerLabel=l3out?"Router "+l3out.peer:"External network";
     const routerLeaf=border??compute;
