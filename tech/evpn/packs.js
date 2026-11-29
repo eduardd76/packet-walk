@@ -6,7 +6,7 @@ const EvpnPacks = (() => {
 
   const schema = {
     endpoints:[{key:"name",label:"Name",type:"text"},{key:"leaf",label:"Leaf",type:"ref",of:"leaves"},{key:"ip",label:"IPv4 address",type:"text"},
-      {key:"mac",label:"MAC (xxxx.xxxx.xxxx)",type:"text"},{key:"port",label:"Interface",type:"text"}],
+      {key:"mac",label:"MAC (xxxx.xxxx.xxxx)",type:"text"},{key:"port",label:"Interface (Po10 for a vPC)",type:"text"},{key:"vpc",label:"Dual-attached (vPC)",type:"bool",optional:true}],
     vnis:[{key:"name",label:"Name",type:"text"},{key:"vlan",label:"VLAN",type:"int"},{key:"vni",label:"L2VNI",type:"int"},
       {key:"gateway",label:"Anycast gateway / prefix",type:"text"},
       {key:"replication",label:"Replication (ingress, or a multicast group)",type:"text"},
@@ -16,9 +16,11 @@ const EvpnPacks = (() => {
       {key:"vlan",label:"Sub-interface VLAN",type:"int",optional:true},{key:"ip",label:"Interface IP / prefix",type:"text"},
       {key:"peer",label:"Peer router IP",type:"text"},{key:"protocol",label:"Routing protocol",type:"enum",options:["eBGP","iBGP","OSPF","Static"]},
       {key:"routes",label:"Prefixes learned from the peer (Type-5)",type:"list"}],
-    leaves:[{key:"name",label:"Name",type:"text"},{key:"vtep",label:"VTEP address (NVE source)",type:"text"},{key:"rmac",label:"Router MAC",type:"text"}]
+    leaves:[{key:"name",label:"Name",type:"text"},{key:"vtep",label:"VTEP address (NVE source)",type:"text"},{key:"rmac",label:"Router MAC",type:"text"}],
+    vpcPairs:[{key:"name",label:"Name",type:"text"},{key:"domain",label:"vPC domain",type:"int"},{key:"vip",label:"VIP (anycast VTEP, NVE secondary IP)",type:"text"},
+      {key:"peerLink",label:"Peer-link",type:"text",optional:true}]
   };
-  const typeLabels = {endpoints:"Endpoint",vnis:"L2VNI",vrfs:"VRF",leaves:"Leaf",externals:"Border connection"};
+  const typeLabels = {endpoints:"Endpoint",vnis:"L2VNI",vrfs:"VRF",leaves:"Leaf",externals:"Border connection",vpcPairs:"vPC pair"};
 
   const packs = [
     {id:"bridging",group:"Overlay forwarding",title:"Bridging across VTEPs (L2VNI)",
@@ -75,6 +77,21 @@ const EvpnPacks = (() => {
         "show bgp l2vpn evpn route-type 5  ({leaves.leaf1.name}: the prefixes from {externals.wan.name}, next hop {leaves.leaf2.vtep}, Router MAC {leaves.leaf2.rmac})",
         "show ip route vrf {vrfs.t1.name} 0.0.0.0/0  ({leaves.leaf1.name}: via {leaves.leaf2.vtep}, segid {vrfs.t1.l3vni}, encap VXLAN)",
         "show ip route vrf {vrfs.t1.name} 0.0.0.0/0  ({leaves.leaf2.name}: via {externals.wan.peer}, the eBGP route)"]},
+    {id:"vpc",group:"Multihoming",title:"vPC with anycast VTEP",
+      summary:"Two leaves form a vPC pair that shares one VTEP address, the VIP. Remote leaves see one next hop for every host behind the pair; traffic to the VIP lands on either member, crosses the peer-link to reach an orphan host, and still arrives when one member is down.",
+      presets:[
+        {id:"vpc-dual",label:"To a dual-attached host",flow:{source:"web1",destination:"web4",protocol:"TCP",dstPort:443}},
+        {id:"vpc-orphan",label:"To an orphan (peer-link)",flow:{source:"web1",destination:"web5",protocol:"TCP",dstPort:443}},
+        {id:"vpc-down",label:"One member down",flow:{source:"web1",destination:"web4",protocol:"TCP",dstPort:443,unavailableSpine:"leaf3"}},
+        {id:"vpc-from",label:"From the dual-attached host",flow:{source:"web4",destination:"web1",protocol:"TCP",dstPort:443}},
+        {id:"vpc-route",label:"Routed to the vPC host",flow:{source:"app1",destination:"web4",protocol:"TCP",dstPort:8080}}],
+      verify:["show vpc brief  ({leaves.leaf3.name}, {leaves.leaf4.name}: domain {vpcPairs.vpc34.domain}, peer adjacency formed, peer-link {vpcPairs.vpc34.peerLink} up)",
+        "show interface nve1  ({leaves.leaf3.name}: primary {leaves.leaf3.vtep}, secondary {vpcPairs.vpc34.vip})",
+        "show nve peers  ({leaves.leaf1.name}: {vpcPairs.vpc34.vip} for the pair, not {leaves.leaf3.vtep} or {leaves.leaf4.vtep})",
+        "show bgp l2vpn evpn {endpoints.web4.ip}  ({leaves.leaf1.name}: two paths, one from each member, both with next hop {vpcPairs.vpc34.vip})",
+        "show ip route vrf {vrfs.t1.name} {endpoints.web4.ip}  ({leaves.leaf2.name}: /32 via {vpcPairs.vpc34.vip}, segid {vrfs.t1.l3vni}, encap VXLAN)",
+        "show port-channel summary  ({leaves.leaf3.name}: {endpoints.web4.port} up)",
+        "show vpc orphan-ports  ({leaves.leaf4.name}: {endpoints.web5.port})"]},
   ];
 
   const find=(cfg,type,id)=>cfg[type]?.find((item)=>item.id===id);
@@ -101,13 +118,15 @@ const EvpnPacks = (() => {
     side(preset.flow.source,preset,cfg)&&side(preset.flow.destination,preset,cfg);
   // The config a use case needs: its endpoints → their VNIs → VRFs, any border connection it uses, plus every leaf.
   function entitiesFor(pack,cfg) {
-    const ids={endpoints:new Set(),vnis:new Set(),vrfs:new Set(),externals:new Set()};
+    const ids={endpoints:new Set(),vnis:new Set(),vrfs:new Set(),externals:new Set(),vpcPairs:new Set()};
     for (const preset of pack.presets.filter((p)=>available(p,cfg))) {
       if (preset.flow.via) ids.externals.add(preset.flow.via);
       for (const id of [preset.flow.source,preset.flow.destination]) {
         const ep=find(cfg,"endpoints",id), vni=ep&&find(cfg,"vnis",ep.vni);
         if (ep) ids.endpoints.add(ep.id);
         if (vni) { ids.vnis.add(vni.id); ids.vrfs.add(vni.vrf); }
+        const pair=ep&&(cfg.vpcPairs??[]).find((p)=>p.leaves.includes(ep.leaf));
+        if (pair) ids.vpcPairs.add(pair.id);
       }
     }
     return [...Object.entries(ids).flatMap(([type,set])=>[...set].map((id)=>({type,id}))),...cfg.leaves.map(({id})=>({type:"leaves",id}))];

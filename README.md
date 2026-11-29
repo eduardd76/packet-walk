@@ -11,7 +11,7 @@ It complements emulators such as EVE-NG, GNS3, and containerlab rather than repl
 **Technologies** (pick one in the header, or open `?tech=aci` / `?tech=evpn`):
 
 - **Cisco ACI.** A leaf-spine pod (two leaves and two spines in the sample, up to 8 leaves and 4 spines) with routing, bridging, endpoint learning and the spine proxy, ARP and BUM flooding, L3Out, and contract direction (vzAny, preferred group, reverse filter ports).
-- **VXLAN BGP EVPN** (NX-OS style). L2VNI bridging with Type-2 MAC routes, symmetric IRB through the L3VNI, the distributed anycast gateway, ARP suppression, BUM by ingress replication or multicast, glean for silent hosts, and a border leaf with Type-5 prefix routes. See [VXLAN EVPN](#vxlan-evpn) below.
+- **VXLAN BGP EVPN** (NX-OS style). L2VNI bridging with Type-2 MAC routes, symmetric IRB through the L3VNI, the distributed anycast gateway, ARP suppression, BUM by ingress replication or multicast, glean for silent hosts, a border leaf with Type-5 prefix routes, and vPC with an anycast VTEP (VIP next hop, peer-link to orphans, member failure). See [VXLAN EVPN](#vxlan-evpn) below.
 
 More technologies plug in as packs: see [docs/TECH-PACK.md](docs/TECH-PACK.md) to write one, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, and [CONTRIBUTING.md](CONTRIBUTING.md) for the accuracy rules.
 
@@ -111,7 +111,7 @@ The four "inside" rows never leave the leaf: they have no VXLAN encapsulation, s
 
 ## VXLAN EVPN
 
-Pick **VXLAN EVPN** in the header (or open `?tech=evpn`). The sample is fabric DC1: two leaves (VTEPs 10.0.0.1 and 10.0.0.2; Leaf-2 is also the border leaf, with an eBGP VRF-lite handoff to WAN router 172.16.0.2 that provides 0.0.0.0/0 and 203.0.113.0/24), two spines, VRF TENANT1 with L3VNI 50001, and two L2VNIs. VNI 10010 (Web, VLAN 10) uses ingress replication with ARP suppression on. VNI 10020 (App, VLAN 20) uses multicast group 239.1.1.20 with ARP suppression off.
+Pick **VXLAN EVPN** in the header (or open `?tech=evpn`). The sample is fabric DC1: four leaves (Leaf-1 and Leaf-2 with VTEPs 10.0.0.1 and 10.0.0.2, and the vPC pair below; Leaf-2 is also the border leaf, with an eBGP VRF-lite handoff to WAN router 172.16.0.2 that provides 0.0.0.0/0 and 203.0.113.0/24), two spines, VRF TENANT1 with L3VNI 50001, and two L2VNIs. VNI 10010 (Web, VLAN 10) uses ingress replication with ARP suppression on. VNI 10020 (App, VLAN 20) uses multicast group 239.1.1.20 with ARP suppression off. Leaf-3 and Leaf-4 (PIPs 10.0.0.3 and 10.0.0.4) form vPC domain 34 with the anycast VTEP (VIP) 10.0.0.34 and peer-link Po1: Web-4 is dual-attached on Po10, and Web-5 is an orphan on Leaf-4 Eth1/5. vPC pairs are edited in the JSON (`vpcPairs`; a dual-attached host has `"vpc": true`), and a member can be taken down under **Unavailable switch**.
 
 | Source → destination | Input | Expected result in the sample |
 | --- | --- | --- |
@@ -125,12 +125,19 @@ Pick **VXLAN EVPN** in the header (or open `?tech=evpn`). The sample is fabric D
 | Web-1 → Web-2 | ARP request | Suppression hit: Leaf-1 answers from its cache; nothing crosses the fabric |
 | Web-1 → Web-2 | ARP request, destination not learned | Suppression miss: the broadcast (ffff.ffff.ffff) is flooded by ingress replication |
 | App-2 → App-1 | ARP request | Suppression off: flooded to group 239.1.1.20, replicated by the spine |
-| Web-1 → Web-2 | TCP/443, destination not learned | Silent host, bridged: unknown unicast flooded; Leaf-2 misses too and floods VLAN 10 |
+| Web-1 → Web-2 | TCP/443, destination not learned | Silent host, bridged: unknown unicast flooded, one copy per remote VTEP address (10.0.0.2 and the vPC VIP 10.0.0.34); Leaf-2 misses too and floods VLAN 10 |
 | Web-1 → App-1 | TCP/8080, destination not learned | Silent host, routed: only the subnet route, so Leaf-1 gleans and drops the first packet |
 | Web-1 → 203.0.113.50 | TCP/443 | Type-5 203.0.113.0/24 from Leaf-2 beats 0.0.0.0/0; Leaf-2 routes out to 172.16.0.2 on Eth1/49.3001 |
 | Web-1 → 192.0.2.10 | TCP/443 | Type-5 default route to the border leaf |
 | 203.0.113.50 → Web-1 | TCP/443 | Inbound: Leaf-2 reaches Web-1 by its Type-2 /32 via 10.0.0.1 |
 | App-1 → 192.0.2.10 | TCP/443 | App-1 is on the border leaf: routed straight out, no VXLAN |
+| Web-1 → Web-4 | TCP/443 | vPC, dual-attached: Web-4's MAC points to nve1(10.0.0.34), the VIP both members advertise; the spine ECMP-hashes to either member (twin: Leaf-3), which delivers on Po10 |
+| Web-1 → Web-5 | TCP/443 | vPC orphan: the next hop is still the VIP, the packet lands on Leaf-3 and crosses the peer-link Po1 to Leaf-4, which delivers on Eth1/5 |
+| Web-1 → Web-4 | TCP/443, Leaf-3 unavailable | The VIP is now reached via Leaf-4 only; remote next hop unchanged; delivered on Po10 by Leaf-4 |
+| Web-1 → Web-5 | TCP/443, Leaf-4 unavailable | Unreachable: Web-5 is single-attached to the failed member |
+| Web-4 → Web-1 | TCP/443 | Web-4's port-channel hashes onto Leaf-3 (twin: first member up), which encapsulates with outer source 10.0.0.34 (the VIP, not PIP 10.0.0.3) |
+| App-1 → Web-4 | TCP/8080 | Symmetric IRB to the pair: /32 via 10.0.0.34 with Leaf-3's router MAC (default, no advertise-pip) |
+| Web-4 → Web-5 | TCP/443 | Inside the pair: Leaf-3's synchronized MAC entry points to the peer-link; never enters the fabric |
 
 There is no policy step: plain VXLAN carries only the VNI, with no group tag like ACI's pcTag (the VXLAN Group Policy Option is not modelled). The pack's **Model scope** panel lists what is simplified.
 

@@ -63,7 +63,7 @@ Why classic scripts and not ES modules: `index.html` must work when it is opened
 | `summary(cfg, index)` → `{title, cards:[{title, info}]}` | Heading next to the title, with an expandable list | the pack name |
 | `focusTargets(cfg)` → `[[nodeId, name]]` | Camera buttons after "Full fabric". With more than four, only targets drawn open in the current run get buttons; the rest go in a "+N more…" select | none |
 | `topology` → see below | The **Switches** dialog (add, rename, remove switches, links, import) | button hidden |
-| `failable` → `{label, choices(cfg)}` | "Unavailable …" select; the chosen ID is passed as `flow.unavailableSpine` | hidden |
+| `failable` → `{label, choices(cfg)}` | "Unavailable …" select; the chosen ID is passed as `flow.unavailableSpine`. It may name any node (EVPN offers spines and vPC member leaves); the scene marks `run.unavailableSpine` down and dashes its links | hidden |
 | `options` → `[{key, label, default, title}]` | Checkboxes in Custom trace; each becomes `flow[key]` | none |
 | `traffic` → `[[value, label]]`, `noPorts` → `[value]` | Traffic types, and those without L4 ports | IP unicast |
 | `checkFlow(flow)` → `""` or a message | Extra validation before tracing | none |
@@ -102,13 +102,19 @@ topology: {
            port?, tep?},                  // port: label on the endpoint's access link
     web: {...}, app: {...},               // the source and destination endpoint, always these keys
   },
-  links: [[nodeA, nodeB], ...],           // "web" and "app" link to the device they hang off
+  links: [[nodeA, nodeB], ...],           // "web" and "app" link to the device they hang off; the
+                                          // first "web"/"app" link carries the port label
+                                          // [a, b, {kind:"peer", label}]: a styled device-to-device
+                                          // link (doubled amber line, label at its midpoint), e.g.
+                                          // EVPN's vPC peer-link "peer-link Po1 · VIP 10.0.0.34"
   steps: [{
     id,                                   // unique in the run
     label, title, detail,                 // block label, heading, the explanation
     at,                                   // the node it happens on
     facts: [[key, value], ...],           // CURRENT DECISION in the inspector
     check: {on, cmd, why, approx},        // the switch command shown on the diagram (optional)
+    hop?,                                 // true: the packet moves straight from the previous step's
+                                          // node to this one (e.g. across EVPN's vPC peer-link)
   }],
   outcome: "deliver" | "deny" | "unreachable" | "unsupported",
   spine,                                  // the node a "transit" step crosses

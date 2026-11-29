@@ -194,6 +194,8 @@ function createScene(canvas, onSelect) {
     const paths=run.steps.map((stage,index) => {
       const prior=run.steps[index-1];
       const destination=stagePoint(stage);
+      // step.hop: the packet moves straight from the previous step's node to this one (a direct device link).
+      if (stage.hop&&prior) return [stagePoint(prior),destination];
       if (stage.id==="transit") return [stagePoint(prior),xyz(run.spine),stagePoint(run.steps[index+1])];
       if (stage.id==="ingress") return [xyz("web"),[...destination.slice(0,2),xyz(stage.at)[2]+1.37],destination];
       if (stage.id==="deliver") return [stagePoint(prior),destination,[destination[0],destination[1],xyz(stage.at)[2]+1.37],xyz("app")];
@@ -209,11 +211,20 @@ function createScene(canvas, onSelect) {
       line([i,-1,gz],[i,-1,5],"#19363c");
       if (i>=gz&&i<=5) line([-gx,-1,i],[gx,-1,i],"#19363c");
     }
+    const peerLabels=[];
     if (showFabric) {
       // With compact leaves the mesh gets dense: their links are faint, so the open leaves' links
       // (and the packet path drawn over them) stand out.
-      for (const [a,b] of run.links) {
+      for (const [a,b,style] of run.links) {
         const down=[a,b].includes(run.unavailableSpine), faint=run.nodes[a]?.compact||run.nodes[b]?.compact;
+        // A styled link ({kind:"peer", label}): a bonded pair link between two devices, drawn as a doubled
+        // amber line with its label at the midpoint (EVPN: the vPC peer-link and the pair's VIP).
+        if (style?.kind==="peer") {
+          const [ax,ay,az]=xyz(a), [bx,by,bz]=xyz(b), color=down?"#805361":faint?"rgba(214,168,92,.35)":"#d6a85c";
+          for (const dz of [-.09,.09]) line([ax,ay+.12,az+dz],[bx,by+.12,bz+dz],color,faint?1:1.6,down?[4,5]:[]);
+          if (style.label&&!faint) peerLabels.push([style.label,[(ax+bx)/2,(ay+by)/2+.42,(az+bz)/2],down]);
+          continue;
+        }
         line(xyz(a),xyz(b),down?"#805361":faint?"rgba(70,105,114,.28)":"#466972",faint?1:1.4,down?[4,5]:[]);
       }
     }
@@ -276,6 +287,8 @@ function createScene(canvas, onSelect) {
         }
       }
     }
+
+    for (const [text,at,down] of peerLabels) label(text,at,down?"#c98793":"#e9c88a",w<550?8:10,scale*4.2);
 
     if (showFabric || current.at===camera.target) {
       const points=paths[step].map(([x,y,z])=>project([x,y+.27,z]));

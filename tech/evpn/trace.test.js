@@ -27,7 +27,7 @@ test("unknown unicast is flooded by ingress replication, and the egress leaf mis
   assert.equal(run.outcome, "deliver");
   assert.equal(run.flooded, true);
   assert.equal(fact(step(run, "lookup"), "Result"), "Miss → flood");
-  assert.equal(fact(step(run, "encap"), "Outer destination"), "10.0.0.2", "one copy per remote VTEP; here there is one");
+  assert.equal(fact(step(run, "encap"), "Outer destination"), "10.0.0.2 (one of 2 copies)", "one copy per remote VTEP address: Leaf-2 and the vPC pair's VIP (once, not per member)");
   assert.equal(fact(step(run, "egress-lookup"), "Port"), "All ports in VLAN 10", "a silent host is unknown on its own leaf too");
 });
 
@@ -143,13 +143,13 @@ test("validation catches the usual EVPN mistakes", () => {
   bad((c) => { c.vnis[1].vlan = 2500; }, /Duplicate VLAN/);
 });
 
-test("the topology is free: a third leaf joins the flood list", () => {
+test("the topology is free: a fifth leaf joins the flood list", () => {
   const cfg = structuredClone(demo);
-  cfg.leaves.push({id: "leaf3", name: "Leaf-3", vtep: "10.0.0.3", rmac: "5254.0003.0003"});
-  cfg.links.push(["leaf3", "spine1"], ["leaf3", "spine2"]);
+  cfg.leaves.push({id: "leaf5", name: "Leaf-5", vtep: "10.0.0.5", rmac: "5254.0005.0005"});
+  cfg.links.push(["leaf5", "spine1"], ["leaf5", "spine2"]);
   const run = EvpnLab.trace(cfg, EvpnConfig.validate(cfg), {source: "web1", destination: "web2", learned: false});
   assert.equal(fact(step(run, "lookup"), "Replication"), "Ingress (head-end)");
-  assert.match(fact(step(run, "encap"), "Outer destination"), /one of 2 copies/);
+  assert.match(fact(step(run, "encap"), "Outer destination"), /one of 3 copies/);
 });
 
 test("the return path routes into the L3VNI with Leaf-1's router MAC: both leaves route", () => {
@@ -208,4 +208,99 @@ test("presets pick outside addresses that match the intended route on a mapped c
   cfg.externals[0].routes = ["0.0.0.0/0", "198.51.100.0/24"];
   assert.equal(Packs.outsideAddress(cfg, "wan", 1), "198.51.100.50");
   assert.equal(Packs.outsideAddress(cfg, "wan", 0), "192.0.2.10");
+});
+
+// ---- vPC with an anycast VTEP (Leaf-3/Leaf-4, VIP 10.0.0.34, no advertise-pip) ----
+
+test("vPC: to a dual-attached host the next hop is the VIP, and the first member delivers on the port-channel", () => {
+  const run = trace({source: "web1", destination: "web4"});
+  assert.equal(run.outcome, "deliver");
+  assert.equal(fact(step(run, "lookup"), "Points to"), "nve1(10.0.0.34)", "the VIP, not a PIP (10.0.0.3 or 10.0.0.4)");
+  assert.match(fact(step(run, "lookup"), "Next hop"), /VIP of vPC pair Leaf-3\/4/);
+  assert.match(step(run, "lookup").detail, /Both advertise it with the VIP 10\.0\.0\.34/);
+  assert.equal(fact(step(run, "encap"), "Outer destination"), "10.0.0.34");
+  assert.equal(fact(step(run, "transit"), "VIP reached via"), "Leaf-3 or Leaf-4 (ECMP; twin shows Leaf-3)");
+  assert.equal(step(run, "decap").at, "leaf3");
+  assert.equal(step(run, "deliver").at, "leaf3");
+  assert.equal(fact(step(run, "deliver"), "Egress port"), "Po10 (vPC) via Leaf-3");
+  assert.equal(step(run, "peer-link"), undefined, "a dual-attached host never needs the peer-link");
+  assert.equal(step(run, "transit").check.cmd, "show ip route 10.0.0.34");
+  const peer = run.links.find(([, , s]) => s?.kind === "peer");
+  assert.deepEqual(peer.slice(0, 2), ["leaf3", "leaf4"]);
+  assert.match(peer[2].label, /Po1 · VIP 10\.0\.0\.34/);
+});
+
+test("vPC: to an orphan on the other member the packet lands on Leaf-3 and crosses the peer-link", () => {
+  const run = trace({source: "web1", destination: "web5"});
+  assert.equal(run.outcome, "deliver");
+  assert.equal(fact(step(run, "encap"), "Outer destination"), "10.0.0.34", "without advertise-pip an orphan is also behind the VIP");
+  assert.equal(step(run, "decap").at, "leaf3");
+  assert.equal(fact(step(run, "egress-lookup"), "Port"), "vPC Peer-Link Po1");
+  const hop = step(run, "peer-link");
+  assert.equal(hop.at, "leaf4");
+  assert.equal(hop.hop, true, "the scene draws Leaf-3 → Leaf-4 directly");
+  assert.equal(fact(hop, "From → to"), "Leaf-3 → Leaf-4");
+  assert.match(hop.detail, /advertise-pip .* not modelled/);
+  assert.deepEqual(run.steps.map((s) => s.id).slice(-3), ["egress-lookup", "peer-link", "deliver"]);
+  assert.equal(step(run, "deliver").at, "leaf4");
+  assert.ok(run.links.some(([a, b]) => a === "app" && b === "leaf4"));
+});
+
+test("vPC: with Leaf-3 down the survivor still owns the VIP; an orphan on the failed member is unreachable", () => {
+  const run = trace({source: "web1", destination: "web4", unavailableSpine: "leaf3"});
+  assert.equal(run.outcome, "deliver");
+  assert.equal(fact(step(run, "encap"), "Outer destination"), "10.0.0.34", "remote leaves keep the same next hop");
+  assert.equal(fact(step(run, "transit"), "VIP reached via"), "Leaf-4 only (Leaf-3 down)");
+  assert.equal(step(run, "deliver").at, "leaf4");
+  assert.equal(run.nodes.leaf3.pipeline, undefined, "the failed member is drawn as a closed, down box");
+  const orphan = trace({source: "web1", destination: "web5", unavailableSpine: "leaf4"});
+  assert.equal(orphan.outcome, "unreachable");
+  assert.equal(orphan.stopText, "Leaf-4 is down");
+  const other = trace({source: "web1", destination: "web5", unavailableSpine: "leaf3"});
+  assert.equal(step(other, "decap").at, "leaf4");
+  assert.equal(step(other, "peer-link"), undefined);
+});
+
+test("vPC: a dual-attached source hashes onto one member, which encapsulates with the VIP as outer source", () => {
+  const run = trace({source: "web4", destination: "web1"});
+  assert.equal(run.outcome, "deliver");
+  assert.equal(step(run, "ingress").at, "leaf3");
+  assert.equal(fact(step(run, "ingress"), "Hashed to"), "Leaf-3 (vPC 34, Leaf-3 + Leaf-4)");
+  assert.equal(fact(step(run, "encap"), "Outer source"), "10.0.0.34 (VIP, not PIP 10.0.0.3)");
+  assert.equal(step(run, "encap").check.cmd, "show interface nve1");
+  assert.equal(step(trace({source: "web4", destination: "web1", unavailableSpine: "leaf3"}), "ingress").at, "leaf4");
+});
+
+test("vPC: routed to the pair, the /32 points to the VIP with the receiving member's router MAC", () => {
+  const run = trace({source: "app1", destination: "web4", dstPort: 8080});
+  assert.equal(run.outcome, "deliver");
+  assert.equal(fact(step(run, "lookup"), "Route"), "192.168.10.14/32 via 10.0.0.34");
+  assert.equal(fact(step(run, "lookup"), "Router MAC"), "5254.0003.0003");
+  assert.match(step(run, "lookup").detail, /no advertise-pip/);
+  assert.equal(fact(step(run, "encap"), "Inner destination MAC"), "5254.0003.0003 (router MAC)");
+  assert.equal(fact(step(run, "decap"), "Inner destination MAC"), "5254.0003.0003 = own router MAC → route");
+  assert.equal(step(run, "lookup").check.cmd, "show ip route vrf TENANT1 192.168.10.14");
+});
+
+test("vPC: inside the pair, traffic to an orphan on the peer crosses the peer-link and never enters the fabric", () => {
+  const run = trace({source: "web4", destination: "web5"});
+  assert.equal(run.outcome, "deliver");
+  assert.equal(step(run, "encap"), undefined);
+  assert.equal(fact(step(run, "lookup"), "Points to"), "vPC Peer-Link Po1");
+  assert.equal(step(run, "peer-link").at, "leaf4");
+});
+
+test("vPC validation: VIP, members, one pair per leaf, and vpc hosts on a member", () => {
+  const bad = (change, pattern) => {
+    const cfg = structuredClone(demo);
+    change(cfg);
+    assert.throws(() => EvpnConfig.validate(cfg), pattern);
+  };
+  bad((c) => { c.vpcPairs[0].vip = "10.0.0.3"; }, /is a leaf’s own VTEP address \(PIP\)/);
+  bad((c) => { c.vpcPairs[0].leaves = ["leaf3", "leaf9"]; }, /two different leaves that exist/);
+  bad((c) => { c.vpcPairs[0].leaves = ["leaf3", "leaf3"]; }, /two different leaves/);
+  bad((c) => { c.vpcPairs.push({id: "vpc12", name: "Leaf-1/3", domain: 12, leaves: ["leaf1", "leaf3"], vip: "10.0.0.13"}); }, /Leaf-3 is in two vPC pairs/);
+  bad((c) => { c.vpcPairs.push({id: "vpc12", name: "Leaf-1/2", domain: 12, leaves: ["leaf1", "leaf2"], vip: "10.0.0.34"}); }, /Duplicate vPC VIP/);
+  bad((c) => { c.endpoints[0].vpc = true; }, /dual-attached \(vpc: true\), so its leaf must be a member/);
+  bad((c) => { c.vpcPairs[0].vip = "10.0.0"; }, /needs a VIP/);
 });

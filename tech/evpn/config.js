@@ -11,9 +11,16 @@ const EvpnConfig = (() => {
     version:1, fabric:"DC1",
     anycastGatewayMac:"2020.0000.00aa",
     leaves:[{id:"leaf1",name:"Leaf-1",vtep:"10.0.0.1",rmac:"5254.0001.0001"},
-      {id:"leaf2",name:"Leaf-2",vtep:"10.0.0.2",rmac:"5254.0002.0002"}],
+      {id:"leaf2",name:"Leaf-2",vtep:"10.0.0.2",rmac:"5254.0002.0002"},
+      {id:"leaf3",name:"Leaf-3",vtep:"10.0.0.3",rmac:"5254.0003.0003"},
+      {id:"leaf4",name:"Leaf-4",vtep:"10.0.0.4",rmac:"5254.0004.0004"}],
     spines:[{id:"spine1",name:"Spine-1"},{id:"spine2",name:"Spine-2"}],
-    links:[["leaf1","spine1"],["leaf1","spine2"],["leaf2","spine1"],["leaf2","spine2"]],
+    links:[["leaf1","spine1"],["leaf1","spine2"],["leaf2","spine1"],["leaf2","spine2"],
+      ["leaf3","spine1"],["leaf3","spine2"],["leaf4","spine1"],["leaf4","spine2"]],
+    // vPC pair with an anycast VTEP: each member keeps its own VTEP address (the primary IP, PIP) and both
+    // share the VIP, a secondary IP on the NVE source loopback. Without advertise-pip (the default) every
+    // EVPN route from the pair carries the VIP as next hop.
+    vpcPairs:[{id:"vpc34",name:"Leaf-3/4",domain:34,leaves:["leaf3","leaf4"],vip:"10.0.0.34",peerLink:"Po1"}],
     vrfs:[{id:"t1",name:"TENANT1",l3vni:50001,vlan:2500}],
     vnis:[
       {id:"v10",name:"Web",vlan:10,vni:10010,vrf:"t1",gateway:"192.168.10.1/24",replication:"ingress",suppressArp:true},
@@ -23,7 +30,11 @@ const EvpnConfig = (() => {
       {id:"web2",name:"Web-2",vni:"v10",leaf:"leaf2",ip:"192.168.10.12",mac:"0050.0000.1012",port:"Eth1/1"},
       {id:"web3",name:"Web-3",vni:"v10",leaf:"leaf1",ip:"192.168.10.13",mac:"0050.0000.1013",port:"Eth1/3"},
       {id:"app1",name:"App-1",vni:"v20",leaf:"leaf2",ip:"192.168.20.21",mac:"0050.0000.2021",port:"Eth1/2"},
-      {id:"app2",name:"App-2",vni:"v20",leaf:"leaf1",ip:"192.168.20.22",mac:"0050.0000.2022",port:"Eth1/2"}
+      {id:"app2",name:"App-2",vni:"v20",leaf:"leaf1",ip:"192.168.20.22",mac:"0050.0000.2022",port:"Eth1/2"},
+      // vpc:true = dual-attached over a vPC port-channel to both members of its leaf's pair.
+      // Web-5 is an orphan: single-attached to Leaf-4 only.
+      {id:"web4",name:"Web-4",vni:"v10",leaf:"leaf3",vpc:true,ip:"192.168.10.14",mac:"0050.0000.1014",port:"Po10"},
+      {id:"web5",name:"Web-5",vni:"v10",leaf:"leaf4",ip:"192.168.10.15",mac:"0050.0000.1015",port:"Eth1/5"}
     ],
     // Border leaf: a VRF-lite handoff (routed sub-interface + eBGP) to an external router. The routes it
     // learns are re-advertised into BGP EVPN as Type-5 IP prefix routes.
@@ -91,6 +102,31 @@ const EvpnConfig = (() => {
       check(text(ep.port),"Endpoint "+ep.id+" needs an interface.");
     }
     unique(cfg.endpoints.map(({ip,vni})=>index.vnis.get(vni).vrf+"/"+ip),"endpoint IP in a VRF");
+    // vPC pairs (optional): two existing members, a VIP that is no leaf's own VTEP (PIP), a leaf in one pair at most.
+    const pairs=cfg.vpcPairs??[];
+    check(Array.isArray(pairs)&&pairs.length<=12,"Expected 0–12 entries in vpcPairs.");
+    index.vpcOf=new Map();
+    const pips=new Set(cfg.leaves.map(({vtep})=>vtep));
+    for (const pair of pairs) {
+      check(pair&&/^[a-zA-Z][\w-]{0,31}$/.test(pair.id??"")&&text(pair.name),"Each vpcPairs entry needs an ID and name.");
+      check(integer(pair.domain,1,1000),"vPC pair "+pair.id+" needs a domain ID between 1 and 1000.");
+      check(Array.isArray(pair.leaves)&&pair.leaves.length===2&&pair.leaves[0]!==pair.leaves[1]&&pair.leaves.every((id)=>index.leaves.has(id)),
+        "vPC pair "+pair.id+" needs two different leaves that exist, like [\"leaf3\",\"leaf4\"].");
+      check(ipNumber(pair.vip)!==null,"vPC pair "+pair.id+" needs a VIP (the anycast VTEP: a secondary IP on the NVE source loopback), as IPv4.");
+      check(!pips.has(pair.vip),"vPC pair "+pair.id+": the VIP "+pair.vip+" is a leaf’s own VTEP address (PIP). Use a separate address that both members share.");
+      check(pair.peerLink===undefined||text(pair.peerLink),"vPC pair "+pair.id+" peerLink must be an interface name such as Po1.");
+      for (const id of pair.leaves) {
+        check(!index.vpcOf.has(id),"Leaf "+index.leaves.get(id).name+" is in two vPC pairs. A leaf can be in only one vPC domain.");
+        index.vpcOf.set(id,pair);
+      }
+    }
+    unique(pairs.map(({id})=>id),"vpcPairs ID");
+    unique(pairs.map(({vip})=>vip),"vPC VIP");
+    index.vpcPairs=new Map(pairs.map((p)=>[p.id,p]));
+    for (const ep of cfg.endpoints) {
+      check(ep.vpc===undefined||typeof ep.vpc==="boolean","Set vpc on endpoint "+ep.id+" to true or false.");
+      check(!ep.vpc||index.vpcOf.has(ep.leaf),"Endpoint "+ep.id+" is dual-attached (vpc: true), so its leaf must be a member of a vPC pair.");
+    }
     const externals=cfg.externals??[];
     check(Array.isArray(externals)&&externals.length<=8,"Expected 0–8 entries in externals.");
     for (const ext of externals) {
