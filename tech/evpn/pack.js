@@ -21,22 +21,28 @@
         cards:cfg.vrfs.map((vrf)=>({title:vrf.name+" · L3VNI "+vrf.l3vni,
           info:cfg.vnis.filter((v)=>v.vrf===vrf.id).map((v)=>v.name+" · VLAN "+v.vlan+" · VNI "+v.vni).join(" / ")||"No L2VNIs"}))}),
       focusTargets:(cfg)=>cfg.leaves.map(({id,name})=>[id,name]),
-      endpoints:(cfg,index)=>cfg.endpoints.map((ep)=>[ep.id,ep.name+" · "+ep.ip+" ("+index.leaves.get(ep.leaf).name+")"]),
+      endpoints:(cfg,index)=>{
+        const list=cfg.endpoints.map((ep)=>[ep.id,ep.name+" · "+ep.ip+" ("+index.leaves.get(ep.leaf).name+")"]);
+        return cfg.externals?.length?[...list,["ext","Outside the fabric (via border leaf)…"]]:list;
+      },
+      checkFlow:(flow)=>flow.traffic==="arp"&&(flow.source==="ext"||flow.destination==="ext")?
+        "ARP stays inside one subnet. Choose IP unicast for traffic through the border leaf.":"",
       traffic:[["unicast","IP unicast"],["arp","ARP request"]],
       noPorts:["arp"],
       failable:{label:"Unavailable spine",choices:(cfg)=>cfg.spines.map(({id,name})=>[id,name])},
       options:[{key:"learned",label:"Destination learned (EVPN route received)",default:true,
         title:"When off, no leaf has advertised the destination yet: bridged traffic is flooded as unknown unicast, and routed traffic triggers a glean ARP."}],
-      flowFacts:(run)=>[["Source",run.source.ip+" · VNI "+run.source.vni.vni],["Destination",run.destination.ip+" · VNI "+run.destination.vni.vni],
+      flowFacts:(run)=>[...[["Source",run.source],["Destination",run.destination]].map(([k,e])=>[k,e.ip+(e.id==="ext"?" · outside":" · VNI "+e.vni.vni)]),
         run.traffic==="arp"?["Packet","ARP request · who has "+run.arpTarget+"?"]:["Protocol",run.protocol+" "+run.srcPort+" → "+run.dstPort]],
       choices:(of,cfg)=>(cfg[of]??[]).map(({id,name})=>[id,name]),
       mapperIntro:"Replace the sample values with your own: host names, addresses, VLANs, VNIs, VTEP addresses and router MACs. "+
         "Only the objects this use case uses are listed. Their IDs stay the same, so the traces keep working.",
       editorIntro:"Import a Packet Walk EVPN JSON file or edit it below: leaves (VTEP and router MAC), spines, links, VRFs with their L3VNI, L2VNIs, and hosts. Valid configurations are saved in this browser.",
-      notes:["The EVPN pack models an NX-OS-style VXLAN BGP EVPN fabric: access ports in one VLAN per L2VNI, a distributed anycast gateway on every leaf, symmetric IRB with one L3VNI per VRF, and BGP EVPN route types 2 (MAC/IP) and 3 (inclusive multicast). Spines route the underlay and act as EVPN route reflectors; they never look inside VXLAN. Remote hosts are learned only from BGP EVPN routes, never from the data plane. BUM traffic uses ingress replication (the Type-3 flood list) or the VNI’s multicast group. Every L2VNI is assumed to exist on every leaf. A host is either learned by all leaves or by none (the “Destination learned” option). Type-5 prefix routes, external connectivity (border leaves), multi-site, vPC and multihoming (ESI), MAC mobility, and ACLs are not modelled. Command syntax follows NX-OS and may differ between releases and on other vendors."],
+      notes:["The EVPN pack models an NX-OS-style VXLAN BGP EVPN fabric: access ports in one VLAN per L2VNI, a distributed anycast gateway on every leaf, symmetric IRB with one L3VNI per VRF, and BGP EVPN route types 2 (MAC/IP), 3 (inclusive multicast), and 5 (IP prefix). Spines route the underlay and never look inside VXLAN. Remote hosts are learned only from BGP EVPN routes, never from the data plane. BUM traffic uses ingress replication (the Type-3 flood list) or the VNI’s multicast group. Each VRF’s L3VNI has its own VLAN and SVI (VLAN 2500 in the sample). Every L2VNI is assumed to exist on every leaf. A host is either learned by all leaves or by none (the “Destination learned” option). ARP suppression on Nexus 9000 may need TCAM carving (the arp-ether region). The border leaf uses a VRF-lite handoff: a routed sub-interface and eBGP per VRF; it re-advertises the prefixes it learns as Type-5 IP prefix routes, and advertises the fabric subnets to the router. Spines are iBGP route reflectors here; in eBGP designs they are plain eBGP peers. Traffic through the border leaf assumes the host is learned. Not modelled: Type-5 routes for fabric subnets, multi-site, vPC and multihoming (ESI), MAC mobility, the VXLAN Group Policy Option, and ACLs. Command syntax follows NX-OS and may differ between releases and on other vendors."],
       links:[["RFC 7432 · BGP MPLS-based EVPN","https://datatracker.ietf.org/doc/html/rfc7432"],
         ["RFC 8365 · EVPN as a network virtualization overlay","https://datatracker.ietf.org/doc/html/rfc8365"],
-        ["RFC 9135 · Integrated routing and bridging in EVPN","https://datatracker.ietf.org/doc/html/rfc9135"]],
+        ["RFC 9135 · Integrated routing and bridging in EVPN","https://datatracker.ietf.org/doc/html/rfc9135"],
+        ["RFC 9136 · IP prefix advertisement in EVPN (Type-5)","https://datatracker.ietf.org/doc/html/rfc9136"]],
     },
   });
 })();

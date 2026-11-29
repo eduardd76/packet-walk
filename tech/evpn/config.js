@@ -24,6 +24,12 @@ const EvpnConfig = (() => {
       {id:"web3",name:"Web-3",vni:"v10",leaf:"leaf1",ip:"192.168.10.13",mac:"0050.0000.1013",port:"Eth1/3"},
       {id:"app1",name:"App-1",vni:"v20",leaf:"leaf2",ip:"192.168.20.21",mac:"0050.0000.2021",port:"Eth1/2"},
       {id:"app2",name:"App-2",vni:"v20",leaf:"leaf1",ip:"192.168.20.22",mac:"0050.0000.2022",port:"Eth1/2"}
+    ],
+    // Border leaf: a VRF-lite handoff (routed sub-interface + eBGP) to an external router. The routes it
+    // learns are re-advertised into BGP EVPN as Type-5 IP prefix routes.
+    externals:[
+      {id:"wan",name:"WAN-Edge",vrf:"t1",leaf:"leaf2",port:"Eth1/49",vlan:3001,ip:"172.16.0.1/30",peer:"172.16.0.2",
+        protocol:"eBGP",routes:["0.0.0.0/0","203.0.113.0/24"]}
     ]
   };
 
@@ -85,6 +91,23 @@ const EvpnConfig = (() => {
       check(text(ep.port),"Endpoint "+ep.id+" needs an interface.");
     }
     unique(cfg.endpoints.map(({ip,vni})=>index.vnis.get(vni).vrf+"/"+ip),"endpoint IP in a VRF");
+    const externals=cfg.externals??[];
+    check(Array.isArray(externals)&&externals.length<=8,"Expected 0–8 entries in externals.");
+    for (const ext of externals) {
+      check(ext&&/^[a-zA-Z][\w-]{0,31}$/.test(ext.id??"")&&text(ext.name),"Each externals entry needs an ID and name.");
+      check(index.vrfs.has(ext.vrf),"Unknown VRF on external "+ext.id+".");
+      check(index.leaves.has(ext.leaf),"Unknown border leaf on external "+ext.id+".");
+      check(text(ext.port),"External "+ext.id+" needs an interface.");
+      check(ext.vlan===undefined||integer(ext.vlan,1,4094),"External "+ext.id+" sub-interface VLAN must be 1–4094.");
+      const link=parsePrefix(ext.ip);
+      check(link&&link.length>=24,"External "+ext.id+" needs an interface address like 172.16.0.1/30.");
+      check(ipNumber(ext.peer)!==null&&inPrefix(link,ipNumber(ext.peer))&&ipNumber(ext.peer)!==link.ip,"External "+ext.id+" peer must be another address in "+ext.ip+".");
+      check(["eBGP","iBGP","OSPF","Static"].includes(ext.protocol),"External "+ext.id+" protocol must be eBGP, iBGP, OSPF, or Static.");
+      check(Array.isArray(ext.routes)&&ext.routes.length>=1&&ext.routes.every((r)=>parsePrefix(r)&&parsePrefix(r).ip===parsePrefix(r).network),
+        "External "+ext.id+" routes must be prefixes such as 0.0.0.0/0 or 203.0.113.0/24.");
+    }
+    unique(externals.map(({id})=>id),"externals ID");
+    index.externals=new Map(externals.map((e)=>[e.id,e]));
     unique(cfg.endpoints.map(({mac})=>mac.toLowerCase()),"endpoint MAC");
     return index;
   }

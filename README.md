@@ -11,7 +11,7 @@ It complements emulators such as EVE-NG, GNS3, and containerlab rather than repl
 **Technologies** (pick one in the header, or open `?tech=aci` / `?tech=evpn`):
 
 - **Cisco ACI.** A leaf-spine pod (two leaves and two spines in the sample, up to 8 leaves and 4 spines) with routing, bridging, endpoint learning and the spine proxy, ARP and BUM flooding, L3Out, and contract direction (vzAny, preferred group, reverse filter ports).
-- **VXLAN BGP EVPN** (NX-OS style). L2VNI bridging with Type-2 MAC routes, symmetric IRB through the L3VNI, the distributed anycast gateway, ARP suppression, BUM by ingress replication or multicast, and glean for silent hosts. See [VXLAN EVPN](#vxlan-evpn) below.
+- **VXLAN BGP EVPN** (NX-OS style). L2VNI bridging with Type-2 MAC routes, symmetric IRB through the L3VNI, the distributed anycast gateway, ARP suppression, BUM by ingress replication or multicast, glean for silent hosts, and a border leaf with Type-5 prefix routes. See [VXLAN EVPN](#vxlan-evpn) below.
 
 More technologies plug in as packs: see [docs/TECH-PACK.md](docs/TECH-PACK.md) to write one, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, and [CONTRIBUTING.md](CONTRIBUTING.md) for the accuracy rules.
 
@@ -100,22 +100,28 @@ The four "inside" rows never leave the leaf: they have no VXLAN encapsulation, s
 
 ## VXLAN EVPN
 
-Pick **VXLAN EVPN** in the header (or open `?tech=evpn`). The sample is fabric DC1: two leaves (VTEPs 10.0.0.1 and 10.0.0.2), two spines, VRF TENANT1 with L3VNI 50001, and two L2VNIs. VNI 10010 (Web, VLAN 10) uses ingress replication with ARP suppression on. VNI 10020 (App, VLAN 20) uses multicast group 239.1.1.20 with ARP suppression off.
+Pick **VXLAN EVPN** in the header (or open `?tech=evpn`). The sample is fabric DC1: two leaves (VTEPs 10.0.0.1 and 10.0.0.2; Leaf-2 is also the border leaf, with an eBGP VRF-lite handoff to WAN router 172.16.0.2 that provides 0.0.0.0/0 and 203.0.113.0/24), two spines, VRF TENANT1 with L3VNI 50001, and two L2VNIs. VNI 10010 (Web, VLAN 10) uses ingress replication with ARP suppression on. VNI 10020 (App, VLAN 20) uses multicast group 239.1.1.20 with ARP suppression off.
 
 | Source → destination | Input | Expected result in the sample |
 | --- | --- | --- |
 | Web-1 → Web-2 | TCP/443 | Bridged with L2VNI 10010; Leaf-1 knows Web-2's MAC from a Type-2 route (nve1 → 10.0.0.2) |
-| Web-1 → Web-2 | TCP/443, destination not learned | Unknown unicast, flooded by ingress replication to the Type-3 flood list |
 | Web-1 → Web-3 | TCP/443 | Bridged inside Leaf-1 |
-| Web-1 → App-1 | TCP/8080 | Symmetric IRB: routed into L3VNI 50001 with Leaf-2's router MAC, routed again on Leaf-2 |
+| Web-1 → App-1 | ARP request | Off-subnet: Web-1 ARPs for its gateway and the anycast gateway answers |
+| Web-1 → App-1 | TCP/8080 | Symmetric IRB: the Type-2 route's labels are L2VNI 10020 and L3VNI 50001; routed into the L3VNI with Leaf-2's router MAC, routed again on Leaf-2 |
+| App-1 → Web-1 | TCP 8080 → 51000 | The return path: Leaf-2 routes into the L3VNI with Leaf-1's router MAC |
 | Web-1 → App-1 | TCP/8080, Spine-1 unavailable | Uses Spine-2 |
 | Web-1 → App-2 | TCP/8080 | Routed between VLANs inside Leaf-1 |
-| Web-1 → Web-2 | ARP request | Answered by Leaf-1 from its ARP suppression cache; nothing crosses the fabric |
+| Web-1 → Web-2 | ARP request | Suppression hit: Leaf-1 answers from its cache; nothing crosses the fabric |
+| Web-1 → Web-2 | ARP request, destination not learned | Suppression miss: the broadcast (ffff.ffff.ffff) is flooded by ingress replication |
 | App-2 → App-1 | ARP request | Suppression off: flooded to group 239.1.1.20, replicated by the spine |
-| Web-1 → App-1 | ARP request | Off-subnet: Web-1 ARPs for its gateway and the anycast gateway answers |
-| Web-1 → App-1 | TCP/8080, destination not learned | Silent host: only the subnet route, so Leaf-1 gleans and drops the first packet |
+| Web-1 → Web-2 | TCP/443, destination not learned | Silent host, bridged: unknown unicast flooded; Leaf-2 misses too and floods VLAN 10 |
+| Web-1 → App-1 | TCP/8080, destination not learned | Silent host, routed: only the subnet route, so Leaf-1 gleans and drops the first packet |
+| Web-1 → 203.0.113.50 | TCP/443 | Type-5 203.0.113.0/24 from Leaf-2 beats 0.0.0.0/0; Leaf-2 routes out to 172.16.0.2 on Eth1/49.3001 |
+| Web-1 → 192.0.2.10 | TCP/443 | Type-5 default route to the border leaf |
+| 203.0.113.50 → Web-1 | TCP/443 | Inbound: Leaf-2 reaches Web-1 by its Type-2 /32 via 10.0.0.1 |
+| App-1 → 192.0.2.10 | TCP/443 | App-1 is on the border leaf: routed straight out, no VXLAN |
 
-There is no policy step: standard VXLAN carries only the VNI, with no group tag like ACI's pcTag. The pack's **Model scope** panel lists what is simplified.
+There is no policy step: plain VXLAN carries only the VNI, with no group tag like ACI's pcTag (the VXLAN Group Policy Option is not modelled). The pack's **Model scope** panel lists what is simplified.
 
 ## Files and scope
 
