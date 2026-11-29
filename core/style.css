@@ -183,3 +183,10 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 .cli{min-height:62px;padding:7px 13px}
 .uc-scroll[data-more=true]{mask-image:linear-gradient(to bottom,#000 calc(100% - 28px),transparent);-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 28px),transparent)}
 @media(max-width:710px){.workspace-views .viewport{min-height:320px}.cli{min-height:0}.uc-scroll[data-more=true]{mask-image:none;-webkit-mask-image:none}}
+/* With Custom trace open, the panel scrolls as one block instead of spilling over the inspector. */
+@media(min-width:711px){
+  .trace-panel{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+  .trace-panel:has(.custom-trace[open]) .uc-scroll{flex:none;overflow:visible;mask-image:none;-webkit-mask-image:none}
+}
+/* Phone: the timeline scrolls sideways instead of clipping the last step labels. */
+@media(max-width:710px){.stages{display:flex;overflow-x:auto;scrollbar-width:none;gap:4px}.stages::-webkit-scrollbar{display:none}.stages button{flex:0 0 auto;min-width:62px}}

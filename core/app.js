@@ -76,7 +76,7 @@ function paintInspector() {
   document.querySelectorAll("[data-step]").forEach((button)=>{
     const i=Number(button.dataset.step);
     button.classList.toggle("done",i<step);
-    if(i===step) button.setAttribute("aria-current","step");
+    if(i===step) { button.setAttribute("aria-current","step"); const bar=button.parentElement; if (bar.scrollWidth>bar.clientWidth) bar.scrollLeft=button.offsetLeft-bar.offsetLeft-(bar.clientWidth-button.offsetWidth)/2; }
     else button.removeAttribute("aria-current");
   });
 }
