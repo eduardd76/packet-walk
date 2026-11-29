@@ -296,3 +296,14 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 /* Phone header: the title gets its own line, the action buttons sit below it (they covered the title). */
 @media(max-width:710px){.twin-bar{grid-template-columns:minmax(0,1fr)}.twin-bar h1{white-space:normal;overflow-wrap:anywhere}
   .twin-actions{grid-row:2;justify-content:flex-start}.twin-bar .apps{grid-row:3}}
+/* Compact use-case cards */
+.uc-strip .uc{min-height:68px;padding:7px 10px 7px;gap:3px;border-radius:8px}
+.uc-strip .uc .uc-group-name{font-size:9px;letter-spacing:.08em}
+.uc-strip .uc-title{font-size:13px;line-height:1.2}
+.uc-strip .uc-n{font-size:10px}
+.trace-mark{width:7px;height:7px}
+.uc-strip h2{margin:0 0 4px}.uc-grid{gap:6px;padding-top:4px}.uc-strip{margin:0 0 8px}
+.uc-strip .uc[aria-current=true]{transform:translateY(-2px)}
+.uc-strip .uc[aria-current=true]:active{transform:translateY(-2px) scale(.97)}
+.uc-strip .uc[aria-current=true]::after{top:-8px;padding:1px 6px;font-size:8.5px}
+@media(max-width:710px){.uc-strip .uc{min-height:62px;padding:7px 8px}.uc-strip .uc-title{font-size:12.5px}}
