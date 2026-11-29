@@ -1,0 +1,117 @@
+# Packet Walk
+
+**Watch a packet cross a network, decision by decision, then run the command that proves it on your own switches.**
+
+[![test](https://github.com/eduardd76/packet-walk/actions/workflows/test.yml/badge.svg)](https://github.com/eduardd76/packet-walk/actions/workflows/test.yml)
+
+Packet Walk is an open-source, explainable forwarding simulator. It animates a packet through a 3D view of the fabric and stops at every lookup, rewrite, and policy decision to show *why* it happened: which table was used, which header field was set, which rule matched. Each step comes with the CLI command to check the same state on a real device, filled in with your own addresses.
+
+It complements emulators such as EVE-NG, GNS3, and containerlab rather than replacing them. Emulators run vendor images and show *what* a device does. Packet Walk models the forwarding logic and shows *why*. It needs no images or licences, and it runs offline in a browser.
+
+**First technology: Cisco ACI.** A two-leaf, two-spine pod with routing, bridging, endpoint learning and the spine proxy, ARP and BUM flooding, L3Out, and contract direction (vzAny, preferred group, reverse filter ports). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how more technologies and vendors plug in, and [CONTRIBUTING.md](CONTRIBUTING.md) to add one.
+
+![A packet dropped at Leaf 102's policy check, with the command to prove it on the switch](docs/screenshot.png)
+
+> Packet Walk is a teaching model, not a vendor tool. It is not affiliated with Cisco or any other vendor. See [NOTICE](NOTICE).
+
+## Run on your Mac or lab workstation
+
+Clone the repository, then open `index.html` in a browser. There is nothing to install. For a consistent origin for saving browser settings, you can also serve the directory over loopback if Python 3 is available:
+
+```sh
+cd packet-walk
+python3 -m http.server 8000 --bind 127.0.0.1
+```
+
+Open http://127.0.0.1:8000/. Python only serves static files. Press Ctrl+C in the terminal to stop it.
+
+## Map the model to your lab
+
+**Quick way: one use case at a time.**
+
+1. Pick a **Use case** in the right column, for example *Routing between leaves* or *ARP*.
+2. Click **Map to your lab…**. The form lists only the objects that use case needs: its endpoints, EPGs, BDs, VRF, contracts, and the two leaves. Replace the sample names, IPs, MACs, interfaces, VLANs, VNIDs, pcTags, and contract ports with your own.
+3. Click **Validate and trace**. The traces for the use case run on your values. Their ports follow your contracts: *Permit* uses the contract's first port, and *Deny* picks a port the contract does not allow.
+4. Open **Verify on your switches** for leaf CLI and APIC commands, filled in with your addresses and VNIDs.
+
+The mapping is saved in this browser, and each use case you map adds to the same configuration. **Edit configuration → Export current JSON** keeps a copy.
+
+**Full way: the whole fabric as JSON.**
+
+1. Make a copy of `sample-fabric.json`. Keep `version` set to 1.
+2. Map the four switch IDs to your switches by changing their names. Keep `l101`, `l102`, `s201`, and `s202` as the topology IDs, and enter the two leaf TEPs. Put the available leaf-to-spine links in `links`, as `[leafId, spineId]` pairs.
+3. Enter the VRFs, BDs, application profiles, and EPGs. Every BD refers to a VRF and has a gateway address with a prefix. It can also carry the optional flooding settings described below. Every EPG refers to an application and a BD. Use your lab's VNIDs and pcTags.
+4. Map each endpoint to an EPG and leaf, with its IPv4 address, MAC in `xxxx.xxxx.xxxx` form, port, and tagged VLAN. Each contract specifies a consumer EPG, provider EPG, protocol, and destination port list.
+5. Open **Edit configuration → Import JSON → Validate and apply**. Select the endpoints and protocol, set the destination port, and click **Trace flow**. Click a stage or press **Play** to see the decision in the 3D chassis.
+
+The editor checks references, subnet membership, duplicate IDs, and inconsistent attachments before applying a configuration. Use **Export current JSON** to back up the active model or carry it to another browser.
+
+## Try a few traces
+
+| Source → destination | Input | Expected result in the sample |
+| --- | --- | --- |
+| Web-01 → Orders-01 | TCP/8443 | Routed over the fabric using the Prod L3 VNID |
+| Web-01 → Orders-01 | TCP/22 | Dropped at the ingress leaf's modeled policy decision |
+| Web-01 → Web-02 | TCP/8443 | Bridged over the fabric using the BD-Web L2 VNID |
+| Reports-01 → Orders-01 | TCP/5432 | Permitted by Reports-to-Orders |
+| Web-01 → Orders-01 | TCP/8443, Spine 201 unavailable | Uses Spine 202 |
+| Web-01 → Web-03 | TCP/8443 | Bridged inside Leaf 101; same EPG, so no contract is needed |
+| Admin-01 → Web-01 | TCP/22 | Bridged inside Leaf 101 between two EPGs in BD-Web; permitted by Admin-to-Web |
+| Admin-01 → Web-01 | TCP/8443 | Dropped on Leaf 101: a shared BD does not replace a contract |
+| Web-02 → Orders-01 | TCP/8443 | Routed inside Leaf 102 between BD-Web and BD-API |
+
+| Web-01 → Orders-01 | TCP/8443, destination not learned | Sent to the spine proxy, then permitted on Leaf 102 |
+| Web-01 → Orders-01 | TCP/22, destination not learned | Crosses the fabric, then dropped on Leaf 102 |
+
+| Web-01 → Web-02 | ARP request | BD-Web has ARP flooding off: sent straight to Leaf 102, no contract needed |
+| Billing-01 → Billing-02 | ARP request | BD-Legacy floods ARP: Billing-03 gets a local copy, and the spine replicates the GIPo 225.0.0.64 copy to Leaf 102 |
+| Web-01 → Orders-01 | ARP request | Off-subnet, so Web-01 ARPs for its gateway and Leaf 101 answers |
+| Billing-01 → Billing-02 | TCP/8443, destination not learned | BD-Legacy floods unknown unicast via GIPo instead of using the spine proxy |
+
+| Web-01 → 198.19.99.10 | TCP/443 | Routed by 0.0.0.0/0 to the border leaf (Leaf 102); classified as Internet (pcTag 15); permitted on Leaf 101 by Web-to-Internet |
+| 198.19.20.15 → Web-01 | TCP/443 | Partner's 198.19.20.0/24 beats 0.0.0.0/0; permitted on Leaf 101 by Partner-to-Web |
+| 198.19.99.10 → Web-01 | TCP/443 | Classified as Internet, which has no contract into Web; crosses the fabric and is dropped on Leaf 101 |
+
+| Orders-01 → Web-01 | TCP 8443 → 51000 (reply) | Permitted by Web-to-Orders' return rule, which matches source port 8443 |
+| Orders-01 → Web-01 | TCP 51000 → 8443 | Dropped: a provider cannot open sessions to its consumer |
+| Orders-01 → Reports-01 | TCP 5432 → 51000 (reply) | Dropped: Reports-to-Orders has reverse filter ports off |
+| Billing-01 → Orders-01 | TCP/9100 | Permitted by Any-to-Orders-Metrics, consumed by vzAny |
+| Admin-01 → Billing-01 | TCP/8443 | Permitted: both EPGs are preferred-group members |
+| Admin-01 → Orders-01 | TCP/8443 | Dropped: a member needs a contract to reach a non-member |
+
+The four "inside" rows never leave the leaf: they have no VXLAN encapsulation, spine, or decapsulation step.
+
+**Where policy is applied between leaves.** By default the ingress leaf has already learned the remote destination, so it knows the destination pcTag and applies the contract before the packet uses the fabric. Clear **Destination learned on ingress leaf** to trace the first packet instead. The ingress leaf does not know where the destination is, so it sends the packet to the spine-proxy anycast TEP. The spine resolves the destination leaf from its COOP database, and the egress leaf applies the contract using the source pcTag carried in the iVXLAN header. This uses the spine proxy unless the BD floods unknown unicast.
+
+**L3Out.** `l3outs` puts an L3Out on a border leaf: its interface, optional sub-interface VLAN, interface IP, peer router, routing protocol, and the routes learned from the peer. `externalEpgs` classify outside addresses: each has a pcTag and subnets, and the longest matching subnet across all external EPGs in the VRF wins. A 0.0.0.0/0 subnet is programmed with the reserved pcTag 15. Contracts can use external EPG IDs as consumer or provider. Routes and external EPG subnets are separate: a route sends the packet, and a subnet only classifies it. To trace one, choose **Outside the fabric (via L3Out)…** as source or destination and enter an address. With the default ingress enforcement, policy runs on the leaf with the endpoint in both directions, never on the border leaf. Shared L3Outs between VRFs, transit routing, and route advertisement of BD subnets are not modeled.
+
+**Contracts and replies.** Every policy step shows the zoning rule that decided it, including the implicit deny, so a drop can be compared with `show zoning-rule`. Contracts can set `applyBothDirections` and `reverseFilterPorts` (both default `true`). A side of `"any"` is the VRF's vzAny. A VRF can set `enforced` (default `true`), `preferredGroup`, and its `pcTag`, which classifies inbound traffic that matches only 0.0.0.0/0. An EPG can set `preferredGroup`. Flows carry a source port (default 51000), so replies can be traced.
+
+**Check it on your switch.** While a trace plays, the box on the diagram shows the command for the current step, run on the switch it names, with your trace's addresses, pcTags and VRF VNID filled in, and what to look for in the output. Commands marked “Syntax varies by release” differ between NX-OS versions. Hide the box with the **>_** button.
+
+**Flooding and ARP.** Each BD can set `unknownUnicast` (`"proxy"`, the default, or `"flood"`), `arpFlooding` (default `false`), and `gipo`, the BD's multicast group from APIC. All three are optional. Flooded traffic gets local copies on the ingress leaf and one fabric copy to the GIPo, which the spines replicate to every leaf where the BD is deployed. ARP is allowed by the implicit ARP rule, never by contracts. Routed traffic is never flooded. The twin assumes the spine COOP database knows every endpoint, so it does not show glean. It does not model IP multicast.
+
+## Files and scope
+
+| File | Responsibility |
+| --- | --- |
+| `index.html`, `style.css` | Page, configuration editor, and walkthrough layout |
+| `config.js`, `sample-fabric.json` | Model validation and sample fabric data |
+| `model.js` | Deterministic forwarding, policy decisions, and step explanations |
+| `scene.js` | 3D fabric, switch cutaways, and packet animation |
+| `packs.js` | Use cases: their traces, the objects they need, and their verify commands |
+| `app.js` | Use-case picker, map-to-your-lab form, flow controls, timeline, configuration import/export, and browser persistence |
+
+This is a teaching simulator for a two-leaf, two-spine ACI pod with known IPv4 endpoints. It models same-VRF routing, bridging, and simple directional TCP/UDP contracts. The editor reads the simulator's JSON format. The web app has no APIC connector and makes no changes to lab switches. Compare a modeled flow with your own APIC and leaf evidence when testing real traffic.
+
+## Tests
+
+```sh
+node --test
+```
+
+Node's built-in test runner, no install. `trace.test.js` encodes the "Try a few traces" table above, and `packs.test.js` checks every use case, its mapping form, and that every step has a switch command. CI runs the same command on every push.
+
+## License
+
+[Apache License 2.0](LICENSE).

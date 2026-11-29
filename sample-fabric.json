@@ -1,0 +1,350 @@
+{
+  "version": 1,
+  "tenant": "MiniDC",
+  "leaves": [
+    {
+      "id": "l101",
+      "name": "Leaf 101",
+      "tep": "192.0.2.101"
+    },
+    {
+      "id": "l102",
+      "name": "Leaf 102",
+      "tep": "192.0.2.102"
+    }
+  ],
+  "spines": [
+    {
+      "id": "s201",
+      "name": "Spine 201"
+    },
+    {
+      "id": "s202",
+      "name": "Spine 202"
+    }
+  ],
+  "links": [
+    [
+      "l101",
+      "s201"
+    ],
+    [
+      "l101",
+      "s202"
+    ],
+    [
+      "l102",
+      "s201"
+    ],
+    [
+      "l102",
+      "s202"
+    ]
+  ],
+  "vrfs": [
+    {
+      "id": "prod",
+      "name": "Prod",
+      "vnid": 2600010,
+      "pcTag": 49153,
+      "enforced": true,
+      "preferredGroup": true
+    }
+  ],
+  "apps": [
+    {
+      "id": "store",
+      "name": "Storefront"
+    },
+    {
+      "id": "orders",
+      "name": "Orders API"
+    },
+    {
+      "id": "reports",
+      "name": "Reporting"
+    },
+    {
+      "id": "billing",
+      "name": "Legacy Billing"
+    }
+  ],
+  "bds": [
+    {
+      "id": "web",
+      "name": "BD-Web",
+      "vrf": "prod",
+      "vnid": 1600110,
+      "gateway": "198.51.100.1/24",
+      "unknownUnicast": "proxy",
+      "arpFlooding": false,
+      "gipo": "225.0.0.16"
+    },
+    {
+      "id": "api",
+      "name": "BD-API",
+      "vrf": "prod",
+      "vnid": 1600120,
+      "gateway": "203.0.113.1/25",
+      "unknownUnicast": "proxy",
+      "arpFlooding": false,
+      "gipo": "225.0.0.32"
+    },
+    {
+      "id": "data",
+      "name": "BD-Reports",
+      "vrf": "prod",
+      "vnid": 1600130,
+      "gateway": "203.0.113.129/25",
+      "unknownUnicast": "proxy",
+      "arpFlooding": false,
+      "gipo": "225.0.0.48"
+    },
+    {
+      "id": "legacy",
+      "name": "BD-Legacy",
+      "vrf": "prod",
+      "vnid": 1600140,
+      "gateway": "198.18.10.1/24",
+      "unknownUnicast": "flood",
+      "arpFlooding": true,
+      "gipo": "225.0.0.64"
+    }
+  ],
+  "epgs": [
+    {
+      "id": "web",
+      "name": "Web",
+      "app": "store",
+      "bd": "web",
+      "pcTag": 16385,
+      "isolated": false
+    },
+    {
+      "id": "api",
+      "name": "API",
+      "app": "orders",
+      "bd": "api",
+      "pcTag": 16386,
+      "isolated": false
+    },
+    {
+      "id": "reports",
+      "name": "Reports",
+      "app": "reports",
+      "bd": "data",
+      "pcTag": 16387,
+      "isolated": false
+    },
+    {
+      "id": "web-admin",
+      "name": "Web-Admin",
+      "app": "store",
+      "bd": "web",
+      "pcTag": 16388,
+      "isolated": false,
+      "preferredGroup": true
+    },
+    {
+      "id": "billing",
+      "name": "Billing",
+      "app": "billing",
+      "bd": "legacy",
+      "pcTag": 16389,
+      "isolated": false,
+      "preferredGroup": true
+    }
+  ],
+  "endpoints": [
+    {
+      "id": "web01",
+      "name": "Web-01",
+      "epg": "web",
+      "leaf": "l101",
+      "ip": "198.51.100.10",
+      "mac": "0200.0000.0010",
+      "port": "Eth1/10",
+      "vlan": 110
+    },
+    {
+      "id": "api01",
+      "name": "Orders-01",
+      "epg": "api",
+      "leaf": "l102",
+      "ip": "203.0.113.20",
+      "mac": "0200.0000.0020",
+      "port": "Eth1/20",
+      "vlan": 120
+    },
+    {
+      "id": "rep01",
+      "name": "Reports-01",
+      "epg": "reports",
+      "leaf": "l101",
+      "ip": "203.0.113.150",
+      "mac": "0200.0000.0030",
+      "port": "Eth1/30",
+      "vlan": 130
+    },
+    {
+      "id": "web02",
+      "name": "Web-02",
+      "epg": "web",
+      "leaf": "l102",
+      "ip": "198.51.100.11",
+      "mac": "0200.0000.0011",
+      "port": "Eth1/11",
+      "vlan": 110
+    },
+    {
+      "id": "web03",
+      "name": "Web-03",
+      "epg": "web",
+      "leaf": "l101",
+      "ip": "198.51.100.12",
+      "mac": "0200.0000.0012",
+      "port": "Eth1/12",
+      "vlan": 110
+    },
+    {
+      "id": "adm01",
+      "name": "Admin-01",
+      "epg": "web-admin",
+      "leaf": "l101",
+      "ip": "198.51.100.40",
+      "mac": "0200.0000.0040",
+      "port": "Eth1/40",
+      "vlan": 140
+    },
+    {
+      "id": "bil01",
+      "name": "Billing-01",
+      "epg": "billing",
+      "leaf": "l101",
+      "ip": "198.18.10.40",
+      "mac": "0200.0000.0050",
+      "port": "Eth1/50",
+      "vlan": 150
+    },
+    {
+      "id": "bil02",
+      "name": "Billing-02",
+      "epg": "billing",
+      "leaf": "l102",
+      "ip": "198.18.10.41",
+      "mac": "0200.0000.0051",
+      "port": "Eth1/51",
+      "vlan": 150
+    },
+    {
+      "id": "bil03",
+      "name": "Billing-03",
+      "epg": "billing",
+      "leaf": "l101",
+      "ip": "198.18.10.42",
+      "mac": "0200.0000.0052",
+      "port": "Eth1/52",
+      "vlan": 150
+    }
+  ],
+  "contracts": [
+    {
+      "id": "web-orders",
+      "name": "Web-to-Orders",
+      "consumer": "web",
+      "provider": "api",
+      "protocol": "TCP",
+      "ports": [
+        8443
+      ]
+    },
+    {
+      "id": "report-orders",
+      "name": "Reports-to-Orders",
+      "consumer": "reports",
+      "provider": "api",
+      "protocol": "TCP",
+      "ports": [
+        5432
+      ],
+      "reverseFilterPorts": false
+    },
+    {
+      "id": "admin-web",
+      "name": "Admin-to-Web",
+      "consumer": "web-admin",
+      "provider": "web",
+      "protocol": "TCP",
+      "ports": [
+        22
+      ]
+    },
+    {
+      "id": "web-internet",
+      "name": "Web-to-Internet",
+      "consumer": "web",
+      "provider": "internet",
+      "protocol": "TCP",
+      "ports": [
+        443
+      ]
+    },
+    {
+      "id": "partner-web",
+      "name": "Partner-to-Web",
+      "consumer": "partner",
+      "provider": "web",
+      "protocol": "TCP",
+      "ports": [
+        443
+      ]
+    },
+    {
+      "id": "any-metrics",
+      "name": "Any-to-Orders-Metrics",
+      "consumer": "any",
+      "provider": "api",
+      "protocol": "TCP",
+      "ports": [
+        9100
+      ]
+    }
+  ],
+  "l3outs": [
+    {
+      "id": "wan",
+      "name": "L3Out-WAN",
+      "vrf": "prod",
+      "leaf": "l102",
+      "port": "Eth1/48",
+      "vlan": 2048,
+      "ip": "198.19.255.1/30",
+      "peer": "198.19.255.2",
+      "protocol": "BGP",
+      "routes": [
+        "0.0.0.0/0",
+        "198.19.20.0/24"
+      ]
+    }
+  ],
+  "externalEpgs": [
+    {
+      "id": "internet",
+      "name": "Internet",
+      "l3out": "wan",
+      "pcTag": 16390,
+      "subnets": [
+        "0.0.0.0/0"
+      ]
+    },
+    {
+      "id": "partner",
+      "name": "Partner",
+      "l3out": "wan",
+      "pcTag": 16391,
+      "subnets": [
+        "198.19.20.0/24"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ACI Digital Twin · vExpertAI</title><link rel="stylesheet" href="style.css?v=14">
+<script defer src="config.js?v=14"></script><script defer src="model.js?v=14"></script><script defer src="scene.js?v=14"></script><script defer src="packs.js?v=14"></script><script defer src="app.js?v=14"></script>
+</head>
+<body>
+<header class="top"><div class="brand"><strong>vExpertAI</strong><span>/</span>Network Labs</div></header>
+<main>
+<section class="twin-bar" aria-label="Fabric configuration">
+<h1 title="Model your applications and follow a packet through the switches, endpoint groups, and contracts that decide its path.">ACI Digital Twin<span>.</span></h1>
+<details class="apps"><summary><h2 id="tenant"></h2></summary><div id="applications" class="applications"></div></details>
+<button id="configure" type="button">Edit configuration</button>
+</section>
+<div class="layout">
+<div class="workspace-views">
+<div class="view-switch" aria-label="Camera focus">
+<button data-focus="fabric" aria-pressed="true">Full fabric</button>
+<button data-focus="l101" aria-pressed="false"></button>
+<button data-focus="l102" aria-pressed="false"></button>
+</div>
+<div class="step-content" aria-live="polite"><div class="eyebrow" id="step-index"></div><h2 id="step-title"></h2><p id="step-description"></p></div>
+<section class="viewport" aria-label="3D ACI fabric">
+<div class="viewtop"><div><span class="status-dot"></span><span id="view-label">SINGLE-POD FABRIC</span></div><div class="viewtools"><button id="cli-toggle" aria-pressed="true" aria-label="Show switch commands" title="Show the switch command for each step">&gt;_</button><button id="reset-view" aria-label="Reset camera">⌂</button></div></div>
+<canvas id="scene" aria-label="3D fabric with open leaf chassis containing clickable forwarding constructs"></canvas>
+<div class="cli" id="cli" aria-live="polite"><div class="cli-head"><span>CHECK IT ON</span><strong id="cli-on"></strong><button id="cli-copy" type="button">Copy</button></div><code id="cli-cmd"></code><p id="cli-why"></p></div>
+<div class="viewbottom"><div class="legend"><span><i></i>Packet path</span></div><span class="orbit-hint">Drag to orbit · Select a block</span></div>
+</section>
+<section class="transport" aria-label="Walkthrough timeline">
+<div class="transport-row"><div class="controls"><button id="play" class="play">▷ Play</button><button id="previous" aria-label="Previous step">‹</button><button id="next" aria-label="Next step">›</button><button id="restart" aria-label="Restart walkthrough">↺</button></div></div>
+<div class="stages" id="stages" aria-label="Jump to step"></div>
+</section>
+</div>
+<aside class="sidebar">
+<section class="trace-panel" aria-label="Choose a use case and trace traffic">
+<div id="examples" class="pack">
+<label class="pack-picker">Use case<select id="pack"></select></label>
+<p id="pack-summary" class="pack-summary"></p>
+<div id="pack-presets" class="scenario-group" role="group" aria-label="Traces for this use case"></div>
+<div class="pack-actions"><button id="map-pack" type="button">Map to your lab…</button></div>
+<details id="pack-verify" class="pack-verify"><summary>Verify on your switches</summary><ul id="pack-commands"></ul></details>
+</div>
+<details class="custom-trace"><summary>Custom trace</summary>
+<form id="flow" class="flow-form">
+<label class="wide">Source<select id="source" required></select></label>
+<label class="wide">Destination<select id="destination" required></select></label>
+<label class="wide" id="external-field" hidden>External address<input id="external-ip" type="text" inputmode="decimal" spellcheck="false" placeholder="198.19.99.10" value="198.19.99.10"></label>
+<label class="wide">Traffic<select id="traffic"><option value="unicast">IP unicast</option><option value="arp">ARP request</option></select></label>
+<label class="wide">Protocol<select id="protocol"><option>TCP</option><option>UDP</option></select></label>
+<label>Source port<input id="sport" type="number" min="1" max="65535" step="1" value="51000"></label>
+<label>Destination port<input id="port" type="number" min="1" max="65535" step="1" value="8443" required></label>
+<label class="wide">Unavailable spine<select id="unavailable"></select></label>
+<label class="wide check" title="When off, the ingress leaf has not learned the remote destination yet: the packet goes through the spine proxy and the egress leaf applies policy."><input id="learned" type="checkbox" checked>Destination learned on ingress leaf</label>
+<button type="submit" class="wide">Trace flow</button>
+<p id="flow-error" role="status"></p>
+</form>
+</details>
+</section>
+<section class="inspector" aria-label="Technical details for the current step">
+<div class="data"><div class="small-heading">INNER FLOW</div><dl id="packet"></dl></div>
+<div class="data"><div class="small-heading">CURRENT DECISION</div><dl id="facts"></dl></div>
+<div class="result"><span class="small-heading">OUTCOME</span><strong id="result"></strong></div>
+</section>
+</aside>
+</div>
+<details id="model-notes"><summary>Model scope</summary><p>The twin models known IPv4 endpoints, tagged static attachments, directional TCP or UDP destination-port permits, and intra-EPG isolation. It supports same-leaf and cross-leaf forwarding within a VRF. Each trace is a simulation from the supplied configuration. The JSON format is specific to this twin. The blocks inside each chassis represent logical lookup and policy decisions using APIC constructs. The order is a teaching sequence, and exact hardware stages vary by platform and traffic type. The alternate-spine trace starts with one fabric path unavailable and represents the state after convergence. When the destination is not learned on the ingress leaf, the egress leaf applies policy. L2 traffic goes to the spine proxy, or is flooded through the BD's multicast group (GIPo) when the BD is set to flood unknown unicast. ARP requests follow the BD's ARP flooding setting and are allowed by the implicit ARP rule rather than by contracts. The twin assumes every endpoint is known to the spine COOP database, so spine glean is not shown. IP multicast (IGMP snooping, PIM) is not modeled. L3Out traffic is classified by longest prefix against the VRF's external EPG subnets. 0.0.0.0/0 uses the reserved pcTag 15 as a destination and the VRF pcTag as a source. Policy follows the default ingress enforcement direction, so it runs on the leaf with the endpoint. Contracts are evaluated per pcTag pair: forward on the destination port, the return rule on the source port when reverse filter ports are on, vzAny, the preferred group, and the implicit deny. Stateful filters, TCP flags, taboo contracts and contract priorities are not modeled. Proxy ARP for isolated EPGs is not modeled. Shared L3Outs, transit routing, and BD subnet advertisement are not modeled. The internal VLAN IDs a leaf uses are switch-local and are described but not shown. The command shown on the diagram for each step is what to run on that switch (or the APIC) to see the same state in a real fabric. Commands marked “syntax varies” differ between NX-OS releases.</p><p><a href="https://www.cisco.com/c/en/us/products/collateral/networking/cloud-networking/application-centric-infrastructure/contract-guide.html">Cisco ACI Contract Guide</a> · <a href="https://www.cisco.com/c/en/us/td/docs/dcn/aci/apic/6x/aci-fundamentals/cisco-aci-fundamentals-62x/fundamentals-62x.html">Cisco ACI forwarding</a></p></details>
+</main>
+<dialog id="mapper" aria-labelledby="mapper-title">
+<div class="panel-top"><h2 id="mapper-title">Map to your lab</h2><button id="close-mapper" aria-label="Close" type="button">✕</button></div>
+<p id="mapper-intro"></p>
+<form id="mapper-form" class="mapper-form"><div id="mapper-fields"></div>
+<p id="mapper-status" role="status"></p>
+<div class="editor-actions"><button id="mapper-apply" type="submit">Validate and trace</button><button id="mapper-reset" type="button">Reset to sample values</button></div>
+</form>
+</dialog>
+<dialog id="editor" aria-labelledby="editor-title">
+<div class="panel-top"><h2 id="editor-title">Fabric configuration</h2><button id="close-editor" aria-label="Close editor" type="button">✕</button></div>
+<p>Import a twin JSON file or edit it below. You can change applications, EPGs, BDs, VRFs, endpoints, contracts, switch names, TEPs, and fabric links. Valid configurations are saved in this browser.</p>
+<div class="editor-actions"><label class="file-button">Import JSON<input id="import-config" type="file" accept=".json,application/json"></label>
+<button id="export-config" type="button">Export current JSON</button><button id="load-demo" type="button">Load sample into editor</button></div>
+<label for="configuration" class="small-heading">TWIN JSON · VERSION 1</label>
+<textarea id="configuration" rows="15" spellcheck="false" autocapitalize="off"></textarea>
+<p id="config-status" role="status"></p>
+<div class="editor-actions"><button id="apply-config" type="button">Validate and apply</button></div>
+</dialog>
+</body>
+</html>

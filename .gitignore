@@ -1,0 +1,8 @@
+# Local tooling and session artifacts
+.playwright-mcp/
+.remember/
+.claude/settings.local.json
+*.png
+!docs/**/*.png
+.DS_Store
+node_modules/

@@ -1,0 +1,292 @@
+"use strict";
+
+function createAciScene(canvas, onSelect) {
+  const ctx = canvas.getContext("2d");
+  const mint = "#7cf6c9";
+  const red = "#ff9b92";
+  const packetRed = "#ff1a3c";
+  const packetCore = "#ffd9df";
+  const camera = {yaw:-.14,pitch:.65,target:"fabric"};
+  const palettes = {
+    chassis:["#223840","#2c4951","#172d35"],
+    rail:["#29434a","#45646b","#20363c"],
+    node:["#213d49","#365964","#172f39"],
+    down:["#392c3a","#57404e","#312731"],
+    step:["#24444c","#31565f","#1e3840"],
+    done:["#275249","#35675e","#21483e"],
+    active:["#28715f","#409a83","#235b50"],
+    blocked:["#733739","#9d5150","#572c33"]
+  };
+  const standby = ["Decap","VRF lookup","EPG / BD","Deliver"].map((label)=>({label}));
+  let previous = "";
+  let pointer = null;
+  let hitRegions = [];
+
+  function hit(event) {
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX-rect.left, y = event.clientY-rect.top;
+    return hitRegions.findLast(({corners}) => {
+      let sign = 0;
+      for (let i=0;i<corners.length;i++) {
+        const a = corners[i], b = corners[(i+1)%corners.length];
+        const side = Math.sign((b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x));
+        if (side && sign && side!==sign) return false;
+        sign ||= side;
+      }
+      return true;
+    });
+  }
+
+  canvas.addEventListener("pointerdown",(event) => {
+    if (pointer || event.button !== 0) return;
+    pointer = {id:event.pointerId,x:event.clientX,y:event.clientY,dx:0,dy:0,dragging:false};
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener("pointermove",(event) => {
+    if (!pointer) {
+      canvas.dataset.hover = String(Boolean(hit(event)));
+      return;
+    }
+    if (pointer.id !== event.pointerId) return;
+    pointer.dx += event.clientX-pointer.x;
+    pointer.dy += event.clientY-pointer.y;
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
+    if (pointer.dragging || Math.hypot(pointer.dx,pointer.dy)>5) {
+      pointer.dragging = true;
+      canvas.dataset.hover = "false";
+      camera.yaw = Math.max(-.55,Math.min(.55,camera.yaw+pointer.dx*.006));
+      camera.pitch = Math.max(.4,Math.min(1.08,camera.pitch+pointer.dy*.006));
+      pointer.dx = 0;
+      pointer.dy = 0;
+    }
+  });
+  canvas.addEventListener("pointerup",(event) => {
+    if (pointer?.id !== event.pointerId) return;
+    const picked = !pointer.dragging && hit(event);
+    pointer = null;
+    if (picked) onSelect(picked.index);
+  });
+  for (const type of ["pointercancel","lostpointercapture"]) {
+    canvas.addEventListener(type,(event) => { if (pointer?.id===event.pointerId) pointer=null; });
+  }
+
+  function layoutStages(run) {
+    const steps = new Map();
+    const leaves = Object.entries(run.nodes).filter(([,node])=>node.type==="Leaf");
+    const layout = {};
+    for (const [id,node] of leaves) {
+      const [x,y,z] = node.xyz;
+      const current = run.steps.filter(({at})=>at===id);
+      // Keep the boards visible before they receive traffic, including after a drop.
+      const stages = current.length ? current : standby;
+      layout[id] = stages.map((stage,i) => {
+        const row = Math.floor(i/3);
+        const column = row%2===0 ? i%3 : 2-i%3;
+        const compact=stages.length>6;
+        const index = run.steps.indexOf(stage);
+        const xyz = [x+(column-1)*1.50,y+.19,z+(compact?.77-row*.77:.61-row*1.16)];
+        const entry = {stage,xyz,index,compact};
+        if (index>=0) steps.set(stage.id,xyz);
+        return entry;
+      });
+    }
+    return {layout,steps};
+  }
+
+  function draw(run, step, position) {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    const density = Math.min(devicePixelRatio || 1,2);
+    const key = [w,h,density,step,run.revision,run.spine,camera.target,camera.yaw,camera.pitch,position].join();
+    if (key===previous) return;
+    previous=key;
+    const bufferWidth=Math.round(w*density), bufferHeight=Math.round(h*density);
+    if (canvas.width!==bufferWidth || canvas.height!==bufferHeight) {
+      canvas.width=bufferWidth;
+      canvas.height=bufferHeight;
+    }
+    ctx.setTransform(density,0,0,density,0,0);
+    ctx.clearRect(0,0,w,h);
+    hitRegions=[];
+
+    const showFabric=camera.target==="fabric";
+    const sinYaw=Math.sin(camera.yaw), cosYaw=Math.cos(camera.yaw);
+    const sinPitch=Math.sin(camera.pitch), cosPitch=Math.cos(camera.pitch);
+    function view([x,y,z]) {
+      const d=z*cosYaw-x*sinYaw;
+      return {x:x*cosYaw+z*sinYaw,y:d*sinPitch-y*cosPitch,d:d*cosPitch+y*sinPitch};
+    }
+    const visible = Object.entries(run.nodes).filter(([id])=>showFabric || id===camera.target);
+    const extents = visible.flatMap(([,node]) => {
+      const [x,y,z]=node.xyz;
+      const spread=node.type==="Leaf" ? 2.62 : 1.05;
+      const depth=node.type==="Leaf" ? 1.36 : .47;
+      return [[-spread,-depth],[-spread,depth],[spread,-depth],[spread,depth]]
+        .flatMap(([dx,dz])=>[view([x+dx,y+.39,z+dz]),view([x+dx,y-.51,z+dz])]);
+    });
+    const left=Math.min(...extents.map(({x})=>x)), right=Math.max(...extents.map(({x})=>x));
+    const top=Math.min(...extents.map(({y})=>y)), bottom=Math.max(...extents.map(({y})=>y));
+    const scale=Math.min((w-26)/(right-left),(h-110)/(bottom-top));
+    function project(point) {
+      const p=view(point);
+      return {x:w/2+(p.x-(left+right)/2)*scale,y:h/2+(p.y-(top+bottom)/2)*scale,d:p.d};
+    }
+
+    function line(a,b,color,width=1,dash=[]) {
+      const p=project(a), q=project(b);
+      ctx.beginPath();
+      ctx.moveTo(p.x,p.y);
+      ctx.lineTo(q.x,q.y);
+      ctx.strokeStyle=color;
+      ctx.lineWidth=width;
+      ctx.setLineDash(dash);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    function box([x,y,z],halfWidth,halfDepth,height,palette,edge) {
+      const a=x-halfWidth, b=x+halfWidth, f=z+halfDepth, n=z-halfDepth, bottom=y-height;
+      const corners=[[a,y,f],[b,y,f],[b,y,n],[a,y,n],[a,bottom,f],[b,bottom,f],[b,bottom,n],[a,bottom,n]].map(project);
+      const side=sinYaw<0 ? [1,2,6,5] : [3,0,4,7];
+      const front=[4,5,1,0], top=[0,1,2,3];
+      for (const [i,face] of [[0,front],[2,side],[1,top]]) {
+        ctx.beginPath();
+        face.forEach((corner,j) => {
+          const {x:px,y:py}=corners[corner];
+          if (j===0) ctx.moveTo(px,py);
+          else ctx.lineTo(px,py);
+        });
+        ctx.closePath();
+        ctx.fillStyle=palette[i];
+        ctx.fill();
+        ctx.strokeStyle=edge;
+        ctx.lineWidth=1;
+        ctx.stroke();
+      }
+      return [top,front,side].map((face)=>face.map((index)=>corners[index]));
+    }
+
+    function label(text,point,color,size,maxWidth) {
+      const {x,y}=project(point);
+      ctx.font="650 "+size+"px ui-monospace, monospace";
+      ctx.textAlign="center";
+      ctx.textBaseline="middle";
+      ctx.lineWidth=2.6;
+      ctx.strokeStyle="#0b1a20";
+      ctx.strokeText(text,x,y,maxWidth);
+      ctx.fillStyle=color;
+      ctx.fillText(text,x,y,maxWidth);
+    }
+
+    const current=run.steps[step];
+    const {layout,steps}=layoutStages(run);
+    const xyz=(id)=>run.nodes[id].xyz;
+    const stagePoint=(stage)=>steps.get(stage.id)??xyz(stage.at);
+    const denied=run.outcome==="deny" && current.id==="policy";
+    const paths=run.steps.map((stage,index) => {
+      const prior=run.steps[index-1];
+      const destination=stagePoint(stage);
+      if (stage.id==="transit") return [stagePoint(prior),xyz(run.spine),stagePoint(run.steps[index+1])];
+      if (stage.id==="ingress") return [xyz("web"),[...destination.slice(0,2),xyz(stage.at)[2]+1.37],destination];
+      if (stage.id==="deliver") return [stagePoint(prior),destination,[destination[0],destination[1],xyz(stage.at)[2]+1.37],xyz("app")];
+      if (prior?.at===stage.at) return [stagePoint(prior),destination];
+      return [destination];
+    });
+
+    for (let i=-8;i<=8;i++) {
+      line([i,-1,-5],[i,-1,5],"#19363c");
+      if (Math.abs(i)<=5) line([-8,-1,i],[8,-1,i],"#19363c");
+    }
+    if (showFabric) {
+      for (const [a,b] of run.links) {
+        const down=[a,b].includes(run.unavailableSpine);
+        line(xyz(a),xyz(b),down?"#805361":"#466972",1.4,down?[4,5]:[]);
+      }
+    }
+    const tagSize = showFabric ? (w<550?8:12) : 13;
+    for (const [id,node] of visible.sort(([,a],[,b])=>view(a.xyz).d-view(b.xyz).d)) {
+      const [x,y,z]=node.xyz;
+      const active=current.at===id, down=id===run.unavailableSpine;
+      if (node.type==="Leaf") {
+        box([x,y-.20,z],2.62,1.35,.35,palettes.chassis,active?mint:"#53737b");
+        box([x-2.52,y+.32,z],.08,1.35,.52,palettes.rail,"#56737b");
+        box([x+2.52,y+.32,z],.08,1.35,.52,palettes.rail,"#56737b");
+        box([x,y+.32,z-1.27],2.43,.08,.52,palettes.rail,"#56737b");
+        box([x,y-.06,z+1.27],2.43,.08,.17,palettes.rail,"#56737b");
+        for (const offset of [-1.95,-1.75,-1.55,-1.35,1.35,1.55,1.75,1.95]) {
+          box([x+offset,y-.048,z+1.36],.061,.035,.055,palettes.node,"#719299");
+        }
+      } else {
+        box(node.xyz,node.type==="Endpoint"?.82:1.04,.47,.47,
+          down?palettes.down:active?palettes.active:palettes.node,active?mint:"#53737b");
+      }
+    }
+
+    paths.slice(0,step+1).forEach((path,index) => {
+      const stage=run.steps[index];
+      if (!showFabric && stage.at!==camera.target) return;
+      const color=index===step?(denied?red:mint):"#458e7f";
+      for (let i=1;i<path.length;i++) line(path[i-1],path[i],color,index===step?2.7:1.35);
+    });
+
+    for (const [id,node] of visible) {
+      const [x,y,z]=node.xyz;
+      if (node.type==="Leaf") {
+        const entries=layout[id].slice().sort((a,b)=>view(a.xyz).d-view(b.xyz).d);
+        for (const {stage,xyz:point,index,compact} of entries) {
+          const isCurrent=index===step;
+          const palette=isCurrent?(denied?palettes.blocked:palettes.active):
+            index>=0&&index<step?palettes.done:palettes.step;
+          const faces=box(point,.70,compact?.33:.46,.34,palette,isCurrent?(denied?red:mint):"#537981");
+          if (index>=0) hitRegions.push(...faces.map((corners)=>({index,corners})));
+          const [cx,cy,cz]=point;
+          if (!showFabric || w>=550 || isCurrent) {
+            label(stage.label,[cx,cy+.06,cz],isCurrent?(denied?red:mint):"#ccdedf",
+              showFabric?(w<550?8:10):14,scale*1.23);
+          }
+        }
+        label(node.label,[x,y+.02,z+1.51],current.at===id?mint:"#e3faf4",tagSize,scale*4.9);
+      } else {
+        label((id==="app"?run.host:node.label)+(id===run.unavailableSpine?" · down":""),[x,y+.23,z],
+          id===run.unavailableSpine?red:"#e3faf4",tagSize,scale*3.0);
+        // The leaf port and VLAN, on the access link a third of the way from the endpoint to its leaf.
+        const leaf=node.port&&run.links.find(([a])=>a===id)?.[1];
+        if (leaf) {
+          const [lx,ly,lz]=xyz(leaf), t=.36;
+          const onPort=(id==="web"&&current.id==="ingress")||(id==="app"&&current.id==="deliver");
+          label(node.port,[x+(lx-x)*t,y+(ly-y)*t,z+(lz-z)*t],onPort?mint:"#9fc3bd",showFabric?(w<550?8:10):12,scale*2.6);
+        }
+      }
+    }
+
+    if (showFabric || current.at===camera.target) {
+      const points=paths[step].map(([x,y,z])=>project([x,y+.27,z]));
+      const lengths=points.slice(1).map((p,i)=>Math.hypot(p.x-points[i].x,p.y-points[i].y));
+      let remaining=lengths.reduce((total,length)=>total+length,0)*position;
+      let i=0;
+      while (i<lengths.length-1 && remaining>lengths[i]) remaining-=lengths[i++];
+      const a=points[i], b=points[i+1]??a, t=lengths[i]?remaining/lengths[i]:0;
+      // The packet is always an intense red with a hot core; drops are still marked by the red path,
+      // the red policy block, and the DROP label.
+      const px=a.x+(b.x-a.x)*t, py=a.y+(b.y-a.y)*t;
+      ctx.save();
+      ctx.shadowColor=packetRed;
+      ctx.shadowBlur=22;
+      ctx.fillStyle=packetRed;
+      ctx.fillRect(px-6,py-4.5,12,9);
+      // A thin light outline keeps the packet readable on red surfaces, such as a blocked policy block.
+      ctx.shadowBlur=0;
+      ctx.strokeStyle="rgba(255,255,255,.85)";
+      ctx.lineWidth=1;
+      ctx.strokeRect(px-6.5,py-5,13,10);
+      ctx.shadowBlur=8;
+      ctx.fillStyle=packetCore;
+      ctx.fillRect(px-2.5,py-1.5,5,3);
+      ctx.restore();
+      if (denied && position>=.98) label("DROP",stagePoint(current).map((n,i)=>i===1?n+.58:n),red,12,80);
+    }
+  }
+
+  return {draw,focus:(target)=>{camera.target=target;},reset:()=>Object.assign(camera,{yaw:-.14,pitch:.65})};
+}
