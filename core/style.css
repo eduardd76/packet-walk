@@ -190,3 +190,32 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 }
 /* Phone: the timeline scrolls sideways instead of clipping the last step labels. */
 @media(max-width:710px){.stages{display:flex;overflow-x:auto;scrollbar-width:none;gap:4px}.stages::-webkit-scrollbar{display:none}.stages button{flex:0 0 auto;min-width:62px}}
+/* ---- Use cases as a full-width card grid above the diagram (all visible, larger) ---- */
+.uc-strip{margin:0 0 12px}.uc-strip h2{margin:0 0 8px}
+.uc-grid{display:grid;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));gap:8px}
+.uc-strip .uc{position:relative;display:flex;flex-direction:column;align-items:stretch;gap:5px;width:auto;min-height:98px;padding:11px 12px 10px;
+  border:1px solid var(--line);border-radius:10px;background:var(--surface);color:#c3d7d8;font-weight:400;text-align:left;
+  transition:background-color .15s var(--ease-out),border-color .15s var(--ease-out),transform .12s var(--ease-out)}
+.uc-strip .uc::before{left:12px;right:12px;top:-1px;bottom:auto;width:auto;height:2px;border-radius:0 0 2px 2px;transform:scaleX(0)}
+.uc-strip .uc .uc-group-name{margin:0;padding:0;font:600 10px var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+.uc-strip .uc-title{font-size:14.5px;font-weight:650;line-height:1.25;color:var(--ink)}
+.uc-foot{margin-top:auto;display:flex;align-items:center;gap:8px;min-width:0}
+.uc-dots{display:flex;gap:4px;flex:none}
+.uc-strip .uc-n{font:10.5px var(--mono);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trace-mark[data-outcome=deny]{border-radius:1px;background:var(--drop);transform:rotate(45deg)}
+.trace-mark[data-outcome=unreachable],.trace-mark[data-outcome=unsupported]{background:none;box-shadow:inset 0 0 0 1.5px var(--warn)}
+.trace-mark[data-outcome=na]{background:none;box-shadow:inset 0 0 0 1.5px var(--sub)}
+.uc-strip .uc[aria-current=true]{background:var(--active-bg);border-color:var(--active-line);color:var(--ink)}
+.uc-strip .uc[aria-current=true]::before{transform:scaleX(1)}
+.uc-strip .uc[aria-current=true] .uc-group-name,.uc-strip .uc[aria-current=true] .uc-n{color:var(--mint)}
+.uc-strip .uc:active{transform:scale(.97)}
+@media(hover:hover) and (pointer:fine){.uc-strip .uc:hover:not([aria-current=true]){background:#13242a;border-color:#35565e}}
+/* Right column: the active use case's name, then its traces */
+.uc-active{padding:0 15px;display:grid;gap:2px}.uc-active small{font:10px var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--mint)}
+.uc-active h2{margin:0;font-size:16px;line-height:1.25;color:var(--ink)}
+.trace-panel .pack.uc-body{background:none;border:0;padding-top:0}
+.workspace-views .viewport{min-height:max(360px,calc(100dvh - 640px))}
+@media(max-width:1200px){.uc-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:710px){.uc-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.uc-strip .uc{min-height:88px;padding:10px}
+  .uc-strip .uc-title{font-size:13.5px}.workspace-views .viewport{min-height:320px}}
+@media(prefers-reduced-motion:reduce){.uc-strip .uc:active{transform:none}.uc-strip .uc::before{transition:none}}

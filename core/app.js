@@ -221,33 +221,37 @@ const endpointName=(id,flow)=>id==="ext"?"External "+flow.externalIp:UC.find(con
 function runPreset(preset) { selectFlow(UC.resolveFlow(preset,configuration),preset.id); }
 function firstPreset() { return currentPack.presets.find((p)=>UC.available(p,configuration)); }
 
-// ---- Use-case navigator: every use case visible, grouped; the active one opens in place ----
-const groups=[...new Set(UC.packs.map((p)=>p.group))];
+// ---- Use cases: every one visible as a card above the diagram; the active one's traces are in the right column ----
 const outcomeWord={deliver:"delivered",deny:"dropped",unreachable:"no path",unsupported:"not modeled"};
-function buildUseCases() {
-  $("uc-count").textContent="· "+UC.packs.length;
-  $("uc-list").replaceChildren(...groups.map((group,g)=>{
-    const section=document.createElement("div"), heading=document.createElement("h3"), list=document.createElement("ul");
-    section.className="uc-group"; heading.className="uc-group-name"; heading.id="ucg-"+g; heading.textContent=group;
-    list.setAttribute("aria-labelledby",heading.id);
-    list.append(...UC.packs.filter((p)=>p.group===group).map((pack)=>{
-      const item=document.createElement("li"), button=document.createElement("button"), title=document.createElement("span"), count=document.createElement("span"), sr=document.createElement("span");
-      item.className="uc-item"; button.type="button"; button.className="uc"; button.dataset.pack=pack.id;
-      title.className="uc-title"; title.textContent=pack.title;
-      count.className="uc-n"; count.textContent=String(pack.presets.length);
-      sr.className="sr-only"; sr.textContent=" traces";
-      count.append(sr); button.append(title,count);
-      button.addEventListener("click",()=>choosePack(pack.id));
-      item.append(button);
-      return item;
-    }));
-    section.append(heading,list);
-    return section;
-  }));
+// Expected outcome of a preset on the active config ("na" when its objects are missing).
+function presetOutcome(preset) {
+  if (!UC.available(preset,configuration)) return "na";
+  try { return tech.trace(configuration,index,UC.resolveFlow(preset,configuration)).outcome; } catch { return "unsupported"; }
 }
-function setCollapsed(collapsed) {
-  $("uc-list").dataset.collapsed=String(collapsed);
-  $("uc-toggle").setAttribute("aria-expanded",String(!collapsed));
+function renderCards() {
+  $("uc-count").textContent="· "+UC.packs.length;
+  // One row on wide screens when it fits; CSS falls back to 4 and then 2 columns.
+  $("uc-list").style.setProperty("--cols",String(UC.packs.length));
+  $("uc-list").replaceChildren(...UC.packs.map((pack)=>{
+    const button=document.createElement("button"), group=document.createElement("span"), title=document.createElement("span"),
+      foot=document.createElement("span"), dots=document.createElement("span"), count=document.createElement("span");
+    button.type="button"; button.className="uc"; button.dataset.pack=pack.id;
+    if (pack.id===currentPack.id) button.setAttribute("aria-current","true");
+    group.className="uc-group-name"; group.textContent=pack.group;
+    title.className="uc-title"; title.textContent=pack.title;
+    foot.className="uc-foot"; dots.className="uc-dots"; dots.setAttribute("aria-hidden","true");
+    const outcomes=pack.presets.map(presetOutcome);
+    dots.append(...outcomes.map((o)=>{ const d=document.createElement("i"); d.className="trace-mark"; d.dataset.outcome=o; return d; }));
+    const dropped=outcomes.filter((o)=>o!=="deliver"&&o!=="na").length;
+    count.className="uc-n";
+    count.textContent=pack.presets.length+(pack.presets.length===1?" trace":" traces");
+    button.title=pack.summary;
+    button.setAttribute("aria-label",pack.title+", "+pack.group+", "+count.textContent+(dropped?", "+dropped+" not delivered":""));
+    foot.append(dots,count);
+    button.append(group,title,foot);
+    button.addEventListener("click",()=>choosePack(pack.id));
+    return button;
+  }));
 }
 const phone=matchMedia("(max-width:710px)");
 function choosePack(id) {
@@ -258,9 +262,8 @@ function choosePack(id) {
     const preset=firstPreset();
     if (preset) runPreset(preset);
   }
-  setCollapsed(true);
-  if (phone.matches) $("uc-toggle").focus();  // the pressed row is now hidden
-  else document.querySelector(".uc-item.active")?.scrollIntoView({block:"nearest"});
+  // On a phone the traces are below the cards: bring them into view.
+  if (phone.matches) document.querySelector(".trace-panel").scrollIntoView({block:"start",behavior:reducedMotion.matches?"auto":"smooth"});
 }
 // One trace row: outcome marker (shape, not only colour), label, outcome word. The outcome is traced
 // on the active config, so it follows a learner's mapped values.
@@ -290,15 +293,9 @@ function presetButton(preset) {
   return button;
 }
 function renderPack() {
-  document.querySelectorAll(".uc").forEach((b)=>{
-    const on=b.dataset.pack===currentPack.id;
-    if (on) b.setAttribute("aria-current","true"); else b.removeAttribute("aria-current");
-    b.parentElement.classList.toggle("active",on);
-  });
-  document.querySelectorAll(".uc-group").forEach((g)=>g.classList.toggle("active",Boolean(g.querySelector("[aria-current]"))));
-  document.querySelector(".uc-item.active").append($("examples"));
+  renderCards();
   $("uc-current").textContent=currentPack.title;
-  $("uc-where").textContent=currentPack.group+" · "+(UC.packs.indexOf(currentPack)+1)+" of "+UC.packs.length;
+  $("uc-where").textContent=currentPack.group+" · use case "+(UC.packs.indexOf(currentPack)+1)+" of "+UC.packs.length;
   $("pack-summary").textContent=currentPack.summary;
   $("pack-summary").dataset.full="false";
   $("pack-more").setAttribute("aria-expanded","false");
@@ -312,22 +309,12 @@ function renderPack() {
     return item;
   }));
   $("pack-verify").querySelector("summary").textContent="Verify on switches ("+currentPack.verify.length+")";
-  requestAnimationFrame(markMore);
 }
-buildUseCases();
-// Fade the bottom of the use-case list only while more is hidden below.
-const markMore=()=>{ const el=document.querySelector(".uc-scroll"); el.dataset.more=String(el.scrollTop+el.clientHeight<el.scrollHeight-2); };
-document.querySelector(".uc-scroll").addEventListener("scroll",markMore,{passive:true});
-addEventListener("resize",markMore);
-$("pack-verify").addEventListener("toggle",markMore);
-$("uc-toggle").addEventListener("click",()=>setCollapsed($("uc-toggle").getAttribute("aria-expanded")==="true"));
-$("uc-list").addEventListener("keydown",(e)=>{ if (e.key==="Escape"&&phone.matches) { setCollapsed(true); $("uc-toggle").focus(); } });
 $("pack-more").addEventListener("click",()=>{
   const full=$("pack-summary").dataset.full!=="true";
   $("pack-summary").dataset.full=String(full);
   $("pack-more").setAttribute("aria-expanded",String(full));
   $("pack-more").textContent=full?"Less":"More";
-  markMore();
 });
 
 // "Map to your lab": a form with only the objects the current pack uses, prefilled from a config.
