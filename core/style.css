@@ -273,3 +273,26 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 .uc-strip .uc:focus-visible{outline:2px solid var(--uc);outline-offset:2px}
 .uc-active small{color:var(--uc)}
 .uc-active{border-left:3px solid var(--uc);padding-left:12px}
+/* ---- Selected use case: unmistakable (solid orange, badge, lifted; the others step back) ---- */
+.uc-strip .uc{transition:background-color .2s var(--ease-out),border-color .2s var(--ease-out),opacity .2s var(--ease-out),transform .2s var(--ease-out),box-shadow .2s var(--ease-out)}
+.uc-grid:has(.uc[aria-current=true]) .uc:not([aria-current=true]){opacity:.72}
+.uc-strip .uc[aria-current=true]{background:var(--uc);border-color:var(--uc);color:#1b1206;transform:translateY(-3px);box-shadow:0 10px 26px #ff9f4359,0 0 0 1px #ffd2a6 inset}
+.uc-strip .uc[aria-current=true] .uc-title{color:#1b1206}
+.uc-strip .uc[aria-current=true] .uc-group-name,.uc-strip .uc[aria-current=true] .uc-n{color:#4a2a08}
+.uc-strip .uc[aria-current=true] .uc-dots{background:#1b1206d9;padding:3px 6px;border-radius:99px}
+.uc-strip .uc[aria-current=true]::before{display:none}
+.uc-strip .uc[aria-current=true]::after{content:"✓ SELECTED";position:absolute;top:9px;right:9px;padding:2px 6px;border-radius:99px;background:#1b1206;color:var(--uc);font:700 9px var(--mono);letter-spacing:.08em}
+.uc-strip .uc[aria-current=true] .uc-group-name{padding-right:84px}
+@media(hover:hover) and (pointer:fine){.uc-grid .uc:not([aria-current=true]):hover{opacity:1}}
+.uc-strip .uc[aria-current=true]:active{transform:translateY(-3px) scale(.97)}
+@media(max-width:710px){.uc-strip .uc[aria-current=true]::after{content:"✓";top:8px;right:8px;padding:1px 6px;font-size:10px}.uc-strip .uc[aria-current=true] .uc-group-name{padding-right:24px}}
+@media(prefers-reduced-motion:reduce){.uc-strip .uc[aria-current=true],.uc-strip .uc[aria-current=true]:active{transform:none}}
+/* Badge sits on the top edge like a tab, so it never squeezes the card's text. */
+.uc-strip .uc[aria-current=true]::after{top:-9px;right:10px;border:1px solid var(--uc);box-shadow:0 2px 6px #0007}
+.uc-strip .uc[aria-current=true] .uc-group-name{padding-right:0}
+.uc-grid{padding-top:6px}
+@media(max-width:710px){.uc-strip .uc[aria-current=true]::after{top:-8px;right:8px}}
+.uc-strip .uc[aria-current=true] .uc-dots{padding:2px 4px;gap:3px}.uc-strip .uc[aria-current=true] .uc-foot{gap:6px}
+/* Phone header: the title gets its own line, the action buttons sit below it (they covered the title). */
+@media(max-width:710px){.twin-bar{grid-template-columns:minmax(0,1fr)}.twin-bar h1{white-space:normal;overflow-wrap:anywhere}
+  .twin-actions{grid-row:2;justify-content:flex-start}.twin-bar .apps{grid-row:3}}
