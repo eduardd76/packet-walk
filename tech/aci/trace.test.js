@@ -651,3 +651,20 @@ test("perimeter: inbound from the internet range is dropped by FW-Edge (no rule,
   assert.equal(run.outcome, "deny");
   assert.equal(run.steps.at(-1).id, "firewall");
 });
+
+// ---- CCIE DC/Security review of the firewall implementation ----
+test("fw review: commands describe what each leaf can really show", () => {
+  const run = zt({source: "za1", destination: "zb1"});
+  assert.equal(step(run, "to-firewall").check.cmd, "show vlan extended", "the trunk view lists internal VLANs, not the encaps");
+  assert.match(step(run, "lookup").check.why, /remote entry .*tunnel/i);
+  assert.ok(!/Eth1\/30, VLAN 301/.test(step(run, "lookup").check.why), "Leaf 101 cannot see the remote port");
+  assert.match(step(run, "source-epg").check.cmd, /^show system internal epm endpoint mac /);
+  assert.match(step(run, "decap-2").check.why, /two rows, one per BD/i);
+  assert.equal(fact(step(run, "encap"), "Policy applied"), "Yes, at Leaf 101 (VRF permit)");
+});
+
+test("fw review: an unenforced VRF is an implicit any → any permit, in the facts and the command", () => {
+  const run = zt({source: "za1", destination: "za2"});
+  assert.equal(fact(step(run, "policy"), "Zoning rule"), "any → any implicit permit (VRF unenforced)");
+  assert.match(step(run, "policy").check.why, /unenforced/);
+});

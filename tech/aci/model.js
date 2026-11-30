@@ -88,7 +88,7 @@ const AciLab = (() => {
   function decide(cfg,vrf,src,dst,flow) {
     const protocol=flow.protocol, dport=flow.dstPort, sport=flow.srcPort??EPHEMERAL;
     const tag=(g)=>g.pcTag??"none", pair=tag(src)+" → "+tag(dst);
-    if (vrf.enforced===false) return {permits:true,rule:"VRF unenforced",zoning:"none: "+vrf.name+" is unenforced",
+    if (vrf.enforced===false) return {permits:true,rule:"VRF unenforced",zoning:"any → any implicit permit (VRF unenforced)",
       text:vrf.name+" has policy enforcement turned off, so every packet in the VRF is permitted without checking contracts."};
     if (!src.id||!dst.id) return {permits:false,rule:"No matching contract",zoning:"implicit deny ("+pair+")",
       text:"The outside address is unclassified, so no contract can match it."};
@@ -175,6 +175,8 @@ const AciLab = (() => {
         if (c.arp) return ck("show zoning-rule scope "+scope,"Look for the implarp rule (any → any, permit). The scope is the VRF VNID.");
         if (!c.permits) return ck("show logging ip access-list internal packet-log deny","Dropped packets from "+c.src.ip+" to "+c.dst.ip+" appear here with the pcTags. Compare with show zoning-rule scope "+scope+".",true);
         const z=c.zoning??"";
+        if (c.vrf.enforced===false) return ck("show zoning-rule scope "+scope,c.vrf.name+" is unenforced: the leaf has an implicit any → any (0 → 0) permit, so no contract is checked."+
+          (c.src.epg===c.dst.epg?" Both hosts are in "+c.src.epg+" anyway, so even enforced it would pass.":""));
         if (c.src.epg===c.dst.epg) return ck("show zoning-rule scope "+scope,"There is no line for "+c.src.pcTag+" → "+c.src.pcTag+": traffic inside one EPG needs no rule.");
         if (/^any|preferred|unenforced/i.test(z)) return ck("show zoning-rule scope "+scope+(/^any \(vzAny\)/.test(z)?" dst-epg "+c.dst.pcTag:""),
           "Look for the rule shown under Zoning rule ("+z+"). It is not a rule for this exact pcTag pair.");
@@ -299,16 +301,22 @@ const AciLab = (() => {
     switch (s.id.replace(/-2$/,"")) {
       case "ingress": return second?ck("show vlan extended","VLAN "+fwIf.vlan+" on "+fwIf.port+" (the firewall port) maps to "+c.dst.epg+": frames from "+c.fw.name+"’s "+fwIf.id+" sub-interface are classified into it."):
         ck("show vlan extended","VLAN "+c.src.vlan+" on "+c.src.port+" maps to "+c.src.epg+".");
-      case "source-epg": return ck("show endpoint mac "+c.src.mac,"Only the MAC is learned: with unicast routing off, ACI learns no IP addresses in "+c.srcBd.name+".");
+      case "source-epg": return ck("show system internal epm endpoint mac "+c.src.mac,"The sclass field is the pcTag ("+c.src.pcTag+"). Only the MAC is learned: with unicast routing off, ACI learns no IP addresses in "+c.srcBd.name+".");
       case "source-bd": return {on:"APIC",cmd:"moquery -c fvBD -f 'fv.BD.name==\""+bd.name+"\"' | egrep 'unicastRoute|unkMacUcastAct|arpFlood'",
         why:"unicastRoute no, unkMacUcastAct flood, arpFlood yes: the BD only bridges, the gateway is elsewhere.",approx:false};
-      case "lookup": return ck("show endpoint mac "+dmac,(second?c.dst.name:c.fw.name+"’s")+" MAC "+dmac+" in "+bd.name+(second?"":": learned on "+c.fwIf.leafName+" "+c.inIf.port+", VLAN "+c.inIf.vlan+"."));
+      case "lookup": {
+        const local=second?c.dstLocal:c.fwLocal, owner=second?c.dstLeafName:c.fwIf.leafName, tep=second?c.dstTep:c.fwTep;
+        return ck("show endpoint mac "+dmac,local?"A local entry in "+bd.name+" on "+(second?c.dst.port+" VLAN "+c.dst.vlan:c.inIf.port+" VLAN "+c.inIf.vlan)+".":
+          "A remote entry in "+bd.name+" through a tunnel to "+owner+" ("+tep+"). The port and VLAN behind it appear only on "+owner+" (or in the APIC, class fvCEp).");
+      }
       case "policy": return ck("show zoning-rule scope "+scope,"VRF "+c.vrf.name+" is unenforced: an any-to-any permit. Even enforced it would pass: the host and the firewall interface are in the same EPG.");
       case "encap": return ck("show isis dteps vrf overlay-1","The outer destination is "+(second?c.dstLeafName:c.fwIf.leafName)+"’s TEP (PHYSICAL).");
       case "transit": return ck("show ip route vrf overlay-1","The spine routes on the outer TEP only (IS-IS underlay). Each leg hashes its own spine.");
-      case "decap": return ck("show endpoint mac "+(second?c.fw.mac:c.src.mac),"A remote entry through the tunnel: data-plane learning in "+bd.name+".");
+      case "decap": return ck("show endpoint mac "+(second?c.fw.mac:c.src.mac),second?"Two rows, one per BD: "+c.fw.name+"’s MAC is learned in "+c.srcBd.name+" and in "+c.dstBd.name+". Read the "+c.dstBd.name+" one: a remote entry through the tunnel to "+c.fwIf.leafName+".":
+        "A remote entry through the tunnel: data-plane learning in "+bd.name+".");
       case "egress-lookup": return ck("show endpoint mac "+dmac,"A local entry on "+(second?c.dst.port+" VLAN "+c.dst.vlan:c.inIf.port+" VLAN "+c.inIf.vlan)+".");
-      case "to-firewall": return ck("show interface "+c.inIf.port+" trunk","VLANs "+c.fw.interfaces.filter((i)=>i.port===c.inIf.port).map((i)=>i.vlan).join(", ")+" are forwarding on the firewall trunk.");
+      case "to-firewall": return ck("show vlan extended",c.fw.interfaces.filter((i)=>i.port===c.inIf.port&&i.epg).map((i)=>"vlan-"+i.vlan).join(" and ")+" on "+c.inIf.port+
+        " map to "+c.fw.interfaces.filter((i)=>i.port===c.inIf.port&&i.epg).map((i)=>i.epg).join(" and ")+", each in its own BD. (show interface … trunk lists the leaf’s internal VLAN IDs, not these encaps.)");
       case "firewall": return {on:c.fw.name,cmd:"packet-tracer input "+c.inIf.id+" "+(c.protocol==="ICMP"?"icmp "+c.src.ip+" 8 0 "+c.dst.ip:c.protocol.toLowerCase()+" "+c.src.ip+" "+c.srcPort+" "+c.dst.ip+" "+c.dstPort),
         why:"ASA/FTD syntax; it walks route, rules and session for this flow. PAN-OS: test security-policy-match from "+c.inIf.zone+" to "+c.outIf.zone+
           " source "+c.src.ip+" destination "+c.dst.ip+" protocol "+(c.protocol==="UDP"?17:c.protocol==="ICMP"?1:6)+(c.protocol==="ICMP"?"":" destination-port "+c.dstPort)+". Sessions: show conn / show session all.",approx:true};
@@ -400,7 +408,8 @@ const AciLab = (() => {
     const fwLocal=source.leaf===fwLeaf;
     add(source.leaf,"lookup","MAC lookup","Find the firewall’s MAC",
       fwLocal?fw.name+"’s MAC is local on "+inIf.port+", VLAN "+inIf.vlan+", in "+srcBd.name+".":
-        L(source.leaf)+" finds "+fw.name+"’s MAC "+fw.mac+" in "+srcBd.name+" behind "+L(fwLeaf)+"’s TEP. The same MAC is also learned in "+dstBd.name+": endpoints are kept per BD, so that is not a move.",
+        L(source.leaf)+" finds "+fw.name+"’s MAC "+fw.mac+" in "+srcBd.name+" behind "+L(fwLeaf)+"’s TEP. The same MAC is also learned in "+dstBd.name+": endpoints are kept per BD, so that is not a move. "+
+        "If that remote entry has aged out, "+srcBd.name+" (unknown unicast: flood) floods the frame to its GIPo "+(srcBd.gipo??"")+" instead.",
       [["Key",srcBd.name+" · "+fw.mac],[fwLocal?"Local port":"Remote TEP",fwLocal?inIf.port+" · VLAN "+inIf.vlan:tepOf(fwLeaf)]]);
     add(source.leaf,"policy","Policy","ACI does not stop it",
       pol.text+" Even with enforcement on it would pass: "+source.name+" and "+fw.name+"’s "+inIf.id+" interface are in the same EPG. In this design the firewall is the only policy between zones.",
@@ -411,7 +420,7 @@ const AciLab = (() => {
       if (!fwLocal) {
         add(source.leaf,"encap","Encap","Wrap the frame in VXLAN for the firewall’s leaf",
           "Bridged traffic carries the BD VNID ("+srcBd.vnid+"), not a VRF VNID, and the source pcTag ("+source.epg.pcTag+"). The outer destination is "+L(fwLeaf)+"’s TEP.",
-          [["Outer source TEP",tepOf(source.leaf)],["Outer destination TEP",tepOf(fwLeaf)],vnidFact(srcBd),["Source pcTag (iVXLAN)",source.epg.pcTag]]);
+          [["Outer source TEP",tepOf(source.leaf)],["Outer destination TEP",tepOf(fwLeaf)],vnidFact(srcBd),["Source pcTag (iVXLAN)",source.epg.pcTag],["Policy applied","Yes, at "+L(source.leaf)+" (VRF permit)"]]);
         add(leg1,"transit","Spine","Cross the fabric to "+L(fwLeaf),"The spine forwards on the outer TEP only.",[["Spine",L(leg1)],["Outer destination TEP",tepOf(fwLeaf)]]);
         add(fwLeaf,"decap","Decap","Unwrap at "+L(fwLeaf),L(fwLeaf)+" reads BD VNID "+srcBd.vnid+" and learns "+source.name+"’s MAC as remote.",[vnidFact(srcBd),["Learns",source.mac+" → "+L(source.leaf)]]);
         add(fwLeaf,"egress-lookup","MAC lookup","Find the firewall port",fw.name+"’s MAC is local on "+inIf.port+" in "+srcBd.name+" (VLAN "+inIf.vlan+").",[["Key",srcBd.name+" · "+fw.mac],["Port",inIf.port+" · VLAN "+inIf.vlan]]);
@@ -442,9 +451,9 @@ const AciLab = (() => {
           if (!dstLocal) {
             add(fwLeaf,"encap-2","Encap","Wrap it again, in the destination BD",
               "Second fabric crossing: BD VNID "+dstBd.vnid+" and the pcTag of EPG "+destination.epg.name+" ("+destination.epg.pcTag+"), toward "+L(destination.leaf)+"’s TEP.",
-              [["Outer source TEP",tepOf(fwLeaf)],["Outer destination TEP",tepOf(destination.leaf)],vnidFact(dstBd),["Source pcTag (iVXLAN)",destination.epg.pcTag]]);
+              [["Outer source TEP",tepOf(fwLeaf)],["Outer destination TEP",tepOf(destination.leaf)],vnidFact(dstBd),["Source pcTag (iVXLAN)",destination.epg.pcTag],["Policy applied","Yes, at "+L(fwLeaf)+" (VRF permit)"]]);
             add(leg2,"transit-2","Spine","Cross the fabric again","This leg hashes its own spine; the twin draws the first one.",[["Spine",L(leg2)]],{via:leg2});
-            add(destination.leaf,"decap-2","Decap","Unwrap at "+L(destination.leaf),L(destination.leaf)+" reads BD VNID "+dstBd.vnid+" and learns "+fw.name+"’s MAC as remote in "+dstBd.name+".",[vnidFact(dstBd)]);
+            add(destination.leaf,"decap-2","Decap","Unwrap at "+L(destination.leaf),L(destination.leaf)+" reads BD VNID "+dstBd.vnid+" and learns "+fw.name+"’s MAC as remote in "+dstBd.name+".",[vnidFact(dstBd),["Learns",fw.mac+" → "+L(fwLeaf)]]);
             add(destination.leaf,"egress-lookup-2","MAC lookup","Find the receiving port",destination.name+"’s MAC is local on "+destination.port+".",[["Port",destination.port+" · VLAN "+destination.vlan]]);
           }
           add(destination.leaf,"destination-epg","EPG / BD","Pick the host’s port and VLAN","EPG "+destination.epg.name+" uses VLAN "+destination.vlan+" on "+destination.port+".",
@@ -456,7 +465,7 @@ const AciLab = (() => {
       }
     }
     const ctx={nodes,tenant:cfg.tenant,vrf,fw,inIf,outIf,src:view(source),dst:view(destination),srcBd,dstBd,protocol,srcPort,dstPort,
-      fwIf:{leafName:L(fwLeaf)},dstLeafName:L(destination.leaf)};
+      fwIf:{leafName:L(fwLeaf)},dstLeafName:L(destination.leaf),fwLocal,dstLocal:destination.leaf===fwLeaf,fwTep:tepOf(fwLeaf),dstTep:tepOf(destination.leaf)};
     for (const st of steps) st.check=zoneCheck(st,ctx);
     const packet=zonePackets(steps,{src:view(source),dst:view(destination),fw,inIf,outIf,srcBd,dstBd,protocol,srcPort,dstPort,
       srcTep:tepOf(source.leaf),fwTep:tepOf(fwLeaf),dstTep:tepOf(destination.leaf)});
