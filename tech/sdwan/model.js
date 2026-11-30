@@ -72,11 +72,15 @@ const SdwanLab = (() => {
         if (!dp) return ck("show sdwan policy from-vsmart","No data-policy in the output: none is configured.",true);
         if (!d.applies) return ck("show sdwan policy from-vsmart",d.siteListed?dp.name+" is listed, but its vpn-list holds only VPN "+c.policyVpns+".":
           "No data-policy "+dp.name+" in the output (it may be empty): vSmart pushes a centralized policy only to sites in its site-list.",true);
-        const path="show sdwan policy service-path vpn "+vrf+" interface "+c.srcLan.interface+" source-ip "+c.srcIp+" dest-ip "+c.dstIp+" protocol "+proto+
+        // The show sdwan policy commands take the interface name literally: spell it out.
+        const longIf=c.srcLan.interface.replace(/^(Gi|Te|Fo|Hu|Twe|Fa)(?=\d)/i,(m)=>({gi:"GigabitEthernet",te:"TenGigabitEthernet",fo:"FortyGigabitEthernet",hu:"HundredGigE",twe:"TwentyFiveGigE",fa:"FastEthernet"})[m.toLowerCase()]);
+        const path="show sdwan policy service-path vpn "+vrf+" interface "+longIf+" source-ip "+c.srcIp+" dest-ip "+c.dstIp+" protocol "+proto+
           (c.protocol==="ICMP"?"":" dest-port "+c.dstPort);
-        return ck(path,(d.permits?"Next Hop: "+(c.local?"the local LAN interface":c.tunnel?"IPsec, with local color "+c.tunnel.local.color+", remote color "+c.tunnel.remote.color+" and remote system IP "+c.dstEdge.systemIp:"none (no usable path)")+
-          ": the policy lets the packet through to normal routing.":"Next Hop: Blackhole: the policy drops it.")+
-          (d.seq?.count?" The match also increments counter "+d.seq.count+" (show sdwan policy data-policy-filter).":"")+
+        return ck(path,(!d.permits?"Next Hop: Blackhole: the policy drops it.":
+          c.local?"Next Hop: Remote, Remote IP "+c.dstIp+", Interface "+c.route.lan.interface+": the policy accepts it and it is routed locally.":
+          c.tunnel?"Next Hop: IPsec, with local color "+c.tunnel.local.color+", remote color "+c.tunnel.remote.color+" and remote system IP "+c.dstEdge.systemIp+": the policy accepts it.":
+          "Next Hop: Blackhole: the policy accepts the packet, but no route or tunnel can carry it.")+
+          (d.seq?.count?" Real matching packets increment counter "+d.seq.count+" (show sdwan policy data-policy-filter); service-path itself is a simulation and moves no counter.":" service-path is a simulation: it sends no packet.")+
           " vManage may prefix the policy name with its list names in the output.",true);
       }
       case "lookup":
@@ -86,7 +90,7 @@ const SdwanLab = (() => {
         if (!c.tunnel) return ck("show sdwan omp routes vpn "+vrf+" "+c.route.lan.prefix,"The route is received from "+c.dstEdge.systemIp+", but no tunnel reaches its TLOC, so it is not installed: show ip route vrf "+vrf+" has no entry. show sdwan bfd sessions shows why.",true);
         return ck("show sdwan omp routes vpn "+vrf+" "+c.route.lan.prefix,"One path per TLOC of "+c.dstEdge.systemIp+", ENCAP ipsec, LABEL "+c.label+": the "+c.bestColors+" path"+(c.bestCount>1?"s show":" shows")+" C,I,R (chosen, installed, resolved)"+
           (c.otherColors?"; "+c.otherColors+" shows R only (resolved, not installed)":"")+". show ip route vrf "+vrf+" "+c.dstIp+" shows Known via \"omp\", distance 251, next hop "+c.dstEdge.systemIp+".");
-      case "encap": return ck("show sdwan bfd sessions | include "+c.dstEdge.systemIp,"SYSTEM IP "+c.dstEdge.systemIp+", STATE up, SOURCE TLOC COLOR "+c.tunnel.local.color+", REMOTE TLOC COLOR "+c.tunnel.remote.color+", DST PUBLIC IP "+c.tunnel.remote.ip+", ENCAP ipsec.");
+      case "encap": return ck("show sdwan bfd sessions | include "+c.dstEdge.systemIp,"The filter drops the header row; the columns are SYSTEM IP, SITE ID, STATE, SOURCE TLOC COLOR, REMOTE TLOC COLOR, SOURCE IP, DST PUBLIC IP, ENCAP. The row for the chosen tunnel: SYSTEM IP "+c.dstEdge.systemIp+", STATE up, SOURCE TLOC COLOR "+c.tunnel.local.color+", REMOTE TLOC COLOR "+c.tunnel.remote.color+", DST PUBLIC IP "+c.tunnel.remote.ip+", ENCAP ipsec.");
       case "transit": return ck("show sdwan omp tlocs","The TLOC "+c.dstEdge.systemIp+" / "+c.tunnel.remote.color+" / ipsec with public-ip "+c.tunnel.remote.ip+". The transport itself only routes the outer IP/UDP header.",true);
       case "decap": return ck("show sdwan ipsec inbound-connections","SOURCE IP "+c.tunnel.local.ip+" (remote TLOC "+c.srcEdge.systemIp+" "+c.tunnel.local.color+") to DEST IP "+c.tunnel.remote.ip+" (local TLOC "+c.tunnel.remote.color+").");
       case "egress-lookup": return ck("show ip route vrf "+vrf+" "+c.dstIp,"Directly connected, via "+c.route.lan.interface+".");
@@ -171,7 +175,7 @@ const SdwanLab = (() => {
     const dp=cfg.dataPolicy;
     const defaultNote=dp&&dp.defaultAction===undefined?" No default-action is set, and an unset default-action is drop.":
       decision.applies&&!decision.seq?" (The sample sets default-action accept explicitly; left unset it is drop, a classic outage.)":"";
-    inStep("policy","Data policy",decision.applies?"Centralized data policy "+dp.name:"Data policy: none on this edge",
+    inStep("policy","Data policy",decision.applies?"Centralized data policy "+dp.name:decision.siteListed?"Data policy: VPN "+vpn.vpn+" not in "+dp.name+"'s vpn-list":"Data policy: none on this edge",
       (decision.applies?dp.name+" was pushed by vSmart and applies from-service on "+srcEdge.name+" for VPN "+vpn.vpn+": it sees every packet that enters from the LAN, before the forwarding decision, "+
         "because its actions (set tloc, set vpn, next-hop) can override routing. Sequences are checked in order and the first match wins. ":"")+decision.text+defaultNote+
       (decision.permits?(decision.applies?" The policy is stateless and per direction: the reply is not matched by this rule.":""):" The packet is dropped before any route lookup or tunnel."),
@@ -182,7 +186,7 @@ const SdwanLab = (() => {
     if (stale) {
       inStep("lookup","VPN lookup","Look up "+dstIp+" in VPN "+vpn.vpn,
         dstEdge.name+" is down. "+srcEdge.name+"'s BFD sessions to its TLOCs time out (about 7 seconds with the defaults), so every OMP path to "+stale.lan.prefix+
-        " becomes unusable and is removed from VRF "+vpn.vpn+". The control-plane withdrawal comes later: with OMP graceful restart (on by default, 12 hours) vSmart may keep the routes as stale until the edge's OMP session times out.",
+        " becomes unusable and is removed from VRF "+vpn.vpn+". The control-plane withdrawal comes later: with OMP graceful restart (on by default, 12 hours) vSmart may keep the routes as stale until the graceful-restart timer expires.",
         [["VPN",vpnText],["Destination",dstIp],["Route","None usable (paths via "+dstEdge.name+": BFD down)"],["Learned via","—"]]);
       inStep("stop","No route","Dropped: no usable path to "+dstEdge.name,
         srcEdge.name+" drops the packet: VPN "+vpn.vpn+" has no usable route for "+dstIp+". When "+dstEdge.name+" comes back, BFD comes up again and its paths are used again.",

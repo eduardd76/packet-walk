@@ -209,8 +209,11 @@ test("the outer header carries UDP, and the label comes from the remote edge's O
 
 test("the policy step proves the verdict with service-path", () => {
   const drop = step(trace({source: "pc1", destination: "app1", dstPort: 22}), "policy").check;
-  assert.equal(drop.cmd, "show sdwan policy service-path vpn 10 interface Gi0/0/2 source-ip 10.201.10.11 dest-ip 10.100.10.10 protocol 6 dest-port 22");
+  assert.equal(drop.cmd, "show sdwan policy service-path vpn 10 interface GigabitEthernet0/0/2 source-ip 10.201.10.11 dest-ip 10.100.10.10 protocol 6 dest-port 22");
   assert.match(drop.why, /Blackhole/);
+  assert.match(drop.why, /simulation/, "service-path does not move counters");
+  assert.match(step(trace({source: "pc1", destination: "pc2"}), "policy").check.why, /Next Hop: Remote/);
+  assert.equal(step(trace({source: "pos1", destination: "pay1"}), "policy").title, "Data policy: VPN 20 not in DP-BRANCH's vpn-list");
   const dc = step(trace({source: "app1", destination: "pc1"}), "policy");
   assert.match(dc.check.why, /only to sites in its site-list/);
   assert.equal(fact(dc, "Action"), "— (normal routing)");

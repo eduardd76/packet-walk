@@ -39,7 +39,7 @@ const SdwanPacks = (() => {
       presets:[
         {id:"ssh",label:"Deny SSH to the DC",flow:{source:"pc1",destination:"app1",protocol:"TCP",dstPort:22}},
         {id:"https",label:"HTTPS is accepted",flow:{source:"pc1",destination:"app1",protocol:"TCP",dstPort:443}}],
-      verify:["show sdwan policy service-path vpn {vpns.corp.vpn} interface {lans.b1-corp.interface} source-ip {endpoints.pc1.ip} dest-ip {endpoints.app1.ip} protocol 6 dest-port 22  ({edges.br1.name}: Next Hop: Blackhole)",
+      verify:["show sdwan policy service-path vpn {vpns.corp.vpn} interface GigabitEthernet0/0/2 source-ip {endpoints.pc1.ip} dest-ip {endpoints.app1.ip} protocol 6 dest-port 22  ({edges.br1.name}: Next Hop: Blackhole)",
         "show sdwan policy from-vsmart  ({edges.br1.name}: the data policy for VPN {vpns.corp.vpn}, sequence 10 drop; vManage may prefix the policy name)",
         "show sdwan policy data-policy-filter  ({edges.br1.name}: counter ssh-drop, from the count action of sequence 10, goes up)",
         "show sdwan policy from-vsmart  ({edges.dc1.name}: no data policy: vSmart pushes it only to sites in the site-list)"]},
@@ -51,7 +51,7 @@ const SdwanPacks = (() => {
         {id:"restrict",label:"MPLS-only → Internet-only",flow:{source:"pc3",destination:"pc4",protocol:"TCP",dstPort:443}}],
       verify:["show sdwan bfd sessions  ({edges.br2.name}: sessions on mpls only; none to {edges.br3.systemIp})",
         "show sdwan omp tlocs  ({edges.br2.name}: {edges.br3.systemIp} biz-internet is received but cannot be used from mpls restrict)",
-        "show sdwan control local-properties  ({edges.br2.name}: COLOR mpls, RESTRICT/CONTROL yes/yes)",
+        "show sdwan control local-properties  ({edges.br2.name}: COLOR mpls, RESTRICT column yes; the column set varies by release, e.g. RESTRICT/CONTROL/STUN yes/yes/no)",
         "show sdwan bfd sessions  ({edges.br1.name}: with MPLS down only the biz-internet sessions stay up)"]},
   ];
 
