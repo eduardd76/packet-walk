@@ -338,6 +338,7 @@ const TwinConfig = (() => {
       const self=parseGateway(a.selfIp);
       check(self&&hostIn(String(a.selfIp).split("/")[0],bd),"ADC "+a.id+": the self IP must be a host address with prefix inside "+bd.name+".");
       check(a.gateway===undefined||ipNumber(a.gateway)===subnetOf(bd).ip,"ADC "+a.id+": its default gateway is "+bd.name+"'s gateway.");
+      check(!macs.includes(bd.id+"/"+a.mac.toLowerCase()),"ADC "+a.id+": an endpoint in "+bd.name+" already uses its MAC "+a.mac+".");
       const attachment=a.leaf+"/"+a.port.toLowerCase()+"/"+a.vlan;
       check(!attachments.has(attachment)||attachments.get(attachment)===a.epg,"Conflicting EPGs on "+attachment+".");
       attachments.set(attachment,a.epg);

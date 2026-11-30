@@ -195,6 +195,9 @@ const TwinPacks = (() => {
       flow.dstPort=permit||portFrom?contract.ports[0]:avoidPorts.find((p)=>!contract.ports.includes(p))??
         [...Array(65535).keys()].map((n)=>n+1).find((p)=>!contract.ports.includes(p));
     }
+    // A VIP: the virtual server's own protocol and port.
+    const vs=String(flow.destination).startsWith("vs:")&&find(cfg,"virtualServers",flow.destination.slice(3));
+    if (vs) return {...flow,protocol:vs.protocol,dstPort:vs.port};
     return {protocol:"TCP",dstPort:8443,...flow};
   }
   const side = (id,preset,cfg) => String(id).startsWith("vs:")?Boolean(find(cfg,"virtualServers",id.slice(3))):id==="ext"?Boolean(preset.flow.externalIp||preset.flow.externalFrom&&outsideAddress(cfg,preset.flow.externalFrom)):Boolean(find(cfg,"endpoints",id));

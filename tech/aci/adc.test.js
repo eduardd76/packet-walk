@@ -133,3 +133,36 @@ test("vip: without SNAT the reply never reaches the BIG-IP; if ACI allowed it th
   assert.equal(open.steps.at(-1).id, "client-reset");
   assert.equal(open.steps.at(-1).drop, true);
 });
+
+// ---- Review fixes ----
+const PW = require("../../core/registry.js");
+test("review: without LB-to-Web the drop is on leg 2 (Leaf 103), not on leg 1's permit", () => {
+  const c = clone(); c.contracts = c.contracts.filter((k) => k.id !== "lb-web");
+  const r = run("vip-snat", c);
+  assert.equal(r.outcome, "deny");
+  const at = PW.dropIndex(r);
+  assert.equal(r.steps[at].at, "l103");
+  assert.equal(r.steps[at].leg, 2);
+});
+test("review: without SNAT, leg 2's text names the client's address, never the self IP", () => {
+  const r = run("vip-nosnat");
+  const leg2 = JSON.stringify(r.steps.filter((s) => s.leg === 2).map((s) => [s.detail, s.facts, s.check]));
+  assert.doesNotMatch(leg2, /10\.9\.0\.5/);
+  assert.match(leg2, /203\.0\.113\.150/);
+});
+test("review: a VIP trace reports the virtual server's port", () => {
+  assert.equal(run("vip-snat").dstPort, 443);
+  assert.equal(TwinPacks.resolveFlow(TwinPacks.packs.flatMap((k) => k.presets).find((x) => x.id === "vip-snat"), demo).dstPort, 443);
+});
+test("review: labs at the endpoint limit, or with an endpoint ID like the twin's helpers, still trace a VIP", () => {
+  const c = clone();
+  for (let n = c.endpoints.length; n < 100; n++)
+    c.endpoints.push({id: "h" + n, name: "H-" + n, epg: "web", leaf: "l101", ip: "198.51.100." + (100 + n), mac: "0200.0001." + String(1000 + n), port: "Eth1/10", vlan: 110});
+  c.endpoints[c.endpoints.length - 1].id = "vipHost";
+  assert.equal(run("vip-snat", c).outcome, "deliver");
+});
+test("review: an endpoint in BD-LB cannot reuse the BIG-IP's MAC; odd flows are unsupported, not crashes", () => {
+  rejects((c) => { c.endpoints.push({id: "x1", name: "X-1", epg: "lb", leaf: "l101", ip: "10.9.0.50", mac: "0094.a1f5.0001", port: "Eth1/9", vlan: 400}); }, /MAC/);
+  assert.equal(AciLab.trace(demo, index, {protocol: "TCP", source: "vs:vs-web", destination: "rep01", reply: true, srcPort: 443, dstPort: 51000, memberDown: "all"}).outcome, "unsupported");
+  assert.equal(AciLab.trace(demo, index, {protocol: "TCP", source: "vs:vs-web", destination: "vs:vs-web-nosnat"}).outcome, "unsupported");
+});

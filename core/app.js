@@ -349,7 +349,9 @@ const packKey="packetwalk."+tech.id+".usecase";
 let currentPack=UC.packs[0];
 try { currentPack=UC.packs.find((p)=>p.id===localStorage.getItem(packKey))??currentPack; } catch { /* per-viewer convenience only */ }
 
-const endpointName=(id,flow)=>id==="ext"?"External "+flow.externalIp:UC.find(configuration,"endpoints",id)?.name??id;
+// A pack's own endpoint list names what is not a plain endpoint (e.g. a VIP): its label up to the first " · ".
+const endpointName=(id,flow)=>id==="ext"?"External "+flow.externalIp:UC.find(configuration,"endpoints",id)?.name??
+  (ui.endpoints?.(configuration,index)??[]).find(([value])=>value===id)?.[1].split(" · ")[0]??id;
 function runPreset(preset) { selectFlow(UC.resolveFlow(preset,configuration),preset.id); }
 function firstPreset() { return currentPack.presets.find((p)=>UC.available(p,configuration)); }
 
