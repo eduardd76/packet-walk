@@ -319,7 +319,10 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 .top .tech-tabs a[aria-current=page]{background:var(--tech);color:#14102a;box-shadow:0 0 14px #b5a8fb55}
 .tech-tabs a:active{transform:scale(.97)}
 .tech-picker select{display:none}
-@media(max-width:900px){.tech-tabs{display:none}.tech-picker select{display:block;color:var(--tech);border-color:var(--tech-line);background:#120f22;font-weight:600}}
+/* Many technologies: the active tab already names the technology, so the breadcrumb and label go first; then tighter tabs; then the select. */
+@media(max-width:1280px){.brand>span{display:none}.tech-picker .tp-label{display:none}}
+@media(max-width:1200px){.top .tech-tabs a{padding:6px 9px;font-size:12px}}
+@media(max-width:1080px){.tech-tabs{display:none}.tech-picker select{display:block;color:var(--tech);border-color:var(--tech-line);background:#120f22;font-weight:600}}
 /* ---- Packet x-ray: the header stack at the current step. Wide: docked inside the bottom of the diagram. Narrow: a strip under it. ---- */
 :root{--xr-add:var(--mint);--xr-chg:var(--warn);--xr-rem:#ff9b92;--xr-seg:#0d1a1e;--xr-line:#2a3b41}
 .viewtop .view-id{display:flex;align-items:center;gap:0}.viewtop .orbit-hint{margin-left:12px;color:var(--muted);letter-spacing:.04em;text-transform:none}
