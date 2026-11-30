@@ -8,10 +8,11 @@ Packet Walk is an open-source, explainable forwarding simulator. It animates a p
 
 It complements emulators such as EVE-NG, GNS3, and containerlab rather than replacing them. Emulators run vendor images and show *what* a device does. Packet Walk models the forwarding logic and shows *why*. It needs no images or licences, and it runs offline in a browser.
 
-**Technologies** (pick one in the header, or open `?tech=aci` / `?tech=evpn`):
+**Technologies** (pick one in the header, or open `?tech=aci` / `?tech=evpn` / `?tech=sdwan`):
 
 - **Cisco ACI.** A leaf-spine pod (two leaves and two spines in the sample, up to 24 leaves and 8 spines) with routing, bridging, endpoint learning and the spine proxy, ARP and BUM flooding, L3Out, and contract direction (vzAny, preferred group, reverse filter ports).
 - **VXLAN BGP EVPN** (NX-OS style). L2VNI bridging with Type-2 MAC routes, symmetric IRB through the L3VNI, the distributed anycast gateway, ARP suppression, BUM by ingress replication or multicast, glean for silent hosts, a border leaf with Type-5 prefix routes, and vPC with an anycast VTEP (VIP next hop, peer-link to orphans, member failure). See [VXLAN EVPN](#vxlan-evpn) below.
+- **Cisco SD-WAN** (Catalyst SD-WAN, IOS XE WAN Edges). Service VPNs as separate routing tables, OMP routes whose next hops are TLOCs, a centralized data policy applied from-service to a site list, tunnel choice by color, restrict and TLOC preference, IPsec between TLOCs, and transport or edge failure. vSmart is drawn with control links only: it never forwards data. See [Cisco SD-WAN](#cisco-sd-wan) below.
 
 More technologies plug in as packs: see [docs/TECH-PACK.md](docs/TECH-PACK.md) to write one, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, and [CONTRIBUTING.md](CONTRIBUTING.md) for the accuracy rules.
 
@@ -141,6 +142,24 @@ Pick **VXLAN EVPN** in the header (or open `?tech=evpn`). The sample is fabric D
 
 There is no policy step: plain VXLAN carries only the VNI, with no group tag like ACI's pcTag (the VXLAN Group Policy Option is not modelled). The pack's **Model scope** panel lists what is simplified.
 
+## Cisco SD-WAN
+
+Pick **Cisco SD-WAN** in the header (or open `?tech=sdwan`). The sample is overlay ACME-WAN: DC-Edge-1 (system IP 1.1.100.1) and Branch-1 with TLOCs on both transports, Branch-2 on MPLS only and Branch-3 on the Internet only. Transport MPLS uses color `mpls` with `restrict`; Internet uses `biz-internet`. MPLS TLOCs have preference 100, Internet TLOCs 0. VPN 10 (Corporate) exists at every site and VPN 20 (POS) at the DC and Branch-1. Data policy DP-BRANCH is applied from-service to the three branches for VPN 10: sequence 10 drops TCP/22 to the DC's corporate LAN, and the default action is accept.
+
+| Source → destination | Input | Expected result in the sample |
+| --- | --- | --- |
+| PC-1 → App-1 | TCP/443 | OMP route 10.100.10.0/24 → DC TLOCs; mpls → mpls wins on preference; IPsec 172.16.201.1 → 172.16.100.1; delivered |
+| App-1 → PC-1 | TCP 443 → 51000 | Return path; the DC is not in the policy's site list, so no data policy applies |
+| PC-1 → PC-2 | TCP/443 | Same edge: connected route, never enters the overlay |
+| POS-1 → App-1 | TCP/443 | Unreachable: no route in VPN 20 for 10.100.10.10 (segmentation) |
+| POS-1 → Pay-1 | TCP/443 | Delivered inside VPN 20 |
+| PC-1 → App-1 | TCP/22 | Dropped on Branch-1 by DP-BRANCH sequence 10 |
+| PC-1 → App-1 | TCP/443, MPLS unavailable | biz-internet → biz-internet |
+| PC-4 → App-1 | TCP/443 | Branch-3 has only biz-internet; delivered over the Internet |
+| PC-3 → PC-4 | TCP/443 | Unreachable: mpls is restrict, Branch-2 and Branch-3 share no color, so no BFD session forms |
+
+With equal TLOC preference a real edge load-shares across the tunnels; the twin draws the first and lists all of them. The pack's **Model scope** panel lists what is not modelled (Application-Aware Routing, control policy, DIA, and more).
+
 ## Files and scope
 
 | Path | Responsibility |
@@ -154,6 +173,7 @@ There is no policy step: plain VXLAN carries only the VNI, with no group tag lik
 | `tech/aci/packs.js` | ACI use cases: traces, the objects they need, and verify commands |
 | `tech/aci/pack.js` | Registers ACI with the core |
 | `tech/evpn/` | The VXLAN EVPN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, `trace.test.js` |
+| `tech/sdwan/` | The Cisco SD-WAN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
 
 The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing, bridging, and the contract behaviour described above. The editor reads the simulator's JSON format. The app has no APIC connector and makes no changes to lab switches. Compare a modelled flow with your own APIC and leaf evidence when testing real traffic.
 
@@ -163,7 +183,7 @@ The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing
 node --test
 ```
 
-Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` encodes the EVPN table, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
+Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` encodes the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
 
 ## License
 

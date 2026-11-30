@@ -135,6 +135,7 @@ test("color restrict: an MPLS-only site cannot reach an Internet-only site", () 
   assert.equal(run.steps.at(-1).id, "stop");
   assert.equal(run.steps.at(-1).at, "br2");
   assert.match(run.steps.at(-1).detail, /restrict/);
+  assert.equal(run.stopText, "No tunnel to Branch-3");
 });
 
 test("an Internet-only site reaches the DC over biz-internet", () => {

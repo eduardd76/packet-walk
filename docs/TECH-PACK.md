@@ -2,7 +2,7 @@
 
 A technology pack teaches one forwarding technology: Cisco ACI today, and later VXLAN EVPN, OSPF, a firewall, and so on. The core draws the 3D scene, runs the timeline, and shows the inspector and switch commands. The pack decides **what happens to the packet, and why**.
 
-`tech/evpn/` is the smallest complete pack, and `tech/aci/` the largest. Read one next to this page.
+`tech/evpn/` is the smallest complete pack with a Switches dialog, `tech/sdwan/` one without (its own node types and a controller), and `tech/aci/` the largest. Read one next to this page.
 
 ## Files
 
@@ -107,6 +107,8 @@ topology: {
                                           // [a, b, {kind:"peer", label}]: a styled device-to-device
                                           // link (doubled amber line, label at its midpoint), e.g.
                                           // EVPN's vPC peer-link "peer-link Po1 · VIP 10.0.0.34"
+                                          // [a, b, {kind:"control"}]: a control-plane session (thin, dashed,
+                                          // dim), never part of the packet path, e.g. SD-WAN edge ↔ vSmart
   steps: [{
     id,                                   // unique in the run
     label, title, detail,                 // block label, heading, the explanation

@@ -284,6 +284,9 @@ function createScene(canvas, onSelect) {
         const down=[a,b].includes(run.unavailableSpine), faint=run.nodes[a]?.compact||run.nodes[b]?.compact;
         // A styled link ({kind:"peer", label}): a bonded pair link between two devices, drawn as a doubled
         // amber line with its label at the midpoint (EVPN: the vPC peer-link and the pair's VIP).
+        // A control-plane link ({kind:"control"}): thin, dashed and dim, so a controller never looks like part of
+        // the data path (SD-WAN: the edges' sessions to vSmart).
+        if (style?.kind==="control") { line(xyz(a),xyz(b),faint?"rgba(124,246,201,.12)":"rgba(124,246,201,.30)",1,[3,5]); continue; }
         if (style?.kind==="peer") {
           const [ax,ay,az]=xyz(a), [bx,by,bz]=xyz(b), color=down?"#805361":faint?"rgba(214,168,92,.35)":"#d6a85c";
           for (const dz of [-.09,.09]) line([ax,ay+.12,az+dz],[bx,by+.12,bz+dz],color,faint?1:1.6,down?[4,5]:[]);

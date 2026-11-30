@@ -71,7 +71,7 @@ const SdwanLab = (() => {
       case "policy":
         if (!c.decision.applies) return ck("show sdwan policy from-vsmart","Lists the policy this edge received from vSmart. "+c.decision.text,true);
         return ck(c.decision.seq?"show sdwan policy data-policy-filter":"show sdwan policy from-vsmart",
-          c.decision.seq?"The counters of "+c.dataPolicy.name+" sequence "+c.decision.seq.seq+" go up with each "+c.decision.action+"ed packet.":
+          c.decision.seq?"The counters of "+c.dataPolicy.name+" sequence "+c.decision.seq.seq+" go up with each "+(c.decision.action==="drop"?"dropped":"accepted")+" packet.":
             "data-policy "+c.dataPolicy.name+", vpn-list with VPN "+vrf+", its sequences and default-action "+c.decision.action+".",c.decision.seq!==undefined);
       case "encap": return ck("show sdwan bfd sessions","A session to system IP "+c.dstEdge.systemIp+" with source color "+c.tunnel.local.color+" and remote color "+c.tunnel.remote.color+", state up.");
       case "transit": return ck("show sdwan omp tlocs","The TLOC "+c.dstEdge.systemIp+" / "+c.tunnel.remote.color+" / ipsec with public IP "+c.tunnel.remote.ip+". The transport itself only routes the outer IP header.",true);
@@ -142,7 +142,7 @@ const SdwanLab = (() => {
       [["Interface",port(srcLan)],["VPN",vpnText],["Source",src.ip]]);
     if (srcDown) {
       inStep("stop","Edge down",srcEdge.name+" is unavailable",srcEdge.name+" is down, so nothing at this site is forwarded. Its OMP routes and TLOCs are withdrawn from vSmart, and every other edge removes them.",[["Edge",srcEdge.name+" · down"]]);
-      return result();
+      return result({stopText:srcEdge.name+" is down"});
     }
     if (!route) {
       inStep("lookup","VPN lookup","Look up "+dstIp+" in VPN "+vpn.vpn,
@@ -152,7 +152,7 @@ const SdwanLab = (() => {
         srcEdge.name+" has no route in VPN "+vpn.vpn+" for "+dstIp+", so the packet is dropped. "+dstEp.name+" is in VPN "+index.vpns.get(intended.vpn).vpn+
         " ("+intended.prefix+"): that is the segmentation SD-WAN gives you. To let them talk you would leak routes between VPNs with a control policy, or route through a firewall.",
         [["VPN",vpnText],["Result","No route → drop"]]);
-      return result();
+      return result({stopText:"No route in VPN "+vpn.vpn});
     }
     if (local) {
       inStep("lookup","VPN lookup","Look up "+dstIp+" in VPN "+vpn.vpn,
@@ -181,7 +181,7 @@ const SdwanLab = (() => {
         "No TLOC pair can form a BFD session. "+srcEdge.name+" has "+colors(srcEdge.id)+"; "+dstEdge.name+" has "+colors(dstEdge.id)+". "+
         (restricted.length?"Color "+restricted.join(", ")+" is restrict: it builds tunnels only to the same color. ":"")+"Without a tunnel the OMP route cannot be resolved.";
       inStep("stop","No tunnel","Unreachable: no tunnel to "+dstEdge.name,why,[["Remote edge",dstEdge.name],["Result","No BFD session → unreachable"]]);
-      return result();
+      return result({stopText:dstDown?dstEdge.name+" is down":"No tunnel to "+dstEdge.name});
     }
     const qualifying=best.map(pairText).join(", ")+(best.length>1?" (ECMP: per-flow hash)":"");
     inStep("encap","IPsec","Encrypt into the "+pairText(pick)+" tunnel",
