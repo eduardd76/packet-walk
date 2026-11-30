@@ -1,14 +1,12 @@
 # Packet x-ray Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Show the packet's header stack at every step of every trace (added / removed / changed / read), in a ribbon docked inside the bottom of the diagram.
 
 **Architecture:** Each pack's `trace` attaches `run.packet` (the packet as it arrives) and `step.packet` (the full stack after each step), built by a per-pack `packetsFor(steps, ctx)` next to the existing `checkFor`. A new technology-neutral `core/xray.js` diffs consecutive stacks; `core/app.js` renders the diff as DOM in the ribbon and commits it when the dot reaches the step's block; `core/scene.js` gets a bottom inset so the fabric fits above the ribbon.
 
 **Tech Stack:** Vanilla JS (classic `defer` scripts, globals + `module.exports` tail), DOM via `createElement`, CSS, `node --test`.
 
-**Spec:** `docs/superpowers/specs/2026-11-30-packet-xray-design.md`
+**Spec:** `docs/design/specs/2026-11-30-packet-xray-design.md`
 
 ## Global Constraints
 
@@ -129,7 +127,7 @@ Behaviour:
 
 ### Task 7: Docs
 
-**Files:** `docs/TECH-PACK.md` (the `packet`/`run.packet` contract, vocabulary, `desc`/`approx`), `CLAUDE.md` (one bullet: `packetsFor` next to `checkFor`, `core/xray.js`, contract check), `README.md` (one paragraph + mention in the feature list).
+**Files:** `docs/TECH-PACK.md` (the `packet`/`run.packet` contract, vocabulary, `desc`/`approx`), `docs/DEVELOPING.md` (one bullet: `packetsFor` next to `checkFor`, `core/xray.js`, contract check), `README.md` (one paragraph + mention in the feature list).
 
 - [ ] **Step 1:** Write the docs. **Step 2:** `node --test` → pass. **Step 3: Commit** `"Packet x-ray: docs"`
 

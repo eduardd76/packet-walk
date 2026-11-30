@@ -14,7 +14,7 @@ If the real behaviour varies by platform or release, say so in the step text, an
 
 ## Adding to the ACI pack
 
-- The ACI pack lives in `tech/aci/`. Read `CLAUDE.md`: it lists the cross-file contracts that are easy to break: step IDs, the fixed `web`/`app` node keys, and the demo duplicated in `tech/aci/sample-fabric.json`.
+- The ACI pack lives in `tech/aci/`. Read [`docs/DEVELOPING.md`](docs/DEVELOPING.md): it lists the cross-file contracts that are easy to break: step IDs, the fixed `web`/`app` node keys, and the demo duplicated in `tech/aci/sample-fabric.json`.
 - All policy decisions go through `decide()` in `model.js`. Do not add a second contract check.
 - A new step ID needs a `case` in `checkFor()` (the switch command for that step). The tests fail if any step has no command.
 - Preset ports come from contracts: use `permit:`, `avoid:`, `replyTo:`, or `portFrom:`, never a fixed `dstPort`. Then a learner's mapped config still gets the right result.

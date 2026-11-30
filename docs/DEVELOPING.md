@@ -1,6 +1,6 @@
-# CLAUDE.md
+# Developer guide
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+How to run and test Packet Walk, how the code fits together, and the cross-file contracts that are easy to break. Read it before changing a pack or the core.
 
 ## What this is
 

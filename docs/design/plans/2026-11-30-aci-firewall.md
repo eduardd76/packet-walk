@@ -1,14 +1,12 @@
 # ACI Firewall Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Add two production firewall designs to the ACI pack: B1 (FW-Int as the gateway of L2-only BDs, hairpin) and C (FW-Edge as the L3Out peer with interface PAT), with stateful firewall decisions, x-ray stacks and verify commands.
 
 **Architecture:** New config objects (`firewalls`, BD `unicastRouting:false`, VRF `zones`) validated in `tech/aci/config.js`; a pure `firewallDecide` in `tech/aci/model.js`; a new trace path for flows between L2-only zones (`traceZones`) and a firewall leg inside `traceExternal`; two small technology-neutral core additions (`step.drop`, `step.via`) so the scene draws a firewall drop and a second spine crossing.
 
 **Tech Stack:** Vanilla JS, classic scripts, `node --test`.
 
-**Spec:** `docs/superpowers/specs/2026-11-30-aci-firewall-design.md`
+**Spec:** `docs/design/specs/2026-11-30-aci-firewall-design.md`
 
 ## Global Constraints
 
@@ -88,10 +86,10 @@
 
 ### Task 7: Scene placement, docs, browser check
 
-**Files:** `tech/aci/model.js` (firewall node placement), `index.html` (`v=37`), `README.md`, `CLAUDE.md`, `docs/TECH-PACK.md`.
+**Files:** `tech/aci/model.js` (firewall node placement), `index.html` (`v=37`), `README.md`, `docs/DEVELOPING.md`, `docs/TECH-PACK.md`.
 
 - [ ] Firewall nodes in front of their leaf (`type:"Firewall"`, `pipeline:true`), never compact; internet endpoint behind FW-Edge.
-- [ ] Docs: README section + trace table rows; CLAUDE.md bullet (traceZones, firewallDecide, reply, drop/via); TECH-PACK `step.drop`/`step.via`.
+- [ ] Docs: README section + trace table rows; docs/DEVELOPING.md bullet (traceZones, firewallDecide, reply, drop/via); TECH-PACK `step.drop`/`step.via`.
 - [ ] Browser (1366, 1024, 390) on every new preset: 0 console errors, no page scroll, firewall drop painted red with "Dropped on FW-…", x-ray legs correct. `node --test` → pass. Commit "ACI firewall: placement and docs".
 
 After the last task: fresh code review; CCIE Security and CCIE Security/DC review of the implementation (traces dumped per preset); fixes; ask the owner before merging.

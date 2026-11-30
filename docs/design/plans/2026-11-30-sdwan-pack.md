@@ -1,14 +1,12 @@
 # Cisco SD-WAN pack (scope A) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Add `tech/sdwan/`, a Packet Walk technology pack that walks one packet across a Cisco Catalyst SD-WAN overlay (service VPN lookup, OMP route → TLOC, data policy, tunnel choice by color/restrict/preference, IPsec, decap, deliver) with an IOS XE SD-WAN command per step.
 
 **Architecture:** Same shape as `tech/evpn/`: `config.js` (demo + validate), `model.js` (pure `trace` + `checkFor`), `packs.js` (use cases via `Core.useCaseKit`), `pack.js` (`registerTech`). Edges are laid out as leaves and transports as spines with `PacketWalk.layout.fabric`. One technology-neutral scene addition: links styled `{kind:"control"}` drawn dashed and dim.
 
 **Tech Stack:** Vanilla JS (classic scripts, globals, `module.exports` tail), Node's built-in test runner (`node --test`), no dependencies.
 
-**Spec:** `docs/superpowers/specs/2026-11-30-sdwan-pack-design.md` (read it first; its sample config is the demo verbatim).
+**Spec:** `docs/design/specs/2026-11-30-sdwan-pack-design.md` (read it first; its sample config is the demo verbatim).
 
 ## Global Constraints
 
@@ -132,7 +130,7 @@ Use cases (ids/labels fixed): `site` "Site to site (one VPN)" [`s2s` PC-1 → Ap
 
 **Files:**
 - Create: `tech/sdwan/pack.js`
-- Modify: `core/scene.js` (link loop ~line 283: `kind:"control"`), `index.html` (4 script tags after EVPN's; `?v=34` everywhere), `docs/TECH-PACK.md` (styled links: control), `README.md` (technology list, an "SD-WAN" section with the sample and a trace table matching Task 6's outcomes, file table, tests line), `CLAUDE.md` (one bullet on `tech/sdwan/`).
+- Modify: `core/scene.js` (link loop ~line 283: `kind:"control"`), `index.html` (4 script tags after EVPN's; `?v=34` everywhere), `docs/TECH-PACK.md` (styled links: control), `README.md` (technology list, an "SD-WAN" section with the sample and a trace table matching Task 6's outcomes, file table, tests line), `docs/DEVELOPING.md` (one bullet on `tech/sdwan/`).
 
 **Interfaces:** `registerTech({id:"sdwan",name,title,sample:SdwanConfig.demo,validate,trace,useCases:SdwanPacks,ui})`; ui hooks per spec (endpoints label `"PC-1 · 10.201.10.11 (Branch-1, VPN 10)"`, summary, focusTargets = edges, failable `{label:"Unavailable transport or edge", choices: transports then edges}`, flowFacts, choices, notes, links). Scene: control link = `line(a,b,"rgba(124,246,201,.30)",1,[3,5])`, skipped by the packet-path highlight.
 

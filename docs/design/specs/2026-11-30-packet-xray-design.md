@@ -107,7 +107,7 @@ A pure function `PacketWalk.xray.diff(prev, cur)` lives in a new `core/xray.js` 
 - `node --test` must stay green; `core/contract.test.js` gains checks that every step of every preset has a non-empty `packet`, unique layer ids, and `read`/`approx` keys that exist in the layer's fields.
 - Golden traces (`tech/*/trace.test.js`) gain stack assertions for key steps (encap, decap, deliver) per pack.
 - Bump the cache version to `v=36`.
-- Docs: `docs/TECH-PACK.md` (the `packet` contract), `CLAUDE.md`, README.
+- Docs: `docs/TECH-PACK.md` (the `packet` contract), `docs/DEVELOPING.md`, README.
 - Before merge: CCIE EI review of every pack's stacks (as for SD-WAN) and a fresh code review.
 
 ## Left to the builder
