@@ -703,6 +703,12 @@ function renderTechChrome() {
   const all=PacketWalk.techs();
   $("tech-picker").hidden=all.length<2;
   fillSelect("tech",all.map(({id,name})=>[id,name]),tech.id);
+  // The same choice as tabs (links, so each technology has its own URL); phones keep the select.
+  $("tech-tabs").replaceChildren(...all.map(({id,name})=>{
+    const a=Object.assign(document.createElement("a"),{href:"?tech="+encodeURIComponent(id),textContent:name});
+    if (id===tech.id) a.setAttribute("aria-current","page");
+    return a;
+  }));
   $("tech").onchange=()=>{ location.search="?tech="+encodeURIComponent($("tech").value); };
 }
 renderTechChrome();
