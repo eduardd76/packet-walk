@@ -354,3 +354,14 @@ test("x-ray: an orphan reached over the peer-link crosses it tagged", () => {
   assert.deepEqual(layers(step(run, "peer-link").packet), ["eth", "dot1q", "ip", "l4"]);
   assert.deepEqual(layers(step(run, "deliver").packet), ["eth", "dot1q", "ip", "l4"], "not tagged twice");
 });
+
+test("x-ray: an ingress-replication flood says which head-end copy is drawn", () => {
+  const run = trace({source: "web1", destination: "web2", traffic: "arp", learned: false});
+  assert.match(field(step(run, "encap").packet, "outer-ip", "dst"), /^10\.0\.0\.2 \(1 of 2 head-end copies\)$/);
+});
+
+test("x-ray: a host on the border leaf is routed out with one MAC rewrite", () => {
+  const run = trace({source: "app1", destination: "ext", externalIp: "192.0.2.10"});
+  const changed = run.steps.filter((s, i) => Xray.diff(i ? run.steps[i - 1].packet : run.packet, s.packet).some((r) => r.id === "eth" && r.state === "changed"));
+  assert.deepEqual(changed.map((s) => s.id), ["egress-lookup"]);
+});

@@ -113,7 +113,9 @@ const EvpnLab = (() => {
       gateway:()=>({read:{eth:["dst"]}}),
       lookup:()=>c.gatewayArp||c.suppressed?{read:{arp:["target"]}}:c.arp||c.bridged?{read:{eth:["dst"]}}:c.glean?{read:{ip:["dst"]}}:
         {stack:swap(stack,"eth",routedEth),read:{ip:["dst"]}},
-      encap:()=>({stack:[...vxlan(c.srcLeaf.vtep,c.flood&&!c.ir?c.srcVni.replication:c.dstLeaf.vtep,c.bridged?c.srcVni.vni:c.vrf.l3vni),...stack]}),
+      // Ingress replication sends one unicast copy per remote VTEP; the drawn copy is the first.
+      encap:()=>({stack:[...vxlan(c.srcLeaf.vtep,c.flood&&!c.ir?c.srcVni.replication:
+        c.dstLeaf.vtep+(c.flood&&c.floodCount>1?" (1 of "+c.floodCount+" head-end copies)":""),c.bridged?c.srcVni.vni:c.vrf.l3vni),...stack]}),
       transit:()=>({read:{"outer-ip":["dst"]}}),
       decap:()=>({stack:inner(stack)}),
       "egress-lookup":()=>c.bridged?{read:{eth:["dst"]}}:{stack:swap(stack,"eth",eth(gwMac,c.dst.mac)),read:{ip:["dst"]}},
@@ -133,7 +135,8 @@ const EvpnLab = (() => {
     return Xray.walk(steps,arrival,(s,stack)=>({
       ingress:()=>({stack:noTag(stack)}),
       gateway:()=>({read:{eth:["dst"]}}),
-      lookup:()=>({stack:swap(stack,"eth",routed),read:{ip:["dst"]}}),
+      // A host on the border leaf: the route lookup that sends it out is the egress-lookup step, so rewrite once there.
+      lookup:()=>c.local&&!c.inbound?{read:{ip:["dst"]}}:{stack:swap(stack,"eth",routed),read:{ip:["dst"]}},
       encap:()=>({stack:[...vxlan(from.vtep,to.vtep,c.vrf.l3vni),...stack]}),
       transit:()=>({read:{"outer-ip":["dst"]}}),
       decap:()=>({stack:inner(stack)}),
@@ -241,7 +244,7 @@ const EvpnLab = (() => {
       const ctx={nodes,vrf,srcVni,dstVni,src:view(src),dst:view(dst),srcLeaf,dstLeaf,outLeaf,bridged,arp,local,flood,arpFlood,unknown,ir,
         suppressed,localHit,glean,gatewayArp,outcome,srcPair,dstPair:samePair?undefined:dstPair,peerHop,down:index.leaves.get(down),leafDown};
       for (const s of steps) s.check=checkFor(s,ctx);
-      const packet=packetsFor(steps,{...ctx,gwMac:cfg.anycastGatewayMac,sameLeaf,protocol,srcPort,dstPort,
+      const packet=packetsFor(steps,{...ctx,gwMac:cfg.anycastGatewayMac,sameLeaf,protocol,srcPort,dstPort,floodCount:floodList.length,
         arpTarget:gatewayArp?gw(srcVni):dst.ip});
       return {nodes,links,steps,outcome,spine,unavailableSpine,local,learned,traffic,protocol,dstPort,srcPort,vpc:Boolean(srcPair||dstPair),packet,
         source:src,destination:dst,host:dst.name,flooded:flood,arpTarget:gatewayArp?gw(srcVni):dst.ip,...extra};
@@ -529,7 +532,7 @@ const EvpnLab = (() => {
         ". The handoff is VRF-lite: a routed sub-interface per VRF, with plain IP to the router (no VXLAN).",
         [["Route",route.text],["Next hop",ext.peer],["Interface",subIf],["Protocol",ext.protocol]]);
       add(border.id,"deliver","Deliver","Send to the external router",
-        name(border)+" rewrites the destination MAC to the router’s MAC and the source MAC to its sub-interface MAC, tags the frame with VLAN "+(ext.vlan??"none")+", and sends it to "+ext.peer+".",
+        name(border)+" has already rewritten the destination MAC to the router’s MAC and the source MAC to its sub-interface MAC at the route lookup; it tags the frame with VLAN "+(ext.vlan??"none")+", and sends it to "+ext.peer+".",
         [["Egress interface",subIf],["802.1Q tag",ext.vlan??"None (routed port)"],["Next hop",ext.peer],["Source MAC","Sub-interface MAC"]]);
       return result({deliverText:"Sent to "+ext.peer+" via "+ext.name});
     }
