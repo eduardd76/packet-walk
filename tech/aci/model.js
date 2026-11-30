@@ -3,6 +3,7 @@
 const AciLab = (() => {
   const Xray = typeof PacketXray!=="undefined" ? PacketXray : require("../../core/xray.js");
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
+  const Config = typeof TwinConfig!=="undefined" ? TwinConfig : require("./config.js");
   // Device positions in the 3D scene (core Clos layout). focus = the leaves this trace uses: in a large
   // fabric they stay open chassis in front, and every other leaf is drawn compact behind them.
   const placement = (cfg,focus) => Core.layout.fabric(cfg.leaves.map(({id})=>id), cfg.spines.map(({id})=>id), focus);
@@ -521,7 +522,122 @@ const AciLab = (() => {
       legs:[{label:"Leg 1 · "+srcBd.name+" → "+fw.name},{label:"Leg 2 · "+fw.name+" → "+dstBd.name}]};
   }
 
+  // A load balancer one-arm (BIG-IP style). Each leg is an ordinary routed trace on a copy of the config in which the
+  // address the leg targets (the VIP, or the self IP for replies) is a host behind the BIG-IP's port: the fabric learns
+  // the VIP and the self IP there with the BIG-IP's MAC. Leg 1 ends at the BIG-IP (to-adc), the adc step decides
+  // (adcDecide), leg 2 starts at its port (ingress-2 … deliver). Destination "vs:<id>": a client to the VIP.
+  // Source "vs:<id>" with reply:true: the pool member's reply to that connection.
+  const LB_NOTE=" The twin shows the packet-level translation; a Standard virtual server is a full proxy with a client-side and a server-side connection.";
+  function traceVip(cfg,index,flow) {
+    const isReply=String(flow.source).startsWith("vs:");
+    const vs=index.virtualServers?.get(String(isReply?flow.source:flow.destination).slice(3));
+    if (!vs) throw new Error("Unknown virtual server.");
+    const adc=index.adcs.get(vs.adc), pool=index.pools.get(vs.pool);
+    const clientId=isReply?flow.destination:flow.source, client=index.endpoints.get(clientId);
+    const srcPort=flow.srcPort??EPHEMERAL;
+    // The connection's client port: on a reply it is the destination port.
+    const clientPort=isReply?flow.dstPort:srcPort;
+    const fwd=adcDecide(cfg,index,adc,vs,{...flow,srcPort:clientPort,reply:false});
+    const d=isReply?adcDecide(cfg,index,adc,vs,{...flow,reply:true}):fwd;
+    const member=fwd.member, selfIp=adc.selfIp.split("/")[0];
+    const shadow=(id,name,ip)=>{
+      const c=structuredClone(cfg); delete c.adcs; delete c.virtualServers; delete c.pools;
+      c.endpoints.push({id,name,epg:adc.epg,leaf:adc.leaf,ip,mac:adc.mac,port:adc.port,vlan:adc.vlan});
+      return {c,ix:Config.validate(c)};
+    };
+    const sub=(which,f)=>{ const {c,ix}=which; return trace(c,ix,{...f,unavailableSpine:flow.unavailableSpine}); };
+    const viaVip=shadow("vipHost",adc.name,vs.vip), viaSelf=shadow("selfHost",adc.name,selfIp);
+    const noSnat=!d.snat;
+    let leg1, leg2=null;
+    if (!isReply) {
+      leg1=sub(viaVip,{source:clientId,destination:"vipHost",protocol:flow.protocol,srcPort,dstPort:vs.port});
+      if (leg1.outcome==="deliver"&&member) leg2=sub(viaSelf,{source:"selfHost",destination:member.endpoint,protocol:flow.protocol,srcPort,dstPort:member.port});
+    } else if (noSnat) {
+      // No SNAT: the server answers the client's own address, through its ACI gateway. The BIG-IP never sees it.
+      return vipBypass(cfg,index,flow,vs,adc,member,client);
+    } else {
+      leg1=sub(viaSelf,{source:member.endpoint,destination:"selfHost",protocol:flow.protocol,srcPort:member.port,dstPort:clientPort});
+      if (leg1.outcome==="deliver") leg2=sub(viaVip,{source:"vipHost",destination:clientId,protocol:flow.protocol,srcPort:vs.port,dstPort:clientPort});
+    }
+    const steps=leg1.steps.map((s)=>({...s,leg:1}));
+    const last=steps.at(-1);
+    let outcome=leg1.outcome;
+    if (leg1.outcome==="deliver") {
+      Object.assign(last,{id:"to-adc",label:"To "+adc.name.split("-")[0],title:"Send it to "+adc.name,
+        detail:last.detail.replace(/ The host receives[^.]*\./,"")+" "+(isReply?selfIp+" (the SNAT address) is "+adc.name+"’s self IP":vs.vip+" is a VIP on "+adc.name)+
+          ": the fabric learned it on "+adc.port+" with "+adc.name+"’s MAC "+adc.mac+". For ACI it is just an endpoint in EPG "+index.epgs.get(adc.epg).name+"."});
+      const ok=isReply||Boolean(member);
+      const badge=isReply?{text:"✓ conn · un-SNAT",tone:"permit"}:!member?{text:"✕ no pool member",tone:"deny"}:
+        {text:"→ "+index.endpoints.get(member.endpoint).name+(d.snat?" · SNAT "+d.snat:" · no SNAT"),tone:"rewrite"};
+      const memberEp=member&&index.endpoints.get(member.endpoint);
+      steps.push({id:"adc",label:"BIG-IP",title:isReply?"Translate the reply back":ok?"Pick a member and translate":"No member to send it to",at:adc.id,leg:1,hop:true,badge,
+        detail:(isReply?d.text+" Source "+selfIp+" → "+vs.vip+" ("+vs.name+"), destination → "+client.ip+" ("+client.name+")."
+          :fwd.text+(member?" Destination "+vs.vip+":"+vs.port+" → "+memberEp.ip+":"+member.port+" (DNAT)"+(d.snat?", source "+client.ip+" → "+d.snat+" (SNAT); the source port is kept (BIG-IP's default source-port preserve).":"."):""))+
+          (ok?" Out of "+adc.port+" on VLAN "+adc.vlan+" to "+index.bds.get(index.epgs.get(adc.epg).bd).name+"’s gateway, its default route.":"")+LB_NOTE,
+        facts:[["Virtual server",vs.name+" · "+vs.vip+":"+vs.port],["Pool",pool.name+" · "+(pool.method??"round-robin")+" · monitor "+(pool.monitor??"none")],
+          ["Decision",{pick:"Round robin",conn:"Connection hit",["down-skip"]:"Member down, next member",["no-member"]:"No member available"}[d.reason]],
+          ...(member&&!isReply?[["Member",memberEp.name+" · "+memberEp.ip+":"+member.port]]:[]),["SNAT",d.snat?"automap → "+d.snat:"none"]],
+        ...(ok?{}:{drop:true}),
+        check:{on:adc.name,cmd:isReply||ok?"tmsh show sys connection cs-client-addr "+client.ip+" cs-server-addr "+vs.vip:"tmsh show ltm pool "+pool.name+" members",
+          why:isReply||ok?"The connection table: client side "+client.ip+" → "+vs.vip+":"+vs.port+", server side "+(d.snat??client.ip)+" → the member. tmsh list ltm virtual "+vs.name+" pool source-address-translation shows the pool and SNAT.":
+            "Availability per member and the monitor that marked it down.",approx:false},
+        packet:(leg2?.packet??last.packet)});
+      if (!ok) outcome="deny";
+      else if (leg2) {
+        const rename={transit:"transit-2"};
+        for (const s of leg2.steps) {
+          const id=s.id==="deliver"?"deliver":(rename[s.id]??s.id+"-2");
+          steps.push({...s,id,leg:2,...(s.id==="ingress"?{hop:true}:{}),...(s.id==="transit"?{via:leg2.spine}:{})});
+        }
+        outcome=leg2.outcome;
+        if (noSnat&&!isReply) {
+          const ing=steps.find((s)=>s.id==="ingress-2");
+          ing.facts=[...ing.facts,["IP learning","Limit IP learning to subnet: "+client.ip+" is outside "+index.bds.get(index.epgs.get(adc.epg).bd).name+", not learned"]];
+          // The member sees the client's own address: patch the source IP in leg 2's stacks.
+          for (const s of [steps.find((x)=>x.id==="adc"),...steps.filter((x)=>x.leg===2)])
+            for (const l of s.packet??[]) if (l.id==="ip") l.fields=l.fields.map(([k,v])=>[k,k==="src"&&v===selfIp?client.ip:v]);
+        }
+      }
+    }
+    const srcLeaf=client.leaf, far=member?index.endpoints.get(member.endpoint):null;
+    const leaves=[isReply?far.leaf:srcLeaf,adc.leaf,...(far?[isReply?srcLeaf:far.leaf]:[])];
+    const plan=placement(cfg,leaves), layout=plan.xyz;
+    const nodes=Object.fromEntries(cfg.leaves.map((leaf)=>[leaf.id,leafNode(leaf,plan)]));
+    for (const sp of cfg.spines) nodes[sp.id]={type:"Spine",label:sp.name,xyz:layout[sp.id]};
+    nodes[adc.id]={type:"LoadBalancer",label:adc.name,pipeline:true,size:"slim",accent:"steel",standby:["Pool","SNAT"],xyz:[besideFabric(cfg,plan,adc.leaf),0,1.2]};
+    const from=isReply?far:client, to=isReply?client:far??client, same=from.leaf===to.leaf;
+    nodes.web={type:"Endpoint",label:from.name,port:from.port+" · VLAN "+from.vlan,xyz:[layout[from.leaf][0]-(same?2.2:0),0,3.5]};
+    nodes.app={type:"Endpoint",label:to.name,port:to.port+" · VLAN "+to.vlan,xyz:[layout[to.leaf][0]+(same?2.2:0),0,3.5]};
+    const links=[...cfg.links,["web",from.leaf],["app",to.leaf],[adc.id,adc.leaf,{kind:"peer",label:adc.port+" · VLAN "+adc.vlan}]];
+    for (const s of steps) if (s.check&&!s.check.on) s.check.on=nodes[s.at]?.label??s.at;
+    return {nodes,links,steps,source:leg1.source,destination:leg2?.destination??leg1.destination,host:to.name,protocol:flow.protocol,dstPort:flow.dstPort,srcPort,
+      spine:leg1.spine,unavailableSpine:flow.unavailableSpine,outcome,local:false,learned:true,traffic:"unicast",flooded:false,packet:leg1.packet,
+      legs:[{label:"Leg 1 · "+from.name+" → "+(isReply?adc.name:"VIP "+vs.vip)},{label:"Leg 2 · "+adc.name+" → "+to.name}]};
+  }
+  // No SNAT, the server's reply: an ordinary routed trace to the client that bypasses the BIG-IP. If ACI permits it,
+  // the client gets a SYN-ACK from an address it never contacted and resets it.
+  function vipBypass(cfg,index,flow,vs,adc,member,client) {
+    const memberEp=index.endpoints.get(member.endpoint);
+    const run=trace(cfg,index,{source:member.endpoint,destination:client.id,protocol:flow.protocol,srcPort:member.port,dstPort:flow.dstPort,unavailableSpine:flow.unavailableSpine});
+    run.steps.forEach((s)=>{ s.leg=1; });
+    run.legs=[{label:"Reply · bypasses "+adc.name,color:"#f0b48c"}];
+    const first=run.steps[0];
+    first.detail+=" SNAT is off on "+vs.name+": "+memberEp.name+" saw "+client.ip+" as the source, so it answers "+client.ip+" through its own gateway ("+index.bds.get(index.epgs.get(memberEp.epg).bd).name+"), not through "+adc.name+".";
+    if (run.outcome==="deliver") {
+      const last=run.steps.at(-1);
+      run.steps.push({id:"client-reset",label:"RST",title:client.name+" resets it",at:"app",leg:1,drop:true,
+        detail:client.name+" sent its SYN to "+vs.vip+":"+vs.port+", but the SYN-ACK comes from "+memberEp.ip+":"+member.port+": no connection matches it, so the client's TCP stack answers with a reset. The connection never opens. Fix: SNAT on the virtual server, or make "+adc.name+" the servers' gateway (two-arm) or use PBR.",
+        facts:[["Expected from",vs.vip+":"+vs.port],["Received from",memberEp.ip+":"+member.port],["Result","TCP RST"]],
+        check:{on:client.name,cmd:"tcpdump -ni any 'host "+memberEp.ip+" and tcp[tcpflags] & (tcp-syn|tcp-rst) != 0'",why:"On the client: the SYN-ACK from the member's real address and the reset it causes.",approx:true},
+        packet:last.packet});
+      run.outcome="deny";
+      run.deliverText=undefined;
+    }
+    return run;
+  }
+
   function trace(cfg, index, flow) {
+    if (String(flow.source).startsWith("vs:")||String(flow.destination).startsWith("vs:")) return traceVip(cfg,index,flow);
     if (flow.source==="ext"||flow.destination==="ext") return traceExternal(cfg,index,flow);
     const {source:sourceId,destination:destId,protocol,dstPort,unavailableSpine}=flow;
     const srcPort=flow.srcPort??EPHEMERAL;

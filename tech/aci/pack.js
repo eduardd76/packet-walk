@@ -30,7 +30,7 @@
         leafFields:[{key:"tep",label:"TEP address",type:"ipv4"}],
         limits:Topo.limits, newLeaf:Topo.newLeaf, newSpine:Topo.newSpine,
         leafRefs:[{list:"endpoints",key:"leaf",label:"endpoint"},{list:"l3outs",key:"leaf",label:"L3Out"},
-          {list:"firewalls",within:"interfaces",key:"leaf",label:"firewall interface"}],
+          {list:"firewalls",within:"interfaces",key:"leaf",label:"firewall interface"},{list:"adcs",key:"leaf",label:"load balancer"}],
         importers:[{id:"apic",label:"APIC: topSystem and fabricLink (JSON)",parse:Topo.parseApic,
           help:"On the APIC run moquery -c topSystem -o json, and optionally moquery -c fabricLink -o json, or open /api/class/topSystem.json and /api/class/fabricLink.json. "+
             "Paste the output here (both, one after the other). Controllers are ignored. Leaves become l<node ID> and spines s<node ID>, so nodes 101, 102, 201 and 202 keep the sample use cases.",
@@ -39,7 +39,8 @@
       // Flow sources and destinations. "ext" is the core's outside-address endpoint (asks for an IP).
       endpoints:(cfg,index)=>{
         const list=cfg.endpoints.map((ep)=>[ep.id,ep.name+" · "+ep.ip+" ("+index.leaves.get(ep.leaf).name+")"]);
-        return cfg.l3outs?.length?[...list,["ext","Outside the fabric (via L3Out)…"]]:list;
+        const vips=(cfg.virtualServers??[]).map((v)=>["vs:"+v.id,"VIP "+v.vip+":"+v.port+" · "+v.name+" ("+(index.adcs?.get(v.adc)?.name??v.adc)+")"]);
+        return [...list,...vips,...(cfg.l3outs?.length?[["ext","Outside the fabric (via L3Out)…"]]:[])];
       },
       traffic:[["unicast","IP unicast"],["arp","ARP request"]],
       noPorts:["arp"],

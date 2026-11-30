@@ -30,10 +30,15 @@ const TwinPacks = (() => {
       {key:"peer",label:"Peer router IP",type:"text"},{key:"protocol",label:"Routing protocol",type:"enum",options:["BGP","OSPF","EIGRP","Static"]},
       {key:"routes",label:"Routes learned from the peer",type:"list"}],
     leaves:[{key:"name",label:"Name",type:"text"},{key:"tep",label:"TEP address",type:"text"}],
-    firewalls:[{key:"name",label:"Name",type:"text"},{key:"mac",label:"Interface MAC (xxxx.xxxx.xxxx)",type:"text"}]
+    firewalls:[{key:"name",label:"Name",type:"text"},{key:"mac",label:"Interface MAC (xxxx.xxxx.xxxx)",type:"text"}],
+    adcs:[{key:"name",label:"Name",type:"text"},{key:"mac",label:"Interface MAC (xxxx.xxxx.xxxx)",type:"text"},{key:"leaf",label:"Leaf",type:"ref",of:"leaves"},
+      {key:"port",label:"Interface",type:"text"},{key:"vlan",label:"VLAN",type:"int"},{key:"selfIp",label:"Self IP / prefix",type:"text"}],
+    virtualServers:[{key:"name",label:"Name",type:"text"},{key:"vip",label:"VIP address",type:"text"},{key:"port",label:"Port",type:"int"},
+      {key:"snat",label:"SNAT",type:"enum",options:["automap","none"]}],
+    pools:[{key:"name",label:"Name",type:"text"}]
   };
   const typeLabels = {endpoints:"Endpoint",epgs:"EPG",externalEpgs:"External EPG",bds:"Bridge domain",vrfs:"VRF",
-    l3outs:"L3Out",contracts:"Contract",leaves:"Leaf",firewalls:"Firewall"};
+    l3outs:"L3Out",contracts:"Contract",leaves:"Leaf",firewalls:"Firewall",adcs:"Load balancer",virtualServers:"Virtual server",pools:"Pool"};
 
   const packs = [
     {id:"routing",group:"Inside the fabric",title:"Routing between leaves",
@@ -121,6 +126,19 @@ const TwinPacks = (() => {
         "show ip route vrf {tenant}:{vrfs.prod.name} 0.0.0.0/0  (border leaf: next hop {l3outs.wan.peer}, the firewall)",
         "show zoning-rule scope {vrfs.prod.vnid}  (compute leaf: the contract still decides inside the fabric)",
         "show xlate / show conn  ({firewalls.fw-edge.name}, ASA/FTD: the PAT entry and the session; PAN-OS: show session all)"]},
+    {id:"adc-onearm",group:"Load balancers",title:"F5 one-arm on the service leaf (SNAT)",
+      summary:"BIG-IP-01 hangs off the service leaf in its own EPG. Clients reach the VIP across the fabric, the BIG-IP picks a pool member and translates the destination (and, with SNAT, the source), and the packet crosses the fabric again. Two ACI contracts, one per leg. Without SNAT the server answers the client directly and the connection breaks.",
+      presets:[
+        {id:"vip-snat",label:"Reports-01 → VIP (SNAT)",flow:{source:"rep01",destination:"vs:vs-web"}},
+        {id:"vip-reply",label:"The server's reply (un-SNAT)",flow:{source:"vs:vs-web",destination:"rep01",reply:true,srcPort:443,dstPort:51000}},
+        {id:"vip-member-down",label:"A member is down",flow:{source:"rep01",destination:"vs:vs-web",memberDown:true}},
+        {id:"vip-contract-drop",label:"No contract to the VIP",flow:{source:"api01",destination:"vs:vs-web"}},
+        {id:"vip-nosnat",label:"No SNAT: the request works",flow:{source:"rep01",destination:"vs:vs-web-nosnat"}},
+        {id:"vip-nosnat-reply",label:"No SNAT: the reply bypasses the F5",flow:{source:"vs:vs-web-nosnat",destination:"rep01",reply:true,srcPort:443,dstPort:51000}}],
+      verify:["tmsh show sys connection cs-client-addr {endpoints.rep01.ip} cs-server-addr {virtualServers.vs-web.vip}  ({adcs.f5.name}: client side and server side of the connection)",
+        "tmsh show ltm pool {pools.web-pool.name} members  ({adcs.f5.name}: availability and the monitor)",
+        "show endpoint ip {virtualServers.vs-web.vip}  (service leaf: the VIP is learned on {adcs.f5.port} with {adcs.f5.name}’s MAC)",
+        "show zoning-rule scope {vrfs.prod.vnid} src-epg {epgs.lb.pcTag}  (service leaf: {epgs.lb.name} to the pool members' EPG)"]},
     {id:"contracts",group:"Policy",title:"Contract direction and replies",
       summary:"A contract permits consumer → provider on the destination port. Replies come back through the return rule, which reverse filter ports make match the source port. A provider cannot open sessions to its consumer. vzAny and the preferred group change which groups a rule covers.",
       presets:[
@@ -179,7 +197,7 @@ const TwinPacks = (() => {
     }
     return {protocol:"TCP",dstPort:8443,...flow};
   }
-  const side = (id,preset,cfg) => id==="ext"?Boolean(preset.flow.externalIp||preset.flow.externalFrom&&outsideAddress(cfg,preset.flow.externalFrom)):Boolean(find(cfg,"endpoints",id));
+  const side = (id,preset,cfg) => String(id).startsWith("vs:")?Boolean(find(cfg,"virtualServers",id.slice(3))):id==="ext"?Boolean(preset.flow.externalIp||preset.flow.externalFrom&&outsideAddress(cfg,preset.flow.externalFrom)):Boolean(find(cfg,"endpoints",id));
   const available = (preset,cfg) => {
     const {source,destination,permit,avoid,portFrom,replyTo}=preset.flow, contract=permit??portFrom??avoid??replyTo;
     return source!==destination&&side(source,preset,cfg)&&side(destination,preset,cfg)&&(!contract||Boolean(find(cfg,"contracts",contract)))&&
@@ -195,7 +213,8 @@ const TwinPacks = (() => {
   // The config a pack needs, derived from its presets: endpoints → EPGs → BDs → VRFs, the contracts
   // between those EPGs, and the leaves they sit on. Deriving it keeps the form right when a learner remaps things.
   function entitiesFor(pack,cfg) {
-    const ids={endpoints:new Set(),epgs:new Set(),externalEpgs:new Set(),bds:new Set(),vrfs:new Set(),l3outs:new Set(),contracts:new Set(),firewalls:new Set()};
+    const ids={endpoints:new Set(),epgs:new Set(),externalEpgs:new Set(),bds:new Set(),vrfs:new Set(),l3outs:new Set(),contracts:new Set(),firewalls:new Set(),
+      adcs:new Set(),virtualServers:new Set(),pools:new Set()};
     // A firewall belongs in the form when it is the gateway of a zone the presets use, or the peer of their L3Out.
     const fwFor=(pred)=>(cfg.firewalls??[]).filter((f)=>f.interfaces.some(pred)).forEach((f)=>ids.firewalls.add(f.id));
     for (const preset of pack.presets.filter((p)=>available(p,cfg))) {
@@ -210,7 +229,17 @@ const TwinPacks = (() => {
         for (const out of (cfg.l3outs??[]).filter((o)=>o.vrf===vrf)) ids.l3outs.add(out.id);
         for (const e of (cfg.externalEpgs??[]).filter((e)=>ids.l3outs.has(e.l3out))) ids.externalEpgs.add(e.id);
       }
-      for (const id of [preset.flow.source,preset.flow.destination]) {
+      // A virtual server brings its load balancer, its pool, the pool members and the load balancer's EPG.
+      const vsIds=[preset.flow.source,preset.flow.destination].filter((id)=>String(id).startsWith("vs:")).map((id)=>id.slice(3));
+      const extra=[];
+      for (const v of vsIds.map((id)=>find(cfg,"virtualServers",id)).filter(Boolean)) {
+        ids.virtualServers.add(v.id); ids.adcs.add(v.adc); ids.pools.add(v.pool);
+        const adc=find(cfg,"adcs",v.adc), epg=adc&&find(cfg,"epgs",adc.epg), bd=epg&&find(cfg,"bds",epg.bd);
+        if (epg) ids.epgs.add(epg.id);
+        if (bd) { ids.bds.add(bd.id); ids.vrfs.add(bd.vrf); }
+        extra.push(...(find(cfg,"pools",v.pool)?.members??[]).map((m)=>m.endpoint));
+      }
+      for (const id of [preset.flow.source,preset.flow.destination,...extra]) {
         const ep=find(cfg,"endpoints",id), epg=ep&&find(cfg,"epgs",ep.epg), bd=epg&&find(cfg,"bds",epg.bd);
         if (ep) ids.endpoints.add(ep.id);
         if (epg) ids.epgs.add(epg.id);
@@ -227,7 +256,8 @@ const TwinPacks = (() => {
     // The leaves those objects sit on: hosts, the L3Out's border leaf, the firewalls' ports.
     const used=new Set([...[...ids.endpoints].map((id)=>find(cfg,"endpoints",id)?.leaf),
       ...[...ids.l3outs].map((id)=>find(cfg,"l3outs",id)?.leaf),
-      ...[...ids.firewalls].flatMap((id)=>find(cfg,"firewalls",id)?.interfaces.map((i)=>i.leaf??find(cfg,"l3outs",i.l3out)?.leaf)??[])]);
+      ...[...ids.firewalls].flatMap((id)=>find(cfg,"firewalls",id)?.interfaces.map((i)=>i.leaf??find(cfg,"l3outs",i.l3out)?.leaf)??[]),
+      ...[...ids.adcs].map((id)=>find(cfg,"adcs",id)?.leaf)]);
     return [...list,...cfg.leaves.filter(({id})=>used.has(id)).map(({id})=>({type:"leaves",id}))];
   }
 
