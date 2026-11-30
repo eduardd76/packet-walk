@@ -31,7 +31,8 @@ test("A1 → A2 over SR: push 16004 | 24006, swap, PHP, VPN label, delivered", (
   assert.deepEqual(labels(step(run, "impose")), ["16004", "24006"]);
   assert.equal(step(run, "impose").badge.text, "push 16004 | 24006");
   assert.deepEqual(labels(step(run, "swap-1")), ["16004", "24006"], "SR: the same label on every router");
-  assert.equal(step(run, "swap-1").badge.text, "swap 16004→16004");
+  assert.equal(step(run, "swap-1").badge.text, "swap 16004 (same SID)");
+  assert.equal(step(run, "swap-1").title, "Swap 16004 (same SID, uniform SRGB)");
   assert.deepEqual(labels(step(run, "penultimate")), ["24006"], "PHP pops the transport label, never the VPN label");
   assert.equal(step(run, "penultimate").badge.text, "pop (PHP)");
   assert.deepEqual(labels(step(run, "vpn-label")), []);
@@ -69,7 +70,7 @@ test("A1 → A3 over LDP: P3 mid-path runs no LDP, P2 has no label toward it, P3
   assert.match(step(run, "unlabelled").detail, /On IOS \(No Label\) the whole stack is removed; the twin models that/);
   assert.match(step(run, "stop").detail, /global table/);
   assert.match(step(run, "stop").detail, /prefix-SID; transit routers need no SID of their own/);
-  assert.equal(run.stopText, "LSP broken at P2");
+  assert.equal(run.stopText, "Unlabelled at P2, dropped on P3");
 });
 
 test("an LDP gap at the egress PE is hedged the same way", () => {

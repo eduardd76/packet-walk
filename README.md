@@ -246,7 +246,7 @@ Pick **MPLS L3VPN + SR** in the header (or open `?tech=mpls`). The sample is pro
 
 | Source → destination | Input | Expected result in the sample |
 | --- | --- | --- |
-| A1 → A2 | TCP/443 | VPNv4 route 172.16.2.0/24 (RD 10.0.0.4:100, RT 65000:100, next hop 10.0.0.4); IS-IS path PE1 → P1 → P2 → PE2, metric 30; PE1 pushes 16004 \| 24006; P1 swaps 16004 → 16004; P2 pops (PHP); PE2 reads VPN label 24006 (per-prefix: no IP lookup); delivered |
+| A1 → A2 | TCP/443 | VPNv4 route 172.16.2.0/24 (RD 10.0.0.4:100, RT 65000:100, next hop 10.0.0.4); IS-IS path PE1 → P1 → P2 → PE2, metric 30; PE1 pushes 16004 \| 24006; P1 swaps 16004 (same SID, uniform SRGB); P2 pops (PHP); PE2 reads VPN label 24006 (per-prefix: no IP lookup); delivered |
 | A2 → A1 | TCP 443 → 51000 | Reply: push 16001 \| 24006, P2 swaps, P1 pops; delivered |
 | A1 → A2 | TCP/443, LDP | Push 24001 \| 24006; P1 swaps 24001 → 24000 (LDP labels are local; with SR also running, IOS XR would prefer LDP unless `sr-prefer`); P2 pops; delivered |
 | A1 → A3 | TCP/443, LDP | P3 runs no LDP: P2's entry toward it is Unlabelled. On IOS (No Label) the whole stack is removed; the twin models that. P3 then gets a plain IP packet on a core interface, looks it up in its global table → drop |
