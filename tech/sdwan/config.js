@@ -105,6 +105,37 @@ const SdwanConfig = (() => {
     }
     unique(cfg.endpoints.map((ep)=>index.lans.get(ep.lan).vpn+"/"+ep.ip),"host address in one VPN");
 
+    // Optional service-side BGP neighbors (a router on a LAN sub-interface, e.g. a data centre's L3Out). The routes they
+    // advertise are redistributed into OMP in their VPN. index.routesOf: VPN → those routes, shaped like lans for the lookup.
+    const neighbors=cfg.neighbors??[];
+    check(Array.isArray(neighbors)&&neighbors.length<=16,"Use up to 16 neighbors.");
+    for (const n of neighbors) check(n&&typeof n.id==="string"&&/^[a-zA-Z][\w-]{0,31}$/.test(n.id)&&text(n.name),"Each neighbors entry needs an ID and a name.");
+    unique(neighbors.map(({id})=>id),"neighbors ID");
+    index.neighbors=new Map(neighbors.map((n)=>[n.id,n]));
+    index.routesOf=new Map(cfg.vpns.map(({id})=>[id,[]]));
+    for (const n of neighbors) {
+      check(index.edges.has(n.edge)&&index.vpns.has(n.vpn),"Neighbor "+n.id+" needs an existing edge and VPN.");
+      check(text(n.interface)&&(n.vlan===undefined||integer(n.vlan,1,4094)),"Neighbor "+n.id+" needs an interface and, on a sub-interface, a VLAN 1–4094.");
+      const own=parsePrefix(n.ip), peer=ipNumber(n.peer);
+      check(/\//.test(n.ip??"")&&own&&own.length>=8&&own.length<=31&&peer!==null&&peer!==own.ip&&inPrefix(own,peer),
+        "Neighbor "+n.id+" needs the edge's address with its prefix (for example 10.1.1.1/30) and a peer address in that subnet.");
+      check(n.protocol==="BGP","Neighbor "+n.id+": service-side neighbors are BGP peers (protocol BGP).");
+      check(Array.isArray(n.routes)&&n.routes.length>0&&n.routes.every((r)=>{const p=parsePrefix(r);return p&&p.network===p.ip;}),
+        "Neighbor "+n.id+" needs the routes it advertises, as prefixes such as 198.51.100.0/24.");
+      const vpnNo=index.vpns.get(n.vpn).vpn;
+      for (const lan of index.lansOf.get(n.vpn)) {
+        const q=parsePrefix(lan.prefix);
+        check(!inPrefix(own,q.network)&&!inPrefix(q,own.network),"Neighbor "+n.id+": its subnet "+n.ip+" overlaps LAN "+lan.id+" in VPN "+vpnNo+".");
+      }
+      // A route may be shorter or longer than a LAN (longest prefix wins), but not the same prefix twice in one VPN.
+      const taken=new Set([...index.lansOf.get(n.vpn),...index.routesOf.get(n.vpn)].map(({prefix})=>prefix));
+      for (const r of n.routes) {
+        check(!taken.has(r),"Neighbor "+n.id+": "+r+" is already a LAN or another neighbor's route in VPN "+vpnNo+".");
+        taken.add(r);
+        index.routesOf.get(n.vpn).push({id:n.id+":"+r,edge:n.edge,vpn:n.vpn,prefix:r,interface:n.interface+(n.vlan?"."+n.vlan:""),neighbor:n});
+      }
+    }
+
     const dp=cfg.dataPolicy;
     if (dp) {
       check(text(dp.name),"The data policy needs a name.");

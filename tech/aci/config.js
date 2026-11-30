@@ -238,6 +238,10 @@ const TwinConfig = (() => {
       check(["BGP","OSPF","EIGRP","Static"].includes(out.protocol),"Set protocol on L3Out "+out.id+" to BGP, OSPF, EIGRP, or Static.");
       check(Array.isArray(out.routes)&&out.routes.length>0&&out.routes.every((r)=>parsePrefix(r)),
         "L3Out "+out.id+" needs learned routes as network/length prefixes, for example 0.0.0.0/0.");
+      // Optional: BDs whose subnets this L3Out advertises to its peer (BD subnet "advertised externally" + L3Out association).
+      check(out.advertise===undefined||Array.isArray(out.advertise)&&out.advertise.length>0&&new Set(out.advertise).size===out.advertise.length&&
+        out.advertise.every((id)=>{const bd=index.bds.get(id);return bd&&bd.vrf===out.vrf&&bd.unicastRouting!==false&&parseGateway(bd.gateway);}),
+        "L3Out "+out.id+": advertise lists routed BDs (with a gateway) in its VRF, once each.");
       if (out.vlan!==undefined) {
         const attachment=out.leaf+"/"+out.port.toLowerCase()+"/"+out.vlan;
         check(!attachments.has(attachment),"L3Out "+out.id+" uses an interface and VLAN that an endpoint already uses.");

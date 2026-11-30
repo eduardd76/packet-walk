@@ -21,10 +21,10 @@
         cards:cfg.vpns.map((vpn)=>({title:"VPN "+vpn.vpn+" · "+vpn.name,
           info:cfg.lans.filter((l)=>l.vpn===vpn.id).map((l)=>(cfg.edges.find((e)=>e.id===l.edge)?.name??l.edge)+" "+l.prefix).join(" / ")||"No LANs"}))}),
       focusTargets:(cfg)=>cfg.edges.map(({id,name})=>[id,name]),
-      endpoints:(cfg,index)=>cfg.endpoints.map((ep)=>{
+      endpoints:(cfg,index)=>[...cfg.endpoints.map((ep)=>{
         const lan=index.lans.get(ep.lan);
         return [ep.id,ep.name+" · "+ep.ip+" ("+index.edges.get(lan.edge).name+", VPN "+index.vpns.get(lan.vpn).vpn+")"];
-      }),
+      }),...(cfg.neighbors?.length?[["ext","Behind a BGP neighbor (service side)…"]]:[])],
       // A transport (every TLOC of that color is down) or a whole edge.
       failable:{label:"Unavailable transport or edge",choices:(cfg)=>[...cfg.transports.map(({id,name,color})=>[id,name+" ("+color+")"]),
         ...cfg.edges.map(({id,name})=>[id,name+" (edge)"])]},
@@ -34,7 +34,8 @@
       mapperIntro:"Replace the sample values with your own: host addresses, service-side prefixes, VPN numbers, system IPs and TLOC addresses. "+
         "Only the objects this use case uses are listed. Their IDs stay the same, so the traces keep working.",
       editorIntro:"Import a Packet Walk SD-WAN JSON file or edit it below: edges (system IP, site ID), transports (color, restrict), tlocs (one per edge and transport, with the WAN address and preference), "+
-        "VPNs, service LANs and hosts, and the centralized dataPolicy (sites, vpns, sequences that match lans, protocol and port). Valid configurations are saved in this browser.",
+        "VPNs, service LANs and hosts, optional service-side BGP neighbors (edge, VPN, sub-interface and VLAN, addresses, the routes they advertise, redistributed into OMP), "+
+        "and the centralized dataPolicy (sites, vpns, sequences that match lans, protocol and port). Valid configurations are saved in this browser.",
       notes:["The SD-WAN pack models a Cisco Catalyst SD-WAN overlay with IOS XE WAN Edges. A service-side interface puts the packet in its service VPN (a VRF; VPN 0 is the transport VPN, the global table, and VPN 512 the Mgmt-intf VRF). "+
         "The VPN table holds connected routes for local LANs and OMP routes for remote ones (administrative distance 251, so a static, OSPF or BGP route on the edge would win). An OMP route's next hops are the remote edge's TLOCs (system IP, color, ipsec); only the best paths are installed. "+
         "vSmart (now the SD-WAN Controller) reflects OMP routes, distributes the IPsec keys (no IKE between edges by default) and pushes policy, but never forwards data: it is drawn with control links only. "+
