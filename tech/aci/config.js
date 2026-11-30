@@ -1,10 +1,12 @@
 "use strict";
 
 const TwinConfig = (() => {
-  const links = [["l101","s201"],["l101","s202"],["l102","s201"],["l102","s202"]];
+  const links = [["l101","s201"],["l101","s202"],["l102","s201"],["l102","s202"],["l103","s201"],["l103","s202"]];
   const demo = {
     version:1, tenant:"MiniDC",
-    leaves:[{id:"l101",name:"Leaf 101",tep:"192.0.2.101"},{id:"l102",name:"Leaf 102",tep:"192.0.2.102"}],
+    leaves:[{id:"l101",name:"Leaf 101",tep:"192.0.2.101"},{id:"l102",name:"Leaf 102",tep:"192.0.2.102"},
+      // The border and service leaf: the L3Out and both firewalls attach here (role: "service" or absent).
+      {id:"l103",name:"Leaf 103",tep:"192.0.2.103",role:"service"}],
     spines:[{id:"s201",name:"Spine 201"},{id:"s202",name:"Spine 202"}],
     links,
     vrfs:[{id:"prod",name:"Prod",vnid:2600010,pcTag:49153,enforced:true,preferredGroup:true},
@@ -53,7 +55,7 @@ const TwinConfig = (() => {
       {id:"any-metrics",name:"Any-to-Orders-Metrics",consumer:"any",provider:"api",protocol:"TCP",ports:[9100]}
     ],
     l3outs:[
-      {id:"wan",name:"L3Out-WAN",vrf:"prod",leaf:"l102",port:"Eth1/48",vlan:2048,ip:"198.19.255.1/30",peer:"198.19.255.2",
+      {id:"wan",name:"L3Out-WAN",vrf:"prod",leaf:"l103",port:"Eth1/48",vlan:2048,ip:"198.19.255.1/30",peer:"198.19.255.2",
         protocol:"BGP",routes:["0.0.0.0/0","198.19.20.0/24"]}
     ],
     externalEpgs:[
@@ -66,8 +68,8 @@ const TwinConfig = (() => {
     firewalls:[
       {id:"fw-int",name:"FW-Int",mac:"0050.56aa.0001",
         interfaces:[
-          {id:"in-a",zone:"zone-a",epg:"zone-a",leaf:"l102",port:"Eth1/30",vlan:301,ip:"10.30.1.1/24"},
-          {id:"in-b",zone:"zone-b",epg:"zone-b",leaf:"l102",port:"Eth1/30",vlan:302,ip:"10.30.2.1/24"}],
+          {id:"in-a",zone:"zone-a",epg:"zone-a",leaf:"l103",port:"Eth1/30",vlan:301,ip:"10.30.1.1/24"},
+          {id:"in-b",zone:"zone-b",epg:"zone-b",leaf:"l103",port:"Eth1/30",vlan:302,ip:"10.30.2.1/24"}],
         rules:[
           {seq:10,name:"a-to-b-https",from:"zone-a",to:"zone-b",src:"10.30.1.0/24",dst:"10.30.2.0/24",protocol:"TCP",ports:[443],action:"permit"},
           {seq:20,name:"a-to-b-rest",from:"zone-a",to:"zone-b",src:"any",dst:"any",protocol:"any",action:"deny"}]},
@@ -124,6 +126,7 @@ const TwinConfig = (() => {
     }
     check(cfg.leaves.every(({tep})=>ipNumber(tep)!==null),"Leaf TEPs must be IPv4 addresses.");
     unique(cfg.leaves.map(({tep})=>ipNumber(tep)),"leaf TEP");
+    for (const leaf of cfg.leaves) check(leaf.role===undefined||leaf.role==="service",leaf.id+": role must be \"service\" or left out.");
     check(Array.isArray(cfg.links)&&cfg.links.length<=cfg.leaves.length*cfg.spines.length&&cfg.links.every((p)=>Array.isArray(p)&&p.length===2&&index.leaves.has(p[0])&&index.spines.has(p[1])),
       "Each link must contain a leaf ID followed by a spine ID.");
     unique(cfg.links.map((link)=>link.join("/")),"fabric link");

@@ -722,3 +722,12 @@ test("scene: a firewall chassis never overlaps a leaf, also on a fabric with mor
     }
   }
 });
+
+test("inbound: the partner's L3Out is the one its external EPG belongs to, not the VRF's first", () => {
+  const c = structuredClone(cfg);
+  c.l3outs.unshift({id: "wan2", name: "L3Out-B2B", vrf: "prod", leaf: "l101", port: "Eth1/47", vlan: 2047, ip: "198.19.254.1/30",
+    peer: "198.19.254.2", protocol: "BGP", routes: ["10.99.0.0/16"]});
+  const run = AciLab.trace(c, TwinConfig.validate(c), {source: "ext", externalIp: "198.19.20.15", destination: "web01", protocol: "TCP", dstPort: 443});
+  assert.ok(step(run, "firewall"), "enters through FW-Edge, the peer of L3Out-WAN");
+  assert.equal(step(run, "from-firewall").at, c.l3outs.find((o) => o.id === "wan").leaf);
+});
