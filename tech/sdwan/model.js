@@ -105,6 +105,31 @@ const SdwanLab = (() => {
     }
   }
 
+  // Packet x-ray: the packet as it arrives (run.packet) and the header stack after each step (step.packet).
+  // Only modelled values: service-side MACs are not in the model, so the stack starts at IP.
+  function packetsFor(steps,c) {
+    const orig="Original packet", wan="IPsec · SD-WAN overlay";
+    const l4=c.protocol==="ICMP"?{id:"l4",name:"ICMP",group:orig,fields:[["type","echo request"]]}:
+      {id:"l4",name:c.protocol,group:orig,fields:[["ports",c.srcPort+" → "+c.dstPort]]};
+    const arrival=[{id:"ip",name:"IP",group:orig,fields:[["src",c.srcIp],["dst",c.dstIp]]},l4];
+    const m=c.decision.seq?.match??{};
+    const policyReads={ip:[...(m.srcLan?["src"]:[]),...(m.dstLan?["dst"]:[])],l4:m.dstPort!==undefined||m.protocol?["ports","type"]:[]};
+    let stack=arrival;
+    for (const s of steps) {
+      if (s.id==="encap") stack=[
+        {id:"outer-ip",name:"Outer IP",group:wan,fields:[["src",c.tunnel.local.ip],["dst",c.tunnel.remote.ip]]},
+        {id:"outer-udp",name:"UDP",group:wan,fields:[["dst port","12346"]]},
+        {id:"esp",name:"ESP",group:wan,fields:[["label",String(c.label)]],enc:true,approx:["label"]},...stack];
+      if (s.id==="decap") stack=stack.filter((l)=>l.group!==wan);
+      const reads=s.id==="policy"?policyReads:s.id==="lookup"||s.id==="egress-lookup"?{ip:["dst"]}:s.id==="transit"?{"outer-ip":["dst"]}:s.id==="decap"?{}:{};
+      s.packet=stack.map((l)=>{
+        const read=(reads[l.id]??[]).filter((k)=>l.fields.some(([f])=>f===k));
+        return {...l,fields:l.fields.map((f)=>[...f]),...(read.length?{read}:{})};
+      });
+    }
+    return arrival;
+  }
+
   function trace(cfg,index,flow) {
     const {protocol="TCP",dstPort=443,unavailableSpine}=flow;
     const srcPort=flow.srcPort??51000, down=unavailableSpine;
@@ -160,8 +185,9 @@ const SdwanLab = (() => {
         policyVpns:(cfg.dataPolicy?.vpns??[]).map((id)=>index.vpns.get(id).vpn).join(", "),
         bestColors:bestRemote.map(colorName).join(" and "),bestCount:bestRemote.length,otherColors:others.map(colorName).join(" and ")};
       for (const s of steps) s.check=checkFor(s,ctx);
+      const packet=packetsFor(steps,{...ctx,srcPort,decision});
       return {nodes,links,steps,outcome,spine:crosses&&steps.some((st)=>st.id==="transit")?tunnel.local.transport:undefined,unavailableSpine,local,protocol,dstPort,srcPort,
-        source:src,destination:dstEp,host:route?dstLabel:dstEp.name,vpn:vpn.vpn,...extra};
+        source:src,destination:dstEp,host:route?dstLabel:dstEp.name,vpn:vpn.vpn,packet,...extra};
     };
 
     inStep("ingress","Service side","Put the packet in its service VPN",

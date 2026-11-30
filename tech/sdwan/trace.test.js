@@ -245,3 +245,43 @@ test("next hops mark TLOCs on a transport that is down", () => {
   const hops = fact(step(trace({source: "pc1", destination: "app1", unavailableSpine: "mpls"}), "lookup"), "Next hops");
   assert.match(hops, /mpls · ipsec · pref 100 \(down\)/);
 });
+
+// ---- Packet x-ray: the header stack at each step ----
+const layers = (stack) => stack.map((l) => l.id);
+const field = (stack, id, key) => stack.find((l) => l.id === id)?.fields.find(([k]) => k === key)?.[1];
+
+test("x-ray: IPsec outer headers are added at encap and removed at decap", () => {
+  const run = trace({source: "pc1", destination: "app1"});
+  assert.deepEqual(layers(run.packet), ["ip", "l4"]);
+  assert.equal(field(run.packet, "ip", "dst"), "10.100.10.10");
+  const encap = step(run, "encap").packet;
+  assert.deepEqual(layers(encap), ["outer-ip", "outer-udp", "esp", "ip", "l4"]);
+  assert.equal(field(encap, "outer-ip", "src"), "172.16.201.1");
+  assert.equal(field(encap, "outer-ip", "dst"), "172.16.100.1");
+  assert.equal(field(encap, "outer-udp", "dst port"), "12346");
+  const esp = encap.find((l) => l.id === "esp");
+  assert.equal(esp.enc, true);
+  assert.ok(esp.approx.includes("label"));
+  assert.deepEqual(layers(step(run, "decap").packet), ["ip", "l4"]);
+  assert.ok(step(run, "lookup").packet.find((l) => l.id === "ip").read.includes("dst"));
+});
+
+test("x-ray: return traffic carries its own ports", () => {
+  const run = trace({source: "app1", destination: "pc1", dstPort: 51000, srcPort: 443});
+  assert.equal(field(run.packet, "l4", "ports"), "443 → 51000");
+});
+
+test("x-ray: a packet dropped by the data policy never gets outer headers", () => {
+  const run = trace({source: "pc1", destination: "app1", dstPort: 22});
+  const last = run.steps.at(-1);
+  assert.equal(last.id, "policy");
+  assert.deepEqual(layers(last.packet), ["ip", "l4"]);
+  assert.ok(last.packet.find((l) => l.id === "l4").read.includes("ports"), "sequence 10 matched the destination port");
+});
+
+test("x-ray: values follow a mapped lab", () => {
+  const cfg = clone();
+  cfg.tlocs.find((t) => t.id === "br1-mpls").ip = "172.31.1.1";
+  const run = traceOn(cfg, {source: "pc1", destination: "app1"});
+  assert.equal(field(step(run, "encap").packet, "outer-ip", "src"), "172.31.1.1");
+});
