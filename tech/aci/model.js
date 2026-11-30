@@ -168,6 +168,9 @@ const AciLab = (() => {
     {id:"outer-ip",name:"Outer IP",group:FAB,fields:[["src",src],["dst",dst]],...(dstDesc?{desc:["dst"]}:{})},
     {id:"outer-udp",name:"UDP",group:FAB,fields:[["dst port","48879"]]},
     {id:"ivxlan",name:"iVXLAN",group:FAB,fields:[["VNID",String(vnid)],["sclass",String(sclass)],["SP",sp?"1":"0"]]}];
+  // Routed across the fabric, the ingress leaf sets both inner MACs to fabric-wide internal router MACs; the egress leaf
+  // routes on the inner IP in the VRF the VNID names and ignores them.
+  const fabricEth=eth("fabric-internal router MAC","fabric-internal router MAC (egress routes on IP + VNID)",["src","dst"]);
   const swap=(stack,id,layer)=>stack.map((l)=>l.id===id?layer:l);
   const addTag=(stack,vlan)=>stack.some((l)=>l.id==="dot1q")?stack:[stack[0],tag(vlan),...stack.slice(1)];
   const inner=(stack)=>stack.filter((l)=>l.group!==FAB);
@@ -175,10 +178,10 @@ const AciLab = (() => {
   const retarget=(stack,dst)=>stack.map((l)=>l.id==="outer-ip"?{id:l.id,name:l.name,group:l.group,fields:[l.fields[0],["dst",dst]]}:l);
   function packetsFor(steps,c) {
     const {src,dst}=c, gw="BD gateway MAC";
-    const routedEth=c.local?eth(gw,dst.mac,["src"]):eth("ingress leaf router MAC","fabric router MAC",["src","dst"]);
+    const routedEth=c.local?eth("destination BD gateway MAC",dst.mac,["src"]):fabricEth;
     const arrival=c.arp?[eth(src.mac,BCAST),tag(src.vlan),arpL([["op","request"],["target",c.arpTarget]])]:
       [eth(src.mac,c.bridged?dst.mac:gw,c.bridged?[]:["dst"]),tag(src.vlan),ipL(src.ip,dst.ip),l4(c.protocol,c.srcPort,c.dstPort)];
-    const tep=c.flooded?c.gipo:c.learned?c.dstTep:"spine-proxy TEP";
+    const tep=c.flooded?c.gipo:c.learned?c.dstTep:c.bridged&&!c.arp?"spine MAC-proxy TEP":"spine IPv4-proxy TEP";
     return Xray.walk(steps,arrival,(s,stack)=>({
       ingress:()=>({read:{dot1q:["VLAN"]}}),
       "source-epg":()=>({stack:noTag(stack)}),
@@ -188,8 +191,8 @@ const AciLab = (() => {
       transit:()=>c.flooded||c.learned?{read:{"outer-ip":["dst"]}}:{stack:retarget(stack,c.dstTep),read:{"outer-ip":["dst"]}},
       decap:()=>({stack:inner(stack)}),
       "egress-lookup":()=>c.arp?{read:{arp:["target"]}}:{read:c.bridged?{eth:["dst"]}:{ip:["dst"]}},
-      "destination-epg":()=>({stack:addTag(c.bridged?stack:swap(stack,"eth",eth(gw,dst.mac,["src"])),dst.vlan)}),
-      deliver:()=>({stack:c.gatewayArp?[eth(gw,src.mac,["src"]),tag(src.vlan),arpL([["op","reply"],["sender",c.arpTarget]])]:addTag(stack,c.arp?dst.vlan:src.vlan)}),
+      "destination-epg":()=>({stack:addTag(c.bridged?stack:swap(stack,"eth",eth("destination BD gateway MAC",dst.mac,["src"])),dst.vlan)}),
+      deliver:()=>({stack:c.gatewayArp?[eth(gw,src.mac,["src"]),tag(src.vlan),arpL([["op","reply"],["sender",c.arpTarget+" is at BD gateway MAC"]])]:addTag(stack,c.arp?dst.vlan:src.vlan)}),
     })[s.id]?.());
   }
   // North-south: the compute leaf talks to hosts, the border leaf to the router.
@@ -198,14 +201,14 @@ const AciLab = (() => {
     const pkt=[ipL(c.inbound?c.externalIp:c.ep.ip,c.inbound?c.ep.ip:c.externalIp),l4(c.protocol,c.srcPort,c.dstPort)];
     const vlan=c.l3out?.vlan;
     const arrival=c.inbound?[eth("router MAC","L3Out interface MAC",["src","dst"]),...(vlan?[tag(vlan)]:[]),...pkt]:[eth(c.ep.mac,gw,["dst"]),tag(c.ep.vlan),...pkt];
-    const routed=c.local?(c.inbound?eth(gw,c.ep.mac,["src"]):toRouter):eth("ingress leaf router MAC","fabric router MAC",["src","dst"]);
+    const routed=c.local?(c.inbound?eth(gw,c.ep.mac,["src"]):toRouter):fabricEth;
     return Xray.walk(steps,arrival,(s,stack)=>({
       ingress:()=>({read:c.inbound?{ip:["src"]}:{dot1q:["VLAN"]}}),
       "source-epg":()=>({stack:noTag(stack),read:c.inbound?{ip:["src"]}:{}}),
       "source-bd":()=>({read:{eth:["dst"]}}),
       lookup:()=>({stack:swap(stack,"eth",routed),read:{ip:["dst"]}}),
       classify:()=>({read:{ip:["dst"]}}),
-      encap:()=>({stack:[...ivxlan(c.fromTep,c.proxied?"spine-proxy TEP":c.toTep,c.proxied,c.vnid,c.sclass,!c.inbound),...stack]}),
+      encap:()=>({stack:[...ivxlan(c.fromTep,c.proxied?"spine IPv4-proxy TEP":c.toTep,c.proxied,c.vnid,c.sclass,!c.inbound),...stack]}),
       transit:()=>c.proxied?{stack:retarget(stack,c.toTep),read:{"outer-ip":["dst"]}}:{read:{"outer-ip":["dst"]}},
       decap:()=>({stack:inner(stack)}),
       "egress-lookup":()=>c.inbound?{stack:swap(stack,"eth",eth(gw,c.ep.mac,["src"])),read:{ip:["dst"]}}:{stack:swap(stack,"eth",toRouter),read:{ip:["dst"]}},

@@ -493,7 +493,7 @@ test("x-ray: iVXLAN carries the VRF VNID, the source pcTag and the policy-applie
 test("x-ray: a first packet goes to the spine proxy, which rewrites the outer destination", () => {
   const run = preset("proxy");
   const encap = layer(step(run, "encap").packet, "outer-ip");
-  assert.equal(field([encap], "outer-ip", "dst"), "spine-proxy TEP");
+  assert.equal(field([encap], "outer-ip", "dst"), "spine IPv4-proxy TEP", "routed misses use the IPv4 proxy anycast TEP");
   assert.ok(encap.desc.includes("dst"));
   assert.equal(field(step(run, "transit").packet, "outer-ip", "dst"), "192.0.2.102");
   assert.equal(field(step(run, "encap").packet, "ivxlan", "SP"), "0", "policy not applied yet");
@@ -508,8 +508,19 @@ test("x-ray: a denied packet never gets outer headers", () => {
 test("x-ray: a routed packet is delivered from the BD gateway MAC with the egress tag", () => {
   const run = preset("permit");
   const out = step(run, "deliver").packet;
-  assert.equal(field(out, "eth", "src"), "BD gateway MAC");
+  assert.equal(field(out, "eth", "src"), "destination BD gateway MAC");
   assert.ok(layer(out, "eth").desc.includes("src"));
   assert.equal(field(out, "eth", "dst"), cfg.endpoints.find((e) => e.id === "api01").mac);
   assert.equal(field(out, "dot1q", "VLAN"), String(cfg.endpoints.find((e) => e.id === "api01").vlan));
+});
+
+test("x-ray: routed traffic inside iVXLAN carries fabric-internal router MACs, which the egress leaf ignores", () => {
+  const encap = step(preset("permit"), "encap").packet;
+  assert.equal(field(encap, "eth", "src"), "fabric-internal router MAC");
+  assert.match(field(encap, "eth", "dst"), /^fabric-internal router MAC \(egress routes on IP \+ VNID\)$/);
+});
+
+test("x-ray: the gateway ARP reply gives the BD gateway MAC as the sender", () => {
+  const run = preset("arp-gateway");
+  assert.match(field(run.steps.at(-1).packet, "arp", "sender"), /is at BD gateway MAC$/);
 });
