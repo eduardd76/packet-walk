@@ -2,15 +2,22 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Packet Walk</title><link rel="stylesheet" href="core/style.css?v=31">
+<title>Packet Walk · explainable forwarding simulator</title>
+<meta name="description" content="See exactly what an ACI or VXLAN EVPN fabric does to your packet, hop by hop, with the switch command that proves each step. Free and open source, in your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23081013'/%3E%3Cpath d='M7 23 16 9l9 14' fill='none' stroke='%23365a55' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='9' r='4' fill='%237cf6c9'/%3E%3C/svg%3E">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Packet Walk"><meta property="og:url" content="https://eduardd76.github.io/packet-walk/">
+<meta property="og:title" content="Packet Walk · watch a packet cross the fabric"><meta property="og:description" content="See exactly what an ACI or VXLAN EVPN fabric does to your packet, hop by hop, with the switch command that proves each step. Free and open source, in your browser.">
+<meta property="og:image" content="https://eduardd76.github.io/packet-walk/docs/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A packet walking through a leaf-spine fabric in Packet Walk, with the switch command for the current step">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Packet Walk · watch a packet cross the fabric"><meta name="twitter:description" content="See exactly what an ACI or VXLAN EVPN fabric does to your packet, hop by hop, with the switch command that proves each step. Free and open source, in your browser."><meta name="twitter:image" content="https://eduardd76.github.io/packet-walk/docs/og.png"><link rel="stylesheet" href="core/style.css?v=32">
 <!-- Load order: core registry, then each technology pack (its modules, then pack.js), then the core scene and app. -->
-<script defer src="core/registry.js?v=31"></script>
-<script defer src="tech/aci/config.js?v=31"></script><script defer src="tech/aci/model.js?v=31"></script><script defer src="tech/aci/packs.js?v=31"></script><script defer src="tech/aci/topology.js?v=31"></script><script defer src="tech/aci/pack.js?v=31"></script>
-<script defer src="tech/evpn/config.js?v=31"></script><script defer src="tech/evpn/model.js?v=31"></script><script defer src="tech/evpn/packs.js?v=31"></script><script defer src="tech/evpn/topology.js?v=31"></script><script defer src="tech/evpn/pack.js?v=31"></script>
-<script defer src="core/scene.js?v=31"></script><script defer src="core/app.js?v=31"></script>
+<script defer src="core/registry.js?v=32"></script>
+<script defer src="tech/aci/config.js?v=32"></script><script defer src="tech/aci/model.js?v=32"></script><script defer src="tech/aci/packs.js?v=32"></script><script defer src="tech/aci/topology.js?v=32"></script><script defer src="tech/aci/pack.js?v=32"></script>
+<script defer src="tech/evpn/config.js?v=32"></script><script defer src="tech/evpn/model.js?v=32"></script><script defer src="tech/evpn/packs.js?v=32"></script><script defer src="tech/evpn/topology.js?v=32"></script><script defer src="tech/evpn/pack.js?v=32"></script>
+<script defer src="core/scene.js?v=32"></script><script defer src="core/app.js?v=32"></script>
 </head>
 <body>
-<header class="top"><div class="brand"><strong>Packet Walk</strong><span>/</span><span id="tech-name"></span></div><label class="tech-picker" id="tech-picker" hidden><span class="tp-label">Technology</span><select id="tech"></select></label></header>
+<header class="top"><div class="brand"><strong>Packet Walk</strong><span>/</span><span id="tech-name"></span></div><label class="tech-picker" id="tech-picker" hidden><span class="tp-label">Technology</span><select id="tech"></select></label><nav class="top-links" aria-label="Project"><a href="https://github.com/eduardd76/packet-walk/issues/new" target="_blank" rel="noopener">Feedback</a><a href="https://github.com/eduardd76/packet-walk" target="_blank" rel="noopener">GitHub</a></nav></header>
 <main>
 <section class="twin-bar" aria-label="Fabric configuration">
 <h1 id="title"></h1>
@@ -74,6 +81,11 @@
 </div>
 <details id="model-notes"><summary>Model scope</summary><div id="notes"></div></details>
 </main>
+<footer class="site-foot">
+<p><strong>A teaching model, not a device emulator.</strong> Packet Walk explains forwarding decisions on a model you type in or import. It runs no vendor software and never connects to a network. Your configuration is saved only in this browser: use <em>Edit configuration → Export current JSON</em> to keep a copy.</p>
+<p>Found a mistake, or want a scenario? <a href="https://github.com/eduardd76/packet-walk/issues/new" target="_blank" rel="noopener">Report an issue or suggest a scenario</a>. Open source under the <a href="https://github.com/eduardd76/packet-walk/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0 licence</a> · <a href="https://github.com/eduardd76/packet-walk" target="_blank" rel="noopener">GitHub</a> · built by Eduard Dulharu, <a href="https://vexpertai.com" target="_blank" rel="noopener">vExpertAI</a>.</p>
+<p class="fine">Not affiliated with or endorsed by Cisco Systems, Inc. or any other vendor. Cisco, Cisco ACI, APIC and NX-OS are trademarks of Cisco Systems, Inc. and are used only to describe what is modelled.</p>
+</footer>
 <dialog id="mapper" aria-labelledby="mapper-title">
 <div class="panel-top"><h2 id="mapper-title">Map to your lab</h2><button id="close-mapper" aria-label="Close" type="button">✕</button></div>
 <p id="mapper-intro"></p>

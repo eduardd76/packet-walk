@@ -11,7 +11,7 @@
   Core.registerTech({
     id:"aci",
     name:"Cisco ACI",
-    title:"ACI Digital Twin",
+    title:"Cisco ACI Fabric",
     sample:Config.demo,
     validate:Config.validate,
     trace:Lab.trace,
