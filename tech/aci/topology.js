@@ -55,15 +55,17 @@ const AciTopology = (() => {
     for (const a of leaves) if (net.ipNumber(a.address)===null||a.address==="0.0.0.0")
       throw new Error("Leaf "+(a.name||a.id)+" (node "+a.id+") has no TEP address in the paste. topSystem carries it as \"address\".");
     const used=new Set();
+    const sameAs=(a,existing)=>existing.find((s)=>s.name===a.name||(a.address&&s.tep===a.address));
     const idFor=(a,prefix,existing)=>{
-      const same=existing.find((s)=>s.name===a.name||(a.address&&s.tep===a.address));
+      const same=sameAs(a,existing);
       let id=same&&!used.has(same.id)?same.id:prefix+a.id;
       if (used.has(id)) id=next([...used],prefix);
       used.add(id);
       return id;
     };
     const byNode=new Map();
-    const outLeaves=leaves.map((a)=>{ const id=idFor(a,"l",cfg.leaves??[]); byNode.set(a.id,id); return {id,name:a.name||"Leaf "+a.id,tep:a.address}; });
+    const outLeaves=leaves.map((a)=>{ const id=idFor(a,"l",cfg.leaves??[]); byNode.set(a.id,id); const role=sameAs(a,cfg.leaves??[])?.role;
+      return {id,name:a.name||"Leaf "+a.id,tep:a.address,...(role?{role}:{})}; });
     const outSpines=spines.map((a)=>{ const id=idFor(a,"s",cfg.spines??[]); byNode.set(a.id,id); return {id,name:a.name||"Spine "+a.id}; });
     const leafIds=new Set(outLeaves.map(({id})=>id)), spineIds=new Set(outSpines.map(({id})=>id));
     const notes=["Found "+outLeaves.length+(outLeaves.length===1?" leaf":" leaves")+" and "+outSpines.length+(outSpines.length===1?" spine":" spines")+

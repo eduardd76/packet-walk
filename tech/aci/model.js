@@ -6,9 +6,9 @@ const AciLab = (() => {
   const Config = typeof TwinConfig!=="undefined" ? TwinConfig : require("./config.js");
   // Device positions in the 3D scene (core Clos layout). focus = the leaves this trace uses: in a large
   // fabric they stay open chassis in front, and every other leaf is drawn compact behind them.
-  const placement = (cfg,focus) => Core.layout.fabric(cfg.leaves.map(({id})=>id), cfg.spines.map(({id})=>id), focus);
+  const placement = (cfg,focus) => ({...Core.layout.fabric(cfg.leaves.map(({id})=>id), cfg.spines.map(({id})=>id), focus),focus:new Set(focus??[])});
   const leafNode = (leaf,plan) => ({...leaf,type:"Leaf",label:leaf.name,xyz:plan.xyz[leaf.id],
-    ...(plan.compact.has(leaf.id)?{compact:true}:{pipeline:true,standby})});
+    ...(plan.compact.has(leaf.id)?{compact:true}:{pipeline:true,...(plan.focus.has(leaf.id)?{standby}:{})}),...(leaf.role?{tag:leaf.role}:{})});
   // Leaves are drawn as an open chassis with one block per step ("pipeline"); before a leaf receives
   // traffic it shows these placeholder blocks.
   const standby = ["Decap","VRF lookup","EPG / BD","Deliver"];
@@ -403,7 +403,7 @@ const AciLab = (() => {
   const besideFabric=(cfg,plan,leafId)=>{
     const side=plan.xyz[leafId][0]>=0?1:-1;
     const outer=Math.max(...cfg.leaves.filter((l)=>!plan.compact.has(l.id)&&(plan.xyz[l.id][0]>=0?1:-1)===side).map((l)=>side*plan.xyz[l.id][0]));
-    return side*(outer+5.1);
+    return side*(outer+5.6);
   };
   const fwNode=(fw,x,extra={})=>({type:"Firewall",label:fw.name,pipeline:true,size:"slim",accent:"ember",standby:["Rules","Session"],xyz:[x,0,1.2],...extra});
   function fwBadge(d) {

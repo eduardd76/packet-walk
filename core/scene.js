@@ -188,11 +188,12 @@ function createScene(canvas, onSelect) {
         continue;
       }
       // Steps of more than one leg (step.leg): one band per leg, front to back, rows of up to 4 read left to right,
-      // sized so every block stays inside the tray.
+      // in a wider tray so every block keeps room for its label.
       const groups=legs.map((l)=>stages.filter((s)=>(s.leg??0)===l));
       const rows=groups.flatMap((g,gi)=>Array.from({length:Math.ceil(g.length/4)},(_,r)=>({leg:legs[gi],items:g.slice(r*4,r*4+4)})));
       const gap=Math.min(1.16,2.3/rows.length), hd=Math.min(.42,gap*.4), rowZ=(r)=>z+gap*(rows.length-1)/2-r*gap;
-      layout[id]=rows.flatMap((row,r)=>row.items.map((stage,c)=>place(stage,[x+(c-1.5)*1.18,y+.19,rowZ(r)],.55,hd)));
+      sizes[id]={hw:3.3,hd:1.35};
+      layout[id]=rows.flatMap((row,r)=>row.items.map((stage,c)=>place(stage,[x+(c-1.5)*1.5,y+.19,rowZ(r)],.68,hd)));
       bands[id]=groups.map((g,gi)=>{
         const mine=rows.map((row,r)=>row.leg===legs[gi]?rowZ(r):null).filter((v)=>v!==null);
         return {leg:legs[gi],z:(Math.max(...mine)+Math.min(...mine))/2,hd:(Math.max(...mine)-Math.min(...mine))/2+gap*.48};
@@ -501,6 +502,8 @@ function createScene(canvas, onSelect) {
       const [x,y,z]=node.xyz;
       if (node.pipeline) {
         const {hw,hd}=sizes[id];
+        // node.tag: a short role under the name (e.g. "service").
+        if (node.tag) put(node.tag.toUpperCase(),[x,y-.22,z+hd+.42],"#8fb7c9",small?7:9,3,{optional:true,maxWidth:scale*hw*1.6});
         put(node.label,[x,y+.02,z+hd+.16],current.at===id?mint:accents[node.accent]?.label??"#e3faf4",tagSize,current.at===id?1:2,{maxWidth:scale*hw*1.87});
         // step.badge {text, tone: permit|deny|rewrite}: a verdict pinned above the device once the packet has reached that step.
         const tones={permit:mint,deny:red,rewrite:"#f0b48c"};
