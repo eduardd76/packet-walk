@@ -36,13 +36,14 @@ const SdwanLab = (() => {
   function decide(cfg,edgeId,vpnId,srcIp,dstIp,flow) {
     const dp=cfg.dataPolicy;
     if (!dp) return {applies:false,permits:true,text:"No centralized data policy is configured."};
-    if (!dp.sites.includes(edgeId)||!dp.vpns.includes(vpnId))
-      return {applies:false,permits:true,text:dp.name+" is not applied here: "+(dp.sites.includes(edgeId)?"this VPN is not in its VPN list.":"this site is not in its site list.")};
+    const siteListed=dp.sites.includes(edgeId);
+    if (!siteListed) return {applies:false,permits:true,siteListed,text:"vSmart sends "+dp.name+" only to the edges in its site-list, and "+(cfg.edges.find((e)=>e.id===edgeId)?.name??edgeId)+" is not one of them: no data policy runs here."};
+    if (!dp.vpns.includes(vpnId)) return {applies:false,permits:true,siteListed,text:"This edge has "+dp.name+", but its vpn-list does not include this VPN, so the packet is not matched."};
     const inLan=(id,ip)=>{const lan=cfg.lans.find((l)=>l.id===id);return inPrefix(parsePrefix(lan.prefix),ipNumber(ip));};
     const icmp=flow.protocol==="ICMP";
     const seq=dp.sequences.find(({match:m={}})=>(m.srcLan===undefined||inLan(m.srcLan,srcIp))&&(m.dstLan===undefined||inLan(m.dstLan,dstIp))&&
       (m.protocol===undefined||m.protocol==="any"||m.protocol===flow.protocol)&&(m.dstPort===undefined||!icmp&&flow.dstPort===m.dstPort));
-    const action=seq?seq.action:dp.defaultAction;
+    const action=seq?seq.action:dp.defaultAction??"drop";
     return {applies:true,permits:action==="accept",seq,action,
       text:seq?"Sequence "+seq.seq+" ("+(seq.name??"unnamed")+") matches: "+action+".":"No sequence matches, so the default action applies: "+action+"."};
   }
@@ -61,33 +62,41 @@ const SdwanLab = (() => {
 
   // ---- One CLI command per step (IOS XE SD-WAN), filled from the trace ----
   function checkFor(s,c) {
-    const on=c.nodes[s.at]?.type==="Edge"?c.nodes[s.at].label:c.srcEdge.name;
-    const ck=(cmd,why,approx=false)=>({on,cmd,why,approx});
-    const vrf=c.vpn.vpn;
+    const here=c.nodes[s.at]?.type==="Edge"?c.nodes[s.at].label:c.srcEdge.name;
+    const ck=(cmd,why,approx=false,on=here)=>({on,cmd,why,approx});
+    const vrf=c.vpn.vpn, proto={TCP:6,UDP:17,ICMP:1}[c.protocol];
     switch (s.id) {
       case "ingress": return ck("show running-config interface "+c.srcLan.interface,"vrf forwarding "+vrf+": the interface is in service VPN "+vrf+". show ip vrf interfaces lists every interface per VRF.");
+      case "policy": {
+        const d=c.decision, dp=c.dataPolicy;
+        if (!dp) return ck("show sdwan policy from-vsmart","No data-policy in the output: none is configured.",true);
+        if (!d.applies) return ck("show sdwan policy from-vsmart",d.siteListed?dp.name+" is listed, but its vpn-list holds only VPN "+c.policyVpns+".":
+          "No data-policy "+dp.name+" in the output (it may be empty): vSmart pushes a centralized policy only to sites in its site-list.",true);
+        const path="show sdwan policy service-path vpn "+vrf+" interface "+c.srcLan.interface+" source-ip "+c.srcIp+" dest-ip "+c.dstIp+" protocol "+proto+
+          (c.protocol==="ICMP"?"":" dest-port "+c.dstPort);
+        return ck(path,(d.permits?"Next Hop: "+(c.local?"the local LAN interface":c.tunnel?"IPsec, with local color "+c.tunnel.local.color+", remote color "+c.tunnel.remote.color+" and remote system IP "+c.dstEdge.systemIp:"none (no usable path)")+
+          ": the policy lets the packet through to normal routing.":"Next Hop: Blackhole: the policy drops it.")+
+          (d.seq?.count?" The match also increments counter "+d.seq.count+" (show sdwan policy data-policy-filter).":"")+
+          " vManage may prefix the policy name with its list names in the output.",true);
+      }
       case "lookup":
-        if (c.withdrawn) return ck("show sdwan omp routes vpn "+vrf+" "+c.withdrawn.lan.prefix,"Empty: "+c.dstEdge.name+" is down, so vSmart withdrew its routes.");
+        if (c.stale) return ck("show sdwan omp routes vpn "+vrf+" "+c.stale.lan.prefix,"The paths via "+c.dstEdge.systemIp+" are no longer C,I,R: their TLOCs are unreachable (BFD down). With OMP graceful restart they may stay listed as stale for a while.",true);
         if (!c.route) return ck("show ip route vrf "+vrf+" "+c.dstIp,"% Subnet not in table: VPN "+vrf+" has no route to "+c.dstIp+". Other VPNs are separate tables.");
-        if (c.route.local) return ck("show ip route vrf "+vrf+" "+c.dstIp,"Directly connected via "+c.route.lan.interface+".");
-        return ck("show sdwan omp routes vpn "+vrf+" "+c.route.lan.prefix,"One path per remote TLOC of "+c.dstEdge.name+" (TLOC IP "+c.dstEdge.systemIp+", color, ipsec), status C,I,R: chosen, installed, resolved.");
-      case "policy":
-        if (!c.decision.applies) return ck("show sdwan policy from-vsmart","Lists the policy this edge received from vSmart. "+c.decision.text,true);
-        if (c.decision.seq?.count) return ck("show sdwan policy data-policy-filter","Counter "+c.decision.seq.count+" of "+c.dataPolicy.name+" goes up with each "+(c.decision.action==="drop"?"dropped":"accepted")+" packet (sequence "+c.decision.seq.seq+" has action count "+c.decision.seq.count+").",true);
-        return ck("show sdwan policy from-vsmart",c.decision.seq?"data-policy "+c.dataPolicy.name+", sequence "+c.decision.seq.seq+" with action "+c.decision.action+
-          ". It has no count action, so show sdwan policy data-policy-filter shows no counter for it: add count <name> to the sequence to see one.":
-          "data-policy "+c.dataPolicy.name+", vpn-list with VPN "+vrf+", its sequences and default-action "+c.decision.action+".");
-      case "encap": return ck("show sdwan bfd sessions","A session to system IP "+c.dstEdge.systemIp+" with source color "+c.tunnel.local.color+" and remote color "+c.tunnel.remote.color+", state up.");
-      case "transit": return ck("show sdwan omp tlocs","The TLOC "+c.dstEdge.systemIp+" / "+c.tunnel.remote.color+" / ipsec with public IP "+c.tunnel.remote.ip+". The transport itself only routes the outer IP header.",true);
-      case "decap": return ck("show sdwan ipsec inbound-connections","An inbound SA from "+c.tunnel.local.ip+" ("+c.srcEdge.systemIp+", "+c.tunnel.local.color+") to "+c.tunnel.remote.ip+".");
-      case "egress-lookup": return ck("show ip route vrf "+vrf+" "+c.dstIp,"Directly connected via "+c.route.lan.interface+".");
-      case "deliver": return ck("show interfaces "+c.route.lan.interface+" | include output","Output counters go up as packets leave toward "+c.dstLabel+".");
+        if (c.route.local) return ck("show ip route vrf "+vrf+" "+c.dstIp,"Directly connected, via "+c.route.lan.interface+".");
+        if (!c.tunnel) return ck("show sdwan omp routes vpn "+vrf+" "+c.route.lan.prefix,"The route is received from "+c.dstEdge.systemIp+", but no tunnel reaches its TLOC, so it is not installed: show ip route vrf "+vrf+" has no entry. show sdwan bfd sessions shows why.",true);
+        return ck("show sdwan omp routes vpn "+vrf+" "+c.route.lan.prefix,"One path per TLOC of "+c.dstEdge.systemIp+", ENCAP ipsec, LABEL "+c.label+": the "+c.bestColors+" path"+(c.bestCount>1?"s show":" shows")+" C,I,R (chosen, installed, resolved)"+
+          (c.otherColors?"; "+c.otherColors+" shows R only (resolved, not installed)":"")+". show ip route vrf "+vrf+" "+c.dstIp+" shows Known via \"omp\", distance 251, next hop "+c.dstEdge.systemIp+".");
+      case "encap": return ck("show sdwan bfd sessions | include "+c.dstEdge.systemIp,"SYSTEM IP "+c.dstEdge.systemIp+", STATE up, SOURCE TLOC COLOR "+c.tunnel.local.color+", REMOTE TLOC COLOR "+c.tunnel.remote.color+", DST PUBLIC IP "+c.tunnel.remote.ip+", ENCAP ipsec.");
+      case "transit": return ck("show sdwan omp tlocs","The TLOC "+c.dstEdge.systemIp+" / "+c.tunnel.remote.color+" / ipsec with public-ip "+c.tunnel.remote.ip+". The transport itself only routes the outer IP/UDP header.",true);
+      case "decap": return ck("show sdwan ipsec inbound-connections","SOURCE IP "+c.tunnel.local.ip+" (remote TLOC "+c.srcEdge.systemIp+" "+c.tunnel.local.color+") to DEST IP "+c.tunnel.remote.ip+" (local TLOC "+c.tunnel.remote.color+").");
+      case "egress-lookup": return ck("show ip route vrf "+vrf+" "+c.dstIp,"Directly connected, via "+c.route.lan.interface+".");
+      case "deliver": return ck("show interfaces "+c.route.lan.interface+" | include packets output","The packets output counter goes up as packets leave toward "+c.dstLabel+".");
       case "stop":
+        if (c.srcDown) return ck("show sdwan bfd sessions","On a peer: the sessions to "+c.srcEdge.systemIp+" are in state down. On vSmart, show omp peers no longer lists "+c.srcEdge.systemIp+" as up.",true,c.dstEdge.name);
         if (c.noHost) return ck("show ip arp vrf "+vrf+" "+c.dstIp,"Incomplete or no entry: nothing at "+c.dstIp+" answers ARP on "+c.route.lan.interface+".");
-        if (c.withdrawn) return ck("show sdwan omp routes vpn "+vrf+" "+c.withdrawn.lan.prefix,"Empty: the route was withdrawn when "+c.dstEdge.name+" went down. show sdwan bfd sessions lists no session to "+c.dstEdge.systemIp+".");
-        if (c.edgeDown) return ck("show sdwan control connections","The edge that is down has no control connections to vSmart; its OMP routes and TLOCs are withdrawn.",true);
+        if (c.stale) return ck("show sdwan bfd sessions","The sessions to "+c.dstEdge.systemIp+" are in state down: no usable path to its TLOCs.");
         if (!c.route) return ck("show ip route vrf "+vrf+" "+c.dstIp,"% Subnet not in table: VPN "+vrf+" has no route to "+c.dstIp+".");
-        return ck("show sdwan bfd sessions","No session to "+c.dstEdge.systemIp+": check the colors on both sides with show sdwan omp tlocs.");
+        return ck("show sdwan bfd sessions","No session to "+c.dstEdge.systemIp+": compare the colors on both sides with show sdwan omp tlocs.");
       default: return null;
     }
   }
@@ -99,19 +108,20 @@ const SdwanLab = (() => {
     const srcLan=index.lans.get(src.lan), vpn=index.vpns.get(srcLan.vpn), srcEdge=index.edges.get(srcLan.edge);
     const dstIp=dstEp.ip, intended=index.lans.get(dstEp.lan);
     const route=routeLookup(cfg,index,srcEdge.id,vpn.id,dstIp,down);
-    // The route a down edge would have provided: withdrawn, so the lookup misses.
-    const withdrawn=!route&&srcEdge.id!==down?routeLookup(cfg,index,srcEdge.id,vpn.id,dstIp):null;
+    // A route via an edge that is down: BFD to its TLOCs times out, so its OMP paths cannot be used.
+    const stale=!route&&srcEdge.id!==down?routeLookup(cfg,index,srcEdge.id,vpn.id,dstIp):null;
     // The host the route really leads to: the destination, or whatever sits at that IP in the matched lan.
     const host=route&&cfg.endpoints.find((ep)=>ep.lan===route.lan.id&&ep.ip===dstIp);
     const dstLabel=host?host.name:dstIp+" (no host)";
-    const dstEdge=index.edges.get((route??withdrawn)?.lan.edge??intended.edge);
+    const dstEdge=index.edges.get((route??stale)?.lan.edge??intended.edge);
     const local=Boolean(route?.local);
-    const srcDown=srcEdge.id===down, dstDown=!local&&dstEdge.id===down;
-    const decision=route&&!local&&!srcDown?decide(cfg,srcEdge.id,vpn.id,src.ip,dstIp,{protocol,dstPort}):{applies:false,permits:true};
+    const srcDown=srcEdge.id===down;
+    // Centralized data policy runs on ingress, before the forwarding decision (its actions can override routing).
+    const decision=srcDown?{applies:false,permits:true}:decide(cfg,srcEdge.id,vpn.id,src.ip,dstIp,{protocol,dstPort});
     const {all,best}=route&&!local?tunnels(cfg,index,srcEdge.id,dstEdge.id,down):{all:[],best:[]};
     const pick=best[0], tunnel=pick&&{local:{...pick.local,color:colorOf(cfg,pick.local.transport).color},remote:{...pick.remote,color:colorOf(cfg,pick.remote.transport).color}};
     const noHost=Boolean(route)&&!host;
-    const outcome=srcDown||!route?"unreachable":!decision.permits?"deny":(local||tunnel)&&!noHost?"deliver":"unreachable";
+    const outcome=srcDown?"unreachable":!decision.permits?"deny":!route?"unreachable":(local||tunnel)&&!noHost?"deliver":"unreachable";
     const crosses=Boolean(tunnel)&&decision.permits&&!local&&!srcDown;
 
     // ---- Nodes and links ----
@@ -124,9 +134,9 @@ const SdwanLab = (() => {
     const ctl=cfg.controllers[0];
     nodes[ctl.id]={type:"Controller",label:ctl.name,xyz:[0,Math.max(...spineXyz.map((p)=>p[1]))+1.6,Math.min(...spineXyz.map((p)=>p[2]))-2.4]};
     const port=(lan)=>lan.interface+" · VPN "+index.vpns.get(lan.vpn).vpn;
-    const appLan=(route??withdrawn)?.lan??intended;
+    const appLan=(route??stale)?.lan??intended;
     nodes.web={type:"Endpoint",label:src.name,port:port(srcLan),xyz:[xyz[srcEdge.id][0]+(local?-1.5:0),0,3.5]};
-    nodes.app={type:"Endpoint",label:route?dstLabel:withdrawn?dstEp.name+" (no route)":dstEp.name,port:port(appLan),xyz:[xyz[dstEdge.id][0]+(local?1.5:0),0,3.5]};
+    nodes.app={type:"Endpoint",label:route?dstLabel:dstEp.name,port:port(appLan),xyz:[xyz[dstEdge.id][0]+(local?1.5:0),0,3.5]};
     const links=[["web",srcEdge.id],["app",dstEdge.id],...cfg.tlocs.map((t)=>[t.edge,t.transport]),
       ...cfg.edges.filter((e)=>!plan.compact.has(e.id)&&e.id!==down).map((e)=>[e.id,ctl.id,{kind:"control"}])];
 
@@ -135,11 +145,16 @@ const SdwanLab = (() => {
     const add=(at,id,label,title,detail,facts)=>steps.push({id,label,title,at,detail,facts});
     const inStep=(...a)=>add(srcEdge.id,...a), outStep=(...a)=>add(dstEdge.id,...a);
     const vpnText=vpn.vpn+" ("+vpn.name+")";
-    const tlocText=(t)=>index.edges.get(t.edge).systemIp+" · "+colorOf(cfg,t.transport).color+" · ipsec · pref "+(t.preference??0)+(t.transport===down?" (down)":"");
+    const colorName=(t)=>colorOf(cfg,t.transport).color;
+    const tlocText=(t)=>index.edges.get(t.edge).systemIp+" · "+colorName(t)+" · ipsec · pref "+(t.preference??0)+(t.transport===down?" (down)":"");
     const label=1002+cfg.vpns.indexOf(vpn);
-    const pairText=({local:l,remote:r})=>colorOf(cfg,l.transport).color+" → "+colorOf(cfg,r.transport).color;
+    const pairText=({local:l,remote:r})=>colorName(l)+" → "+colorName(r);
+    const bestRemote=[...new Set(best.map(({remote})=>remote))];
+    const others=index.tlocsOf.get(dstEdge.id).filter((t)=>!bestRemote.includes(t));
     const result=(extra)=>{
-      const ctx={nodes,vpn,srcLan,srcEdge,dstEdge,route,withdrawn,noHost,dstIp,dstLabel,decision,dataPolicy:cfg.dataPolicy,tunnel,edgeDown:srcDown||dstDown};
+      const ctx={nodes,vpn,srcLan,srcEdge,dstEdge,route,stale,noHost,srcDown,local,dstIp,srcIp:src.ip,protocol,dstPort,dstLabel,decision,dataPolicy:cfg.dataPolicy,tunnel,label,
+        policyVpns:(cfg.dataPolicy?.vpns??[]).map((id)=>index.vpns.get(id).vpn).join(", "),
+        bestColors:bestRemote.map(colorName).join(" and "),bestCount:bestRemote.length,otherColors:others.map(colorName).join(" and ")};
       for (const s of steps) s.check=checkFor(s,ctx);
       return {nodes,links,steps,outcome,spine:crosses&&steps.some((st)=>st.id==="transit")?tunnel.local.transport:undefined,unavailableSpine,local,protocol,dstPort,srcPort,
         source:src,destination:dstEp,host:route?dstLabel:dstEp.name,vpn:vpn.vpn,...extra};
@@ -147,19 +162,31 @@ const SdwanLab = (() => {
 
     inStep("ingress","Service side","Put the packet in its service VPN",
       src.name+" ("+src.ip+") sends a packet to "+dstIp+". It arrives on "+srcEdge.name+" "+srcLan.interface+", a service-side (LAN) interface in VPN "+vpn.vpn+
-      ". On IOS XE a service VPN is a VRF (vrf definition "+vpn.vpn+"), and the interface's VRF decides which routing table the packet uses. Unlike ACI's EPGs, the VPN is the only identity the packet gets here.",
+      ". On IOS XE a service VPN is a VRF (vrf definition "+vpn.vpn+"), and the interface's VRF decides which routing table the packet uses. In this model the VPN is the packet's only identity (no SGT tags, unlike ACI's EPGs).",
       [["Interface",port(srcLan)],["VPN",vpnText],["Source",src.ip]]);
     if (srcDown) {
-      inStep("stop","Edge down",srcEdge.name+" is unavailable",srcEdge.name+" is down, so nothing at this site is forwarded. Its OMP routes and TLOCs are withdrawn from vSmart, and every other edge removes them.",[["Edge",srcEdge.name+" · down"]]);
+      inStep("stop","Edge down",srcEdge.name+" is unavailable",srcEdge.name+" is down, so nothing at this site is forwarded. The other edges notice in the data plane first: their BFD sessions to its TLOCs time out (about 7 seconds with the default hello 1 s × multiplier 7), and they stop using its OMP paths.",[["Edge",srcEdge.name+" · down"]]);
       return result({stopText:srcEdge.name+" is down"});
     }
-    if (withdrawn) {
+    const dp=cfg.dataPolicy;
+    const defaultNote=dp&&dp.defaultAction===undefined?" No default-action is set, and an unset default-action is drop.":
+      decision.applies&&!decision.seq?" (The sample sets default-action accept explicitly; left unset it is drop, a classic outage.)":"";
+    inStep("policy","Data policy",decision.applies?"Centralized data policy "+dp.name:"Data policy: none on this edge",
+      (decision.applies?dp.name+" was pushed by vSmart and applies from-service on "+srcEdge.name+" for VPN "+vpn.vpn+": it sees every packet that enters from the LAN, before the forwarding decision, "+
+        "because its actions (set tloc, set vpn, next-hop) can override routing. Sequences are checked in order and the first match wins. ":"")+decision.text+defaultNote+
+      (decision.permits?(decision.applies?" The policy is stateless and per direction: the reply is not matched by this rule.":""):" The packet is dropped before any route lookup or tunnel."),
+      [["Data policy",!dp?"None configured":decision.applies?dp.name+" · from-service":decision.siteListed?dp.name+" · VPN "+vpn.vpn+" not in its vpn-list":"None on "+srcEdge.name+" (not in the site-list)"],
+        ["Matched",!decision.applies?"—":decision.seq?"seq "+decision.seq.seq+" · "+(decision.seq.name??"unnamed"):"No sequence → default action"],
+        ["Action",decision.applies?decision.action:"— (normal routing)"],...(decision.seq?.count?[["Counter",decision.seq.count]]:[])]);
+    if (!decision.permits) return result();
+    if (stale) {
       inStep("lookup","VPN lookup","Look up "+dstIp+" in VPN "+vpn.vpn,
-        dstEdge.name+" is down. It lost its control connections, so vSmart withdrew its OMP routes, including "+withdrawn.lan.prefix+", and its TLOCs. The VPN "+vpn.vpn+" table on "+srcEdge.name+" has no route for "+dstIp+" any more.",
-        [["VPN",vpnText],["Destination",dstIp],["Route","None (withdrawn: "+dstEdge.name+" is down)"],["Learned via","—"]]);
-      inStep("stop","No route","Dropped: the route was withdrawn",
-        srcEdge.name+" drops the packet: there is no route in VPN "+vpn.vpn+" for "+dstIp+". No data policy is evaluated and no tunnel is tried. When "+dstEdge.name+" comes back, it re-advertises "+withdrawn.lan.prefix+" over OMP.",
-        [["VPN",vpnText],["Result","No route → drop"]]);
+        dstEdge.name+" is down. "+srcEdge.name+"'s BFD sessions to its TLOCs time out (about 7 seconds with the defaults), so every OMP path to "+stale.lan.prefix+
+        " becomes unusable and is removed from VRF "+vpn.vpn+". The control-plane withdrawal comes later: with OMP graceful restart (on by default, 12 hours) vSmart may keep the routes as stale until the edge's OMP session times out.",
+        [["VPN",vpnText],["Destination",dstIp],["Route","None usable (paths via "+dstEdge.name+": BFD down)"],["Learned via","—"]]);
+      inStep("stop","No route","Dropped: no usable path to "+dstEdge.name,
+        srcEdge.name+" drops the packet: VPN "+vpn.vpn+" has no usable route for "+dstIp+". When "+dstEdge.name+" comes back, BFD comes up again and its paths are used again.",
+        [["VPN",vpnText],["Result","No usable path → drop"]]);
       return result({stopText:dstEdge.name+" is down"});
     }
     if (!route) {
@@ -168,7 +195,7 @@ const SdwanLab = (() => {
         [["VPN",vpnText],["Destination",dstIp],["Route","None"],["Learned via","—"]]);
       inStep("stop","No route","Dropped: no route in VPN "+vpn.vpn,
         srcEdge.name+" has no route in VPN "+vpn.vpn+" for "+dstIp+", so the packet is dropped. "+dstEp.name+" is in VPN "+index.vpns.get(intended.vpn).vpn+
-        " ("+intended.prefix+"): that is the segmentation SD-WAN gives you. To let them talk you would leak routes between VPNs with a control policy, or route through a firewall.",
+        " ("+intended.prefix+"): that is the segmentation SD-WAN gives you. To let them talk you would leak routes between VPNs (for example with a control policy) or route through a firewall.",
         [["VPN",vpnText],["Result","No route → drop"]]);
       return result({stopText:"No route in VPN "+vpn.vpn});
     }
@@ -185,52 +212,44 @@ const SdwanLab = (() => {
     };
     if (local) {
       inStep("lookup","VPN lookup","Look up "+dstIp+" in VPN "+vpn.vpn,
-        dstIp+" is inside "+route.lan.prefix+", directly connected on "+route.lan.interface+" of this edge. The packet is routed locally and never enters the overlay: no data policy, no tunnel.",
+        dstIp+" is inside "+route.lan.prefix+", directly connected on "+route.lan.interface+" of this edge. The packet is routed locally and never enters the overlay: no tunnel.",
         [["VPN",vpnText],["Destination",dstIp],["Route",route.lan.prefix],["Learned via","Connected"],["Interface",route.lan.interface]]);
       return finish(inStep);
     }
-    const nextHops=index.tlocsOf.get(dstEdge.id).map(tlocText);
     inStep("lookup","VPN lookup","OMP route: "+route.lan.prefix,
-      dstIp+" matches "+route.lan.prefix+" in VPN "+vpn.vpn+", an OMP route. "+dstEdge.name+" advertised it to vSmart, and vSmart reflected it to this edge. "+
-      "Its next hops are not IP addresses but TLOCs: the remote edge's system IP, a color, and the encapsulation. One path per TLOC.",
-      [["VPN",vpnText],["Destination",dstIp],["Route",route.lan.prefix],["Learned via","OMP"],["Next hops",nextHops.join(", ")],["Originator",dstEdge.name+" · system IP "+dstEdge.systemIp]]);
-    const dp=cfg.dataPolicy;
-    inStep("policy","Data policy",decision.applies?"Centralized data policy "+dp.name:"Data policy: not applied",
-      (decision.applies?dp.name+" was pushed by vSmart and applies from-service on "+srcEdge.name+" for VPN "+vpn.vpn+". Its sequences are checked in order and the first match wins. ":"")+decision.text+
-      (decision.permits?"":" The packet is dropped before it reaches a tunnel."),
-      [["Data policy",!dp?"None configured":decision.applies?dp.name+" · from-service":dp.name+" · not applied on "+srcEdge.name],
-        ["Matched",!decision.applies?"Not evaluated":decision.seq?"seq "+decision.seq.seq+" · "+(decision.seq.name??"unnamed"):"No sequence → default action"],
-        ["Action",decision.applies?decision.action:"forward"],...(decision.seq?.count?[["Counter",decision.seq.count]]:[])]);
-    if (!decision.permits) return result();
+      dstIp+" matches "+route.lan.prefix+" in VPN "+vpn.vpn+", an OMP route. "+dstEdge.name+" advertised it to vSmart with its VPN label "+label+", and vSmart reflected it to this edge. "+
+      "Its next hops are not IP addresses but TLOCs: the remote edge's system IP, a color, and the encapsulation. There is one path per TLOC; the routing table installs only the best ones (OMP, distance 251).",
+      [["VPN",vpnText],["Destination",dstIp],["Route",route.lan.prefix],["Learned via","OMP"],["Next hops",index.tlocsOf.get(dstEdge.id).map(tlocText).join(", ")],
+        ["Label",label+" (advertised by "+dstEdge.name+")"],["Originator",dstEdge.name+" · system IP "+dstEdge.systemIp]]);
     if (!tunnel) {
-      const colors=(edge)=>index.tlocsOf.get(edge).map((t)=>colorOf(cfg,t.transport).color+(t.transport===down?" (down)":"")).join(", ");
+      const colors=(edge)=>index.tlocsOf.get(edge).map((t)=>colorName(t)+(t.transport===down?" (down)":"")).join(", ");
       const restricted=cfg.transports.filter((t)=>t.restrict).map((t)=>t.color);
-      const why=dstDown?dstEdge.name+" is down: its TLOCs and OMP routes are withdrawn, so the route above disappears in a real network.":
+      inStep("stop","No tunnel","Unreachable: no tunnel to "+dstEdge.name,
         "No TLOC pair can form a BFD session. "+srcEdge.name+" has "+colors(srcEdge.id)+"; "+dstEdge.name+" has "+colors(dstEdge.id)+". "+
-        (restricted.length?"Color "+restricted.join(", ")+" is restrict: it builds tunnels only to the same color. ":"")+"Without a tunnel the OMP route cannot be resolved.";
-      inStep("stop","No tunnel","Unreachable: no tunnel to "+dstEdge.name,why,[["Remote edge",dstEdge.name],["Result","No BFD session → unreachable"]]);
-      return result({stopText:dstDown?dstEdge.name+" is down":"No tunnel to "+dstEdge.name});
+        (restricted.length?"Color "+restricted.join(", ")+" is restrict: it builds tunnels only to the same color. ":"")+"Without a tunnel the OMP route cannot be resolved and is not installed.",
+        [["Remote edge",dstEdge.name],["Result","No BFD session → unreachable"]]);
+      return result({stopText:"No tunnel to "+dstEdge.name});
     }
     const qualifying=best.map(pairText).join(", ")+(best.length>1?" (ECMP: per-flow hash)":"");
     inStep("encap","IPsec","Encrypt into the "+pairText(pick)+" tunnel",
       "The edge resolves the OMP route over the tunnels it has to "+dstEdge.name+". "+
       (all.length>best.length?"The remote TLOC with the highest preference wins ("+(pick.remote.preference??0)+"). ":"")+
       (best.length>1?"Several tunnels qualify with equal preference: a real edge load-shares flows across them; the twin shows the first. ":"")+
-      "The packet is encrypted with IPsec (ESP), carries the VPN label "+label+" so the remote edge knows the VPN, and gets an outer IP header from TLOC "+tunnel.local.ip+" to TLOC "+tunnel.remote.ip+".",
+      "The packet gets the label "+label+" that "+dstEdge.name+" advertised with the route, is encrypted with IPsec (ESP), and gets an outer IP and UDP header (port 12346 by default) from TLOC "+tunnel.local.ip+" to TLOC "+tunnel.remote.ip+". "+
+      "There is no IKE between edges by default: vSmart distributes each TLOC's keys in OMP.",
       [["Tunnel",pairText(pick)],["Outer source",tunnel.local.ip],["Outer destination",tunnel.remote.ip],["BFD session","Up"],
-        ["Qualifying tunnels",qualifying],["Encapsulation","IPsec (ESP)"],["VPN label",String(label)]]);
+        ["Qualifying tunnels",qualifying],["Encapsulation","IPsec (ESP) over UDP 12346 (default base port)"],["VPN label",label+" (illustrative)"]]);
     add(tunnel.local.transport,"transit","Transport","Cross the "+colorOf(cfg,tunnel.local.transport).name+" transport",
-      "The "+colorOf(cfg,tunnel.local.transport).name+" network routes only the outer header, "+tunnel.local.ip+" → "+tunnel.remote.ip+". It never sees VPN "+vpn.vpn+" or the inner addresses.",
-      [["Outer",tunnel.local.ip+" → "+tunnel.remote.ip],["Color",tunnel.local.color]]);
+      "The "+colorOf(cfg,tunnel.local.transport).name+" network routes only the outer IP/UDP header, "+tunnel.local.ip+" → "+tunnel.remote.ip+". It never sees VPN "+vpn.vpn+" or the inner addresses.",
+      [["Outer",tunnel.local.ip+" → "+tunnel.remote.ip+" · UDP"],["Color",tunnel.local.color]]);
     outStep("decap","Decap","Decrypt and read the VPN label",
-      dstEdge.name+" decrypts the packet with the IPsec SA for "+tunnel.local.ip+". The VPN label "+label+" maps to VPN "+vpn.vpn+", so the inner packet is looked up in that VPN's table.",
-      [["Decrypted","IPsec SA from "+tunnel.local.ip],["VPN label",label+" → VPN "+vpn.vpn]]);
+      dstEdge.name+" decrypts the packet with the inbound SA of its local TLOC ("+tunnel.remote.color+") and identifies the sender as "+srcEdge.systemIp+" / "+tunnel.local.color+". The VPN label "+label+" is the one it advertised for VPN "+vpn.vpn+", so the inner packet is looked up in that VPN's table.",
+      [["Decrypted","Inbound SA, from "+tunnel.local.ip],["VPN label",label+" → VPN "+vpn.vpn+" (illustrative)"]]);
     outStep("egress-lookup","VPN lookup","Look up "+dstIp+" in VPN "+vpn.vpn,
       dstIp+" is inside "+route.lan.prefix+", directly connected on "+route.lan.interface+".",
       [["Route",route.lan.prefix+" · connected"],["Interface",route.lan.interface]]);
     return finish(outStep);
   }
-
   return {trace,routeLookup,decide,tunnels,checkFor};
 })();
 

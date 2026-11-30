@@ -148,15 +148,16 @@ Pick **Cisco SD-WAN** in the header (or open `?tech=sdwan`). The sample is overl
 
 | Source → destination | Input | Expected result in the sample |
 | --- | --- | --- |
-| PC-1 → App-1 | TCP/443 | OMP route 10.100.10.0/24 → DC TLOCs; mpls → mpls wins on preference; IPsec 172.16.201.1 → 172.16.100.1; delivered |
+| PC-1 → App-1 | TCP/443 | Data policy (no match, default accept), then OMP route 10.100.10.0/24 → DC TLOCs; mpls → mpls wins on preference; IPsec over UDP 172.16.201.1 → 172.16.100.1; delivered |
 | App-1 → PC-1 | TCP 443 → 51000 | Return path; the DC is not in the policy's site list, so no data policy applies |
-| PC-1 → PC-2 | TCP/443 | Same edge: connected route, never enters the overlay |
+| PC-1 → PC-2 | TCP/443 | Same edge: the data policy still runs (from-service, no match), then a connected route; never enters the overlay |
 | POS-1 → App-1 | TCP/443 | Unreachable: no route in VPN 20 for 10.100.10.10 (segmentation) |
 | POS-1 → Pay-1 | TCP/443 | Delivered inside VPN 20 |
-| PC-1 → App-1 | TCP/22 | Dropped on Branch-1 by DP-BRANCH sequence 10 |
+| PC-1 → App-1 | TCP/22 | Dropped on Branch-1 by DP-BRANCH sequence 10, before the route lookup; counter ssh-drop |
 | PC-1 → App-1 | TCP/443, MPLS unavailable | biz-internet → biz-internet |
 | PC-4 → App-1 | TCP/443 | Branch-3 has only biz-internet; delivered over the Internet |
 | PC-3 → PC-4 | TCP/443 | Unreachable: mpls is restrict, Branch-2 and Branch-3 share no color, so no BFD session forms |
+| PC-1 → App-1 | TCP/443, DC-Edge-1 unavailable | BFD to the DC's TLOCs times out, its OMP paths are unusable: dropped on Branch-1 |
 
 With equal TLOC preference a real edge load-shares across the tunnels; the twin draws the first and lists all of them. The pack's **Model scope** panel lists what is not modelled (Application-Aware Routing, control policy, DIA, and more).
 

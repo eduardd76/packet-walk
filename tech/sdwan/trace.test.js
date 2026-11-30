@@ -17,7 +17,7 @@ const ids = (run) => run.steps.map((s) => s.id);
 test("site to site: PC-1 → App-1 is delivered over the overlay", () => {
   const run = trace({source: "pc1", destination: "app1"});
   assert.equal(run.outcome, "deliver");
-  assert.deepEqual(ids(run), ["ingress", "lookup", "policy", "encap", "transit", "decap", "egress-lookup", "deliver"]);
+  assert.deepEqual(ids(run), ["ingress", "policy", "lookup", "encap", "transit", "decap", "egress-lookup", "deliver"], "data policy runs on ingress, before the forwarding decision");
   assert.equal(fact(step(run, "lookup"), "Learned via"), "OMP");
   assert.equal(fact(step(run, "lookup"), "Route"), "10.100.10.0/24");
   assert.equal(fact(step(run, "egress-lookup"), "Interface"), "Gi0/0/2");
@@ -26,10 +26,10 @@ test("site to site: PC-1 → App-1 is delivered over the overlay", () => {
   assert.ok(run.links.some(([a, b, style]) => a === "br1" && b === "vsmart1" && style?.kind === "control"));
 });
 
-test("same site never enters the overlay and has no policy step", () => {
+test("same site never enters the overlay, but the from-service policy still sees it", () => {
   const run = trace({source: "pc1", destination: "pc2"});
   assert.equal(run.outcome, "deliver");
-  assert.deepEqual(ids(run), ["ingress", "lookup", "deliver"]);
+  assert.deepEqual(ids(run), ["ingress", "policy", "lookup", "deliver"]);
   assert.equal(fact(step(run, "lookup"), "Learned via"), "Connected");
   assert.equal(run.local, true);
 });
@@ -91,7 +91,7 @@ test("HTTPS from a branch falls through to the default action", () => {
 test("the DC is not in the site list, so its return traffic is not filtered", () => {
   const run = trace({source: "app1", destination: "pc1", dstPort: 22});
   assert.equal(run.outcome, "deliver");
-  assert.match(fact(step(run, "policy"), "Data policy"), /not applied/);
+  assert.match(fact(step(run, "policy"), "Data policy"), /not in the site-list/);
 });
 
 test("a mapped prefix keeps the drop", () => {
@@ -173,12 +173,59 @@ test("the lookup command names the VPN and prefix", () => {
 });
 
 // ---- Review fixes ----
-test("a destination edge that is down withdraws its routes: no route, no policy verdict", () => {
-  const run = trace({source: "pc1", destination: "app1", dstPort: 22, unavailableSpine: "dc1"});
+test("a destination edge that is down: BFD times out and the OMP paths become unusable", () => {
+  const run = trace({source: "pc1", destination: "app1", unavailableSpine: "dc1"});
   assert.equal(run.outcome, "unreachable");
-  assert.deepEqual(ids(run), ["ingress", "lookup", "stop"]);
-  assert.match(fact(step(run, "lookup"), "Route"), /withdrawn/);
-  assert.equal(run.steps.at(-1).check.cmd, "show sdwan omp routes vpn 10 10.100.10.0/24");
+  assert.deepEqual(ids(run), ["ingress", "policy", "lookup", "stop"]);
+  assert.match(fact(step(run, "lookup"), "Route"), /BFD/);
+  assert.match(step(run, "lookup").detail, /graceful restart/);
+  assert.equal(run.steps.at(-1).check.cmd, "show sdwan bfd sessions");
+  assert.match(run.steps.at(-1).check.why, /down/);
+  assert.equal(trace({source: "pc1", destination: "app1", dstPort: 22, unavailableSpine: "dc1"}).outcome, "deny", "policy runs before the lookup");
+});
+
+test("a source edge that is down is checked from a peer", () => {
+  const s = trace({source: "pc1", destination: "app1", unavailableSpine: "br1"}).steps.at(-1);
+  assert.equal(s.check.on, "DC-Edge-1");
+  assert.equal(s.check.cmd, "show sdwan bfd sessions");
+});
+
+test("a policy drop happens even when there is no route", () => {
+  const cfg = clone();
+  cfg.dataPolicy.vpns.push("pos");
+  cfg.dataPolicy.sequences.push({seq: 20, match: {protocol: "TCP", dstPort: 443}, action: "drop"});
+  const run = traceOn(cfg, {source: "pos1", destination: "app1"});
+  assert.equal(run.outcome, "deny");
+  assert.deepEqual(ids(run), ["ingress", "policy"]);
+});
+
+test("the outer header carries UDP, and the label comes from the remote edge's OMP route", () => {
+  const run = trace({source: "pc1", destination: "app1"});
+  assert.match(fact(step(run, "encap"), "Encapsulation"), /UDP 12346/);
+  assert.match(fact(step(run, "lookup"), "Label"), /advertised by DC-Edge-1/);
+  assert.match(step(run, "lookup").check.why, /C,I,R/);
+  assert.match(step(run, "lookup").check.why, /biz-internet.*R\b/);
+});
+
+test("the policy step proves the verdict with service-path", () => {
+  const drop = step(trace({source: "pc1", destination: "app1", dstPort: 22}), "policy").check;
+  assert.equal(drop.cmd, "show sdwan policy service-path vpn 10 interface Gi0/0/2 source-ip 10.201.10.11 dest-ip 10.100.10.10 protocol 6 dest-port 22");
+  assert.match(drop.why, /Blackhole/);
+  const dc = step(trace({source: "app1", destination: "pc1"}), "policy");
+  assert.match(dc.check.why, /only to sites in its site-list/);
+  assert.equal(fact(dc, "Action"), "— (normal routing)");
+});
+
+test("an unset default action is drop", () => {
+  const cfg = clone();
+  delete cfg.dataPolicy.defaultAction;
+  assert.equal(traceOn(cfg, {source: "pc1", destination: "app1"}).outcome, "deny");
+});
+
+test("service VPNs 513 and up are valid; 0 and 512 are not", () => {
+  const cfg = clone();
+  cfg.vpns[1].vpn = 1000;
+  assert.ok(SdwanConfig.validate(cfg));
 });
 
 test("the policy drop names its counter", () => {

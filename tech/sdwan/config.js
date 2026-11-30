@@ -85,7 +85,7 @@ const SdwanConfig = (() => {
     unique(cfg.tlocs.map(({ip})=>ip),"TLOC address");
     for (const e of cfg.edges) check(index.tlocsOf.get(e.id).length>0,e.name+" has no TLOC: give it at least one transport.");
 
-    check(cfg.vpns.every(({vpn})=>integer(vpn,1,511)),"Service VPNs are numbered 1–511 (VPN 0 is the transport VPN, 512 management).");
+    check(cfg.vpns.every(({vpn})=>integer(vpn,1,65530)&&vpn!==512),"Service VPNs are numbered 1–511 or 513–65530 (VPN 0 is the transport VPN, 512 management).");
     unique(cfg.vpns.map(({vpn})=>vpn),"VPN number");
     index.lansOf=new Map(cfg.vpns.map(({id})=>[id,[]]));
     for (const lan of cfg.lans) {
@@ -111,7 +111,7 @@ const SdwanConfig = (() => {
       check(Array.isArray(dp.sites)&&dp.sites.every((id)=>index.edges.has(id)),"Every data-policy site must be an edge ID.");
       check(Array.isArray(dp.vpns)&&dp.vpns.every((id)=>index.vpns.has(id)),"Every data-policy VPN must be a VPN ID.");
       const action=(a)=>a==="accept"||a==="drop";
-      check(action(dp.defaultAction),"The data policy's default action is accept or drop.");
+      check(dp.defaultAction===undefined||action(dp.defaultAction),"The data policy's default action is accept or drop (unset means drop).");
       check(Array.isArray(dp.sequences),"The data policy needs a sequences list.");
       unique(dp.sequences.map(({seq})=>seq),"data-policy sequence number");
       for (const s of dp.sequences) {
