@@ -130,7 +130,7 @@ Use cases (ids/labels fixed): `site` "Site to site (one VPN)" [`s2s` PC-1 → Ap
 
 **Files:**
 - Create: `tech/sdwan/pack.js`
-- Modify: `core/scene.js` (link loop ~line 283: `kind:"control"`), `index.html` (4 script tags after EVPN's; `?v=34` everywhere), `docs/TECH-PACK.md` (styled links: control), `README.md` (technology list, an "SD-WAN" section with the sample and a trace table matching Task 6's outcomes, file table, tests line), `docs/DEVELOPING.md` (one bullet on `tech/sdwan/`).
+- Modify: `core/scene.js` (link loop ~line 283: `kind:"control"`), `index.html` (4 script tags after EVPN's; `?v=34` everywhere), `docs/TECH-PACK.md` (styled links: control), `README.md` (technology list, an "SD-WAN" section with the sample and a trace table matching Task 6's outcomes, file table, tests line), `vexpertai.md` (one bullet on `tech/sdwan/`).
 
 **Interfaces:** `registerTech({id:"sdwan",name,title,sample:SdwanConfig.demo,validate,trace,useCases:SdwanPacks,ui})`; ui hooks per spec (endpoints label `"PC-1 · 10.201.10.11 (Branch-1, VPN 10)"`, summary, focusTargets = edges, failable `{label:"Unavailable transport or edge", choices: transports then edges}`, flowFacts, choices, notes, links). Scene: control link = `line(a,b,"rgba(124,246,201,.30)",1,[3,5])`, skipped by the packet-path highlight.
 

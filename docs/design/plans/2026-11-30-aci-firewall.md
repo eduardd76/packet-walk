@@ -86,10 +86,10 @@
 
 ### Task 7: Scene placement, docs, browser check
 
-**Files:** `tech/aci/model.js` (firewall node placement), `index.html` (`v=37`), `README.md`, `docs/DEVELOPING.md`, `docs/TECH-PACK.md`.
+**Files:** `tech/aci/model.js` (firewall node placement), `index.html` (`v=37`), `README.md`, `vexpertai.md`, `docs/TECH-PACK.md`.
 
 - [ ] Firewall nodes in front of their leaf (`type:"Firewall"`, `pipeline:true`), never compact; internet endpoint behind FW-Edge.
-- [ ] Docs: README section + trace table rows; docs/DEVELOPING.md bullet (traceZones, firewallDecide, reply, drop/via); TECH-PACK `step.drop`/`step.via`.
+- [ ] Docs: README section + trace table rows; vexpertai.md bullet (traceZones, firewallDecide, reply, drop/via); TECH-PACK `step.drop`/`step.via`.
 - [ ] Browser (1366, 1024, 390) on every new preset: 0 console errors, no page scroll, firewall drop painted red with "Dropped on FW-…", x-ray legs correct. `node --test` → pass. Commit "ACI firewall: placement and docs".
 
 After the last task: fresh code review; CCIE Security and CCIE Security/DC review of the implementation (traces dumped per preset); fixes; ask the owner before merging.

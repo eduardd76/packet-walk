@@ -127,7 +127,7 @@ Behaviour:
 
 ### Task 7: Docs
 
-**Files:** `docs/TECH-PACK.md` (the `packet`/`run.packet` contract, vocabulary, `desc`/`approx`), `docs/DEVELOPING.md` (one bullet: `packetsFor` next to `checkFor`, `core/xray.js`, contract check), `README.md` (one paragraph + mention in the feature list).
+**Files:** `docs/TECH-PACK.md` (the `packet`/`run.packet` contract, vocabulary, `desc`/`approx`), `vexpertai.md` (one bullet: `packetsFor` next to `checkFor`, `core/xray.js`, contract check), `README.md` (one paragraph + mention in the feature list).
 
 - [ ] **Step 1:** Write the docs. **Step 2:** `node --test` → pass. **Step 3: Commit** `"Packet x-ray: docs"`
 

@@ -29,7 +29,7 @@ Audience: network engineers learning or troubleshooting SD-WAN. Training tool, n
 
 ## Constraints
 
-- Vanilla JS, classic `defer` scripts, globals, `module.exports` tail, dense style, no innerHTML (see docs/DEVELOPING.md).
+- Vanilla JS, classic `defer` scripts, globals, `module.exports` tail, dense style, no innerHTML (see vexpertai.md).
 - Must pass `core/contract.test.js` for every preset; golden traces in `tech/sdwan/trace.test.js`; `tech/sdwan/packs.test.js` checks every preset step has a `check` command.
 - Bump `?v=N` in `index.html`.
 - Commands: IOS XE SD-WAN (cEdge) syntax; mark `approx:true` where output wording varies by release.
@@ -134,7 +134,7 @@ Verify command templates per use case with `{edges.dc1.systemIp}`-style placehol
 
 ### Wiring
 
-`index.html`: four script tags (`config, model, packs, pack`; no topology.js), bump `?v=`. README: add SD-WAN to the pack list and a short "Try a few traces" table matching the golden tests. docs/DEVELOPING.md: one paragraph for the SD-WAN pack.
+`index.html`: four script tags (`config, model, packs, pack`; no topology.js), bump `?v=`. README: add SD-WAN to the pack list and a short "Try a few traces" table matching the golden tests. vexpertai.md: one paragraph for the SD-WAN pack.
 
 ## Calls made after the builder review (author's, not discussed with the user)
 
