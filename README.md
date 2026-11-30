@@ -8,11 +8,12 @@ Packet Walk is an open-source, explainable forwarding simulator. It animates a p
 
 It complements emulators such as EVE-NG, GNS3, and containerlab rather than replacing them. Emulators run vendor images and show *what* a device does. Packet Walk models the forwarding logic and shows *why*. It needs no images or licences, and it runs offline in a browser.
 
-**Technologies** (pick one in the header, or open `?tech=aci` / `?tech=evpn` / `?tech=sdwan`):
+**Technologies** (pick one in the header, or open `?tech=aci` / `?tech=evpn` / `?tech=sdwan` / `?tech=mpls`):
 
 - **Cisco ACI.** A leaf-spine pod (three leaves and two spines in the sample, Leaf 103 being the border and service leaf; up to 24 leaves and 8 spines) with routing, bridging, endpoint learning and the spine proxy, ARP and BUM flooding, L3Out, and contract direction (vzAny, preferred group, reverse filter ports).
 - **VXLAN BGP EVPN** (NX-OS style). L2VNI bridging with Type-2 MAC routes, symmetric IRB through the L3VNI, the distributed anycast gateway, ARP suppression, BUM by ingress replication or multicast, glean for silent hosts, a border leaf with Type-5 prefix routes, and vPC with an anycast VTEP (VIP next hop, peer-link to orphans, member failure). See [VXLAN EVPN](#vxlan-evpn) below.
 - **Cisco SD-WAN** (Catalyst SD-WAN, IOS XE WAN Edges). Service VPNs as separate routing tables, OMP routes whose next hops are TLOCs, a centralized data policy applied from-service to a site list, tunnel choice by color, restrict and TLOC preference, IPsec between TLOCs, and transport or edge failure. vSmart is drawn with control links only: it never forwards data. See [Cisco SD-WAN](#cisco-sd-wan) below.
+- **MPLS L3VPN + SR** (IOS XR). VRFs chosen by the CE-facing interface, VPNv4 routes with RD, route targets, next hop and VPN label, SR-MPLS transport labels from a uniform SRGB (or LDP for comparison), swap at the P routers, PHP or explicit-null, per-prefix and per-VRF VPN labels, and IGP reroute when a router fails. See [MPLS L3VPN + SR](#mpls-l3vpn--sr) below.
 
 **Packet x-ray.** Under the diagram, the packet's headers change as it walks: you see the 802.1Q tag consumed at the access port, the VXLAN, iVXLAN or IPsec headers added at encap and removed at decap, MACs rewritten when routed, and the field each lookup reads, with real values from the trace. The timeline shows the header depth of each step, so the encapsulation profile of a walk is visible before you press Play.
 
@@ -182,6 +183,27 @@ Pick **Cisco SD-WAN** in the header (or open `?tech=sdwan`). The sample is overl
 
 With equal TLOC preference a real edge load-shares across the tunnels; the twin draws the first and lists all of them. The pack's **Model scope** panel lists what is not modelled (Application-Aware Routing, control policy, DIA, and more).
 
+## MPLS L3VPN + SR
+
+Pick **MPLS L3VPN + SR** in the header (or open `?tech=mpls`). The sample is provider core SP-CORE (AS 65000, IOS XR): PE1, P1, P2 and PE2 with loopbacks 10.0.0.1–10.0.0.4 and prefix-SID indexes 1–4 in SRGB 16000–23999, and PE3 (10.0.0.5) with no prefix-SID and no LDP. IS-IS links PE1–P1, P1–P2, P2–PE2 and P2–PE3 have metric 10, PE1–P2 metric 30. VRF CUST-A is on all three PEs (RT 65000:100, RD `<loopback>:100`, sites 172.16.1.0/24, 172.16.2.0/24 and 172.16.3.0/24, per-prefix labels). CUST-B on PE1 and PE2 reuses CUST-A's prefixes and host addresses (RT 65000:200, per-VRF labels). CUST-C has a deliberate typo: PE2 exports RT 65000:300, PE1 imports 65000:30. Two flow options compare transports: **Transport LDP instead of SR** and **Explicit-null (no PHP)**.
+
+| Source → destination | Input | Expected result in the sample |
+| --- | --- | --- |
+| A1 → A2 | TCP/443 | VPNv4 route 172.16.2.0/24 (RD 10.0.0.4:100, RT 65000:100, next hop 10.0.0.4); IS-IS path PE1 → P1 → P2 → PE2, metric 30; PE1 pushes 16004 \| 24005; P1 swaps 16004 → 16004; P2 pops (PHP); PE2 reads VPN label 24005 (per-prefix: no IP lookup); delivered |
+| A2 → A1 | TCP 443 → 51000 | Reply: push 16001 \| 24005, P2 swaps, P1 pops; delivered |
+| A1 → A2 | TCP/443, LDP | Push 24002 \| 24005; P1 swaps 24002 → 24001 (LDP labels are local); P2 pops; delivered |
+| A1 → A3 | TCP/443, LDP | PE3 runs no LDP: P2's entry is Unlabelled, it removes the label stack, and PE3 drops the IP packet (no customer route in its global table) |
+| A1 → A2 | TCP/443, explicit-null | P2 swaps 16004 → 0; PE2 receives 0 \| 24005, pops both; delivered |
+| B1 → B2 | TCP/443 | Same addresses as CUST-A, kept apart by RD 10.0.0.4:200; RT 65000:200; per-VRF label 24006, so PE2 does an IP lookup; delivered |
+| A1 → C2 | TCP/443 | Unreachable at PE1's VRF lookup: 10.30.2.0/24 carries RT 65000:300, which CUST-A does not import |
+| C1 → C2 | TCP/443 | Unreachable at PE1's VRF lookup: not imported, RT 65000:300 ≠ 65000:30 (the typo) |
+| C2 → C1 | TCP/443 | Delivered: PE2 imports 65000:300, which PE1 exports |
+| A1 → A3 | TCP/443 | PE3 has no prefix-SID, so there is no SR label for 10.0.0.5: dropped at PE1's resolve step |
+| A1 → A2 | TCP/443, P1 unavailable | IS-IS reroutes PE1 → P2 → PE2 (metric 40); the label stays 16004; P2 is now the penultimate hop |
+| A1 → A2 | TCP/443, PE2 unavailable | Next hop 10.0.0.4 leaves the IGP: dropped at PE1 |
+
+SR labels, the S bit, push, swap and pop are exact; VPN and LDP label values and TTLs are illustrative (marked ≈ in the packet x-ray). The pack's **Model scope** panel lists what is not modelled (TI-LFA, SRv6, SR-TE, inter-AS, route reflectors, PE-CE protocols, and more).
+
 ## Files and scope
 
 | Path | Responsibility |
@@ -197,6 +219,7 @@ With equal TLOC preference a real edge load-shares across the tunnels; the twin 
 | `tech/aci/pack.js` | Registers ACI with the core |
 | `tech/evpn/` | The VXLAN EVPN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, `trace.test.js` |
 | `tech/sdwan/` | The Cisco SD-WAN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
+| `tech/mpls/` | The MPLS L3VPN + SR pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
 
 The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing, bridging, and the contract behaviour described above. The editor reads the simulator's JSON format. The app has no APIC connector and makes no changes to lab switches. Compare a modelled flow with your own APIC and leaf evidence when testing real traffic.
 
@@ -206,7 +229,7 @@ The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing
 node --test
 ```
 
-Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` encodes the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
+Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` encodes the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
 
 ## License
 
