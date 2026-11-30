@@ -688,3 +688,37 @@ test("fw sec: a firewall drop at the edge says the packet never reaches the fabr
   const run = perim({source: "ext", destination: "web01", externalIp: "198.19.99.10"});
   assert.match(step(run, "firewall").detail, /never reaches the fabric/);
 });
+
+// ---- Scene hints for the firewall walks: legs, verdict badges, a firewall clear of every leaf ----
+test("scene: the hairpin is leg 1 up to the firewall and leg 2 after it, with the verdict as a badge", () => {
+  const run = preset("fw-hairpin");
+  const at = run.steps.findIndex((s) => s.id === "ingress-2");
+  assert.ok(run.steps.slice(0, at).every((s) => s.leg === 1) && run.steps.slice(at).every((s) => s.leg === 2));
+  assert.equal(run.legs.length, 2);
+  assert.deepEqual(step(run, "firewall").badge, {text: "✓ seq 10 a-to-b-https", tone: "permit"});
+  assert.equal(step(preset("fw-drop"), "firewall").badge.tone, "deny");
+  assert.match(step(preset("fw-no-session"), "firewall").badge.text, /no session/);
+});
+test("scene: outbound through FW-Edge shows the PAT rewrite on its deliver step; inbound legs start outside", () => {
+  const out = preset("edge-out"), inb = preset("edge-partner-in");
+  assert.match(step(out, "deliver").badge.text, /^PAT → 198\.19\.200\.2:/);
+  assert.equal(step(out, "deliver").leg, 2);
+  assert.match(inb.legs[0].label, /^Outside/);
+  assert.equal(step(inb, "from-firewall").leg, 2);
+  assert.equal(inb.nodes.web.shape, "cloud");
+});
+test("scene: a firewall chassis never overlaps a leaf, also on a fabric with more leaves", () => {
+  const wide = structuredClone(cfg);
+  for (const id of ["l103", "l104"]) wide.leaves.push({...wide.leaves[0], id, name: "Leaf " + id.slice(1), tep: "10.0.72." + id.slice(1)});
+  for (const l of ["l103", "l104"]) for (const s of wide.spines) wide.links.push([l, s.id]);
+  for (const [c, ix] of [[cfg, index], [wide, TwinConfig.validate(wide)]]) {
+    for (const id of ["fw-hairpin", "edge-out"]) {
+      const p = TwinPacks.packs.flatMap((k) => k.presets).find((x) => x.id === id);
+      const run = AciLab.trace(c, ix, TwinPacks.resolveFlow(p, c));
+      const fw = Object.values(run.nodes).find((n) => n.type === "Firewall");
+      assert.equal(fw.size, "slim");
+      for (const leaf of Object.values(run.nodes).filter((n) => n.type === "Leaf" && !n.compact))
+        assert.ok(Math.abs(fw.xyz[0] - leaf.xyz[0]) > 2.62 + 1.73, id + ": " + fw.label + " clear of " + leaf.label);
+    }
+  }
+});
