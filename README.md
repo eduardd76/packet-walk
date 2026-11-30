@@ -8,13 +8,14 @@ Packet Walk is an open-source, explainable forwarding simulator. It animates a p
 
 It complements emulators such as EVE-NG, GNS3, and containerlab rather than replacing them. Emulators run vendor images and show *what* a device does. Packet Walk models the forwarding logic and shows *why*. It needs no images or licences, and it runs offline in a browser.
 
-**Technologies** (pick one in the header, or open `?tech=aci` / `?tech=evpn` / `?tech=sdwan`):
+**Technologies** (pick one in the header, or open `?tech=aci` / `?tech=evpn` / `?tech=sdwan` / `?tech=sda`):
 
 - **Cisco ACI.** A leaf-spine pod (three leaves and two spines in the sample, Leaf 103 being the border and service leaf; up to 24 leaves and 8 spines) with routing, bridging, endpoint learning and the spine proxy, ARP and BUM flooding, L3Out, and contract direction (vzAny, preferred group, reverse filter ports).
 - **VXLAN BGP EVPN** (NX-OS style). L2VNI bridging with Type-2 MAC routes, symmetric IRB through the L3VNI, the distributed anycast gateway, ARP suppression, BUM by ingress replication or multicast, glean for silent hosts, a border leaf with Type-5 prefix routes, and vPC with an anycast VTEP (VIP next hop, peer-link to orphans, member failure). See [VXLAN EVPN](#vxlan-evpn) below.
 - **Cisco SD-WAN** (Catalyst SD-WAN, IOS XE WAN Edges). Service VPNs as separate routing tables, OMP routes whose next hops are TLOCs, a centralized data policy applied from-service to a site list, tunnel choice by color, restrict and TLOC preference, IPsec between TLOCs, and transport or edge failure. vSmart is drawn with control links only: it never forwards data. See [Cisco SD-WAN](#cisco-sd-wan) below.
+- **Cisco SD-Access** (Catalyst 9000, IOS XE). SGTs from ISE, the anycast gateway, LISP resolution (map-cache hit, Map-Request and proxy Map-Reply, negative Map-Reply to the border), VXLAN-GPO carrying the source SGT over an IS-IS underlay, SGACLs at the egress edge from the TrustSec matrix, and a border with the control plane collocated that hands off to a fusion device per VN. See [Cisco SD-Access](#cisco-sd-access) below.
 
-**Packet x-ray.** Under the diagram, the packet's headers change as it walks: you see the 802.1Q tag consumed at the access port, the VXLAN, iVXLAN or IPsec headers added at encap and removed at decap, MACs rewritten when routed, and the field each lookup reads, with real values from the trace. The timeline shows the header depth of each step, so the encapsulation profile of a walk is visible before you press Play.
+**Packet x-ray.** Under the diagram, the packet's headers change as it walks: you see the 802.1Q tag consumed at the access port, the VXLAN, iVXLAN, VXLAN-GPO or IPsec headers added at encap and removed at decap, MACs rewritten when routed, and the field each lookup reads, with real values from the trace. The timeline shows the header depth of each step, so the encapsulation profile of a walk is visible before you press Play.
 
 More technologies plug in as packs: see [docs/TECH-PACK.md](docs/TECH-PACK.md) to write one, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, and [CONTRIBUTING.md](CONTRIBUTING.md) for the accuracy rules.
 
@@ -182,6 +183,30 @@ Pick **Cisco SD-WAN** in the header (or open `?tech=sdwan`). The sample is overl
 
 With equal TLOC preference a real edge load-shares across the tunnels; the twin draws the first and lists all of them. The pack's **Model scope** panel lists what is not modelled (Application-Aware Routing, control policy, DIA, and more).
 
+## Cisco SD-Access
+
+Pick **Cisco SD-Access** in the header (or open `?tech=sda`). The sample is fabric site Campus-Fabric: Edge-1 (RLOC 192.168.255.1) and Edge-2 (192.168.255.2), intermediate nodes Int-1 and Int-2 (IS-IS underlay only), and Border/CP-1 (192.168.255.10), one border with the LISP control plane collocated. VN Campus is instance-id 4099 with pools Users 10.10.10.0/24 (VLAN 1021) and Servers 10.10.20.0/24 (VLAN 1022); VN IoT is instance-id 4100 with pool Cams 10.30.0.0/24 (VLAN 1031). ISE assigns Employees (SGT 17) to Emp-1 and Emp-2, Contractors (18) to Con-1 and Cameras (30) to Cam-1; Srv-1 has a static SGT 20 (Servers). The matrix sends Employees → Servers to SGACL Allow_HTTPS (permit tcp dst eq 443) with a deny ip catch-all, Contractors → Servers to Deny_IP, and permits everything else by default. The border hands off over VRF-lite on Gi1/0/48 (VLAN 3001 Campus, 3002 IoT) to Fusion-1, which advertises 0.0.0.0/0 into Campus and only 198.51.100.0/24 into IoT; the border also registers the internal prefix 10.200.0.0/16 in Campus.
+
+Pick **Outside the fabric** as the destination and enter an address to leave the fabric (traffic from outside is not modelled). The **Destination in the map-cache** option, on by default, decides whether the walk starts with a map-cache hit or with a Map-Request and Map-Reply (drawn in violet; the twin walks the packet after the reply, while a real edge sends the first packet to the border with use-petr or drops it).
+
+| Source → destination | Input | Expected result in the sample |
+| --- | --- | --- |
+| Emp-1 → Srv-1 | TCP/443 | Map-cache hit 10.10.20.10/32 → 192.168.255.2; VXLAN-GPO (G=1 I=1, VNI 4099, Group Policy ID 17) via Int-1; Edge-2 takes the destination SGT 20 from its own binding and permits with Allow_HTTPS; delivered |
+| Srv-1 → Emp-1 | TCP 443 → 51000 | Return path; no cell Servers → Employees, so the default permits it at Edge-1 |
+| Emp-1 → Srv-1 | TCP/443, Int-1 unavailable | The IS-IS underlay goes through Int-2 |
+| Emp-1 → Srv-1 | TCP/443, map-cache empty | Map-Request to Border/CP-1, which answers for Edge-2 (proxy reply) with 192.168.255.2; then as above |
+| Emp-1 → Srv-1 | TCP/22 | Crosses the fabric and is dropped at Edge-2: no ACE of Allow_HTTPS matches, the cell's catch-all denies |
+| Con-1 → Srv-1 | TCP/443 | Dropped at Edge-2 by Deny_IP (Group Policy ID 18 in the header) |
+| Emp-1 → Emp-2 | TCP/445 | Same edge and VLAN: bridged on Edge-1, never encapsulated; the SGACL still runs there (no cell, default permit) |
+| Emp-1 → 203.0.113.10 | TCP/443, map-cache empty | Negative Map-Reply 128.0.0.0/1 (forward-native); use-petr encapsulates to 192.168.255.10; Border/CP-1 decapsulates into VRF Campus, 0.0.0.0/0 from Fusion-1, out tagged VLAN 3001 |
+| Emp-1 → 10.200.1.10 | TCP/443 | The internal border registered 10.200.0.0/16: map-cache entry → 192.168.255.10, then the hand-off |
+| Cam-1 → 203.0.113.10 | TCP/443 | Dropped on Border/CP-1: VRF IoT has only 198.51.100.0/24 (VN isolation) |
+| Emp-1 → 203.0.113.10 | TCP/443, Border/CP-1 unavailable | Unreachable on Edge-1: the border's RLOC is gone from IS-IS |
+| Emp-1 → Srv-1 | TCP/443, Border/CP-1 unavailable | Still delivered: a cached destination does not need the control plane (a miss is dropped) |
+| Emp-1 → Cam-1 | TCP/443 | Not modelled: a negative reply (10.16.0.0/12) sends it to the border and out to Fusion-1 in VRF Campus; crossing VNs needs route leaking on the fusion device |
+
+The pack's **Model scope** panel lists what is not modelled (same-subnet bridging between edges, multicast, wireless, SD-Access transit, and more).
+
 ## Files and scope
 
 | Path | Responsibility |
@@ -197,6 +222,7 @@ With equal TLOC preference a real edge load-shares across the tunnels; the twin 
 | `tech/aci/pack.js` | Registers ACI with the core |
 | `tech/evpn/` | The VXLAN EVPN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, `trace.test.js` |
 | `tech/sdwan/` | The Cisco SD-WAN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
+| `tech/sda/` | The Cisco SD-Access pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
 
 The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing, bridging, and the contract behaviour described above. The editor reads the simulator's JSON format. The app has no APIC connector and makes no changes to lab switches. Compare a modelled flow with your own APIC and leaf evidence when testing real traffic.
 
@@ -206,7 +232,7 @@ The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing
 node --test
 ```
 
-Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` encodes the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
+Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` encodes the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/sda/trace.test.js` and `packs.test.js` the SD-Access table, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
 
 ## License
 
