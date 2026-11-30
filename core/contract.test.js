@@ -59,6 +59,21 @@ for (const tech of PacketWalk.techs()) {
           if (s.id === "transit") assert.ok(run.nodes[run.spine], "transit needs run.spine");
         }
       });
+      test(tech.id + " / " + useCase.id + " / " + preset.id + ": every step has a packet for the x-ray", () => {
+        const index = tech.validate(tech.sample);
+        const run = tech.trace(tech.sample, index, tech.useCases.resolveFlow(preset, tech.sample));
+        for (const [where, stack] of [["arrival", run.packet], ...run.steps.map((s) => [s.id, s.packet])]) {
+          assert.ok(Array.isArray(stack) && stack.length > 0, where + " needs a non-empty packet");
+          assert.equal(new Set(stack.map((l) => l.id)).size, stack.length, where + ": layer IDs are unique");
+          for (const l of stack) {
+            assert.ok(l.id && l.name && l.group && Array.isArray(l.fields), where + ": layer " + l.id + " needs id, name, group, fields");
+            const keys = l.fields.map(([k]) => k);
+            assert.equal(new Set(keys).size, keys.length, where + ": field keys of " + l.id + " are unique");
+            for (const [k, v] of l.fields) assert.ok(typeof v === "string" && v.length > 0 && !/undefined|NaN|null|\[object/.test(v), where + ": " + l.id + "." + k + " is a non-empty string");
+            for (const k of [...(l.read ?? []), ...(l.approx ?? []), ...(l.desc ?? [])]) assert.ok(keys.includes(k), where + ": " + l.id + " flags unknown field " + k);
+          }
+        }
+      });
     }
   }
 }

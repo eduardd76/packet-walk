@@ -62,3 +62,10 @@ test("walk: applies each step's change, copies the stack per step and marks read
   steps[1].packet[1].fields[0][1]="changed";
   assert.equal(steps[2].packet[1].fields[0][1],"10.0.0.1","each step owns its copy");
 });
+
+test("a field that is new in an existing layer is added, and the layer counts as changed", () => {
+  const req=L("arp",[["op","request"],["target","10.0.0.1"]]), rep=L("arp",[["op","reply"],["sender","10.0.0.1"]]);
+  const [row]=X.diff([req],[rep]);
+  assert.equal(row.state,"changed");
+  assert.deepEqual(row.fields.map((f)=>f.key+":"+f.state),["op:changed","sender:added"]);
+});

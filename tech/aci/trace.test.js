@@ -466,3 +466,50 @@ test("validation still rejects a link to an unknown switch", () => {
   cfg.links.push(["l101", "nope"]);
   assert.throws(() => TwinConfig.validate(cfg), /leaf ID followed by a spine ID/);
 });
+
+// ---- Packet x-ray ----
+const Xray = require("../../core/xray.js");
+const TwinPacks = require("./packs.js");
+const preset = (id) => { const p = TwinPacks.packs.flatMap((k) => k.presets).find((x) => x.id === id); return AciLab.trace(cfg, index, TwinPacks.resolveFlow(p, cfg)); };
+const layers = (stack) => stack.map((l) => l.id);
+const layer = (stack, id) => stack.find((l) => l.id === id);
+const field = (stack, id, key) => layer(stack, id)?.fields.find(([k]) => k === key)?.[1];
+
+test("x-ray: iVXLAN carries the VRF VNID, the source pcTag and the policy-applied bit", () => {
+  const run = preset("permit");
+  assert.deepEqual(layers(run.packet), ["eth", "dot1q", "ip", "l4"]);
+  assert.equal(field(run.packet, "dot1q", "VLAN"), "110");
+  const removed = Xray.diff(step(run, "ingress").packet, step(run, "source-epg").packet).find((r) => r.id === "dot1q");
+  assert.equal(removed.state, "removed", "the access tag is consumed by classification");
+  const encap = step(run, "encap").packet;
+  assert.deepEqual(layers(encap).slice(0, 3), ["outer-ip", "outer-udp", "ivxlan"]);
+  assert.equal(field(encap, "ivxlan", "VNID"), String(cfg.vrfs[0].vnid));
+  assert.equal(field(encap, "ivxlan", "sclass"), String(cfg.epgs.find((e) => e.id === "web").pcTag));
+  assert.equal(field(encap, "ivxlan", "SP"), "1");
+  assert.equal(field(encap, "outer-udp", "dst port"), "48879");
+  assert.equal(field(encap, "outer-ip", "dst"), "192.0.2.102");
+});
+
+test("x-ray: a first packet goes to the spine proxy, which rewrites the outer destination", () => {
+  const run = preset("proxy");
+  const encap = layer(step(run, "encap").packet, "outer-ip");
+  assert.equal(field([encap], "outer-ip", "dst"), "spine-proxy TEP");
+  assert.ok(encap.desc.includes("dst"));
+  assert.equal(field(step(run, "transit").packet, "outer-ip", "dst"), "192.0.2.102");
+  assert.equal(field(step(run, "encap").packet, "ivxlan", "SP"), "0", "policy not applied yet");
+});
+
+test("x-ray: a denied packet never gets outer headers", () => {
+  const run = preset("deny");
+  assert.equal(run.steps.at(-1).id, "policy");
+  assert.deepEqual(layers(run.steps.at(-1).packet), ["eth", "ip", "l4"]);
+});
+
+test("x-ray: a routed packet is delivered from the BD gateway MAC with the egress tag", () => {
+  const run = preset("permit");
+  const out = step(run, "deliver").packet;
+  assert.equal(field(out, "eth", "src"), "BD gateway MAC");
+  assert.ok(layer(out, "eth").desc.includes("src"));
+  assert.equal(field(out, "eth", "dst"), cfg.endpoints.find((e) => e.id === "api01").mac);
+  assert.equal(field(out, "dot1q", "VLAN"), String(cfg.endpoints.find((e) => e.id === "api01").vlan));
+});

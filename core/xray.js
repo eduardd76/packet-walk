@@ -6,12 +6,12 @@ const PacketXray = (() => {
     const before=new Map(prev?.fields??[]);
     const fields=layer.fields.map(([key,value])=>{
       const had=before.has(key), old=before.get(key);
-      const fieldState=state==="added"||state==="removed"?state:!prev||!had?"same":old===value?"same":"changed";
+      const fieldState=state==="added"||state==="removed"?state:!prev?"same":!had?"added":old===value?"same":"changed";
       return {key,value,...(fieldState==="changed"?{old}:{}),state:fieldState,read:state!=="removed"&&(layer.read??[]).includes(key),
         approx:(layer.approx??[]).includes(key),desc:(layer.desc??[]).includes(key)};
     });
     return {id:layer.id,name:layer.name,group:layer.group,enc:Boolean(layer.enc),
-      state:state==="same"&&fields.some((f)=>f.state==="changed")?"changed":state,fields};
+      state:state==="same"&&fields.some((f)=>f.state==="changed"||f.state==="added")?"changed":state,fields};
   };
   // Rows in wire order: the current stack, with layers that were removed this step left where they were.
   function diff(prev,cur) {
