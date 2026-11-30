@@ -11,3 +11,14 @@ test("dropIndex: without a marker, a denied run drops on its first policy step",
 test("dropIndex: a delivered run has no drop", () => {
   assert.equal(Core.dropIndex({outcome:"deliver",steps:[{id:"ingress"},{id:"policy"},{id:"deliver"}]}),-1);
 });
+
+test("leaf references can point inside a nested list (within)", () => {
+  const cfg = {leaves: [{id: "a"}, {id: "b"}], spines: [{id: "s"}], links: [["a", "s"], ["b", "s"]],
+    firewalls: [{id: "fw", name: "FW", interfaces: [{id: "in", leaf: "b"}, {id: "out"}]}]};
+  const refs = [{list: "firewalls", within: "interfaces", key: "leaf", label: "firewall interface"}];
+  const users = Core.topology.leafUsers(cfg, refs, (leaf) => leaf === "b");
+  assert.deepEqual(users.map((u) => [u.id, u.name, u.leaf]), [["fw/in", "FW in", "b"]]);
+  const next = Core.topology.applyTopology(cfg, {leaves: [{id: "a"}], spines: [{id: "s"}], links: [["a", "s"]]}, refs, {b: "a"});
+  assert.equal(next.firewalls[0].interfaces[0].leaf, "a");
+  assert.equal(next.firewalls[0].interfaces[1].leaf, undefined);
+});

@@ -55,9 +55,13 @@ const PacketWalk = (() => {
   const fullMesh=(leafIds,spineIds)=>leafIds.flatMap((leaf)=>spineIds.map((spine)=>[leaf,spine]));
   // refs: [{list, key, label}] from the pack, e.g. {list:"endpoints", key:"leaf", label:"endpoint"}.
   // Returns every config item that points at a leaf not in leafIds (or at one given leaf).
+  // A ref names a list and the key holding a leaf ID; with within, the key is on the items of a nested list
+  // (e.g. firewalls[].interfaces[].leaf), and the user is reported as "parentId/childId".
+  const refItems=(cfg,{list,within})=>(cfg[list]??[]).flatMap((item)=>within?
+    (item[within]??[]).map((child)=>({item:child,id:item.id+"/"+child.id,name:(item.name??item.id)+" "+child.id})):[{item,id:item.id,name:item.name??item.id}]);
   function leafUsers(cfg, refs, test) {
-    return (refs??[]).flatMap(({list,key,label})=>(cfg[list]??[]).filter((item)=>test(item[key]))
-      .map((item)=>({list,key,label,id:item.id,name:item.name??item.id,leaf:item[key]})));
+    return (refs??[]).flatMap((ref)=>refItems(cfg,ref).filter(({item})=>test(item[ref.key]))
+      .map(({item,id,name})=>({list:ref.list,key:ref.key,label:ref.label,id,name,leaf:item[ref.key]})));
   }
   // A new config with the leaves, spines and links replaced. moves = {oldLeafId: newLeafId} re-homes what
   // pointed at a removed leaf. Links to devices that no longer exist are dropped. The caller validates.
@@ -67,7 +71,7 @@ const PacketWalk = (() => {
     next.spines=topo.spines.map((s)=>({...s}));
     const leafIds=new Set(next.leaves.map(({id})=>id)), spineIds=new Set(next.spines.map(({id})=>id));
     next.links=topo.links.filter(([a,b])=>leafIds.has(a)&&spineIds.has(b)).map(([a,b])=>[a,b]);
-    for (const {list,key} of refs??[]) for (const item of next[list]??[]) if (moves[item[key]]) item[key]=moves[item[key]];
+    for (const ref of refs??[]) for (const {item} of refItems(next,ref)) if (moves[item[ref.key]]) item[ref.key]=moves[item[ref.key]];
     return next;
   }
   const topology={next,fullMesh,leafUsers,applyTopology};

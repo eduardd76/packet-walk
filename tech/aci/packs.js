@@ -29,10 +29,11 @@ const TwinPacks = (() => {
       {key:"vlan",label:"Sub-interface VLAN",type:"int",optional:true},{key:"ip",label:"Interface IP / prefix",type:"text"},
       {key:"peer",label:"Peer router IP",type:"text"},{key:"protocol",label:"Routing protocol",type:"enum",options:["BGP","OSPF","EIGRP","Static"]},
       {key:"routes",label:"Routes learned from the peer",type:"list"}],
-    leaves:[{key:"name",label:"Name",type:"text"},{key:"tep",label:"TEP address",type:"text"}]
+    leaves:[{key:"name",label:"Name",type:"text"},{key:"tep",label:"TEP address",type:"text"}],
+    firewalls:[{key:"name",label:"Name",type:"text"},{key:"mac",label:"Interface MAC (xxxx.xxxx.xxxx)",type:"text"}]
   };
   const typeLabels = {endpoints:"Endpoint",epgs:"EPG",externalEpgs:"External EPG",bds:"Bridge domain",vrfs:"VRF",
-    l3outs:"L3Out",contracts:"Contract",leaves:"Leaf"};
+    l3outs:"L3Out",contracts:"Contract",leaves:"Leaf",firewalls:"Firewall"};
 
   const packs = [
     {id:"routing",group:"Inside the fabric",title:"Routing between leaves",
@@ -95,6 +96,32 @@ const TwinPacks = (() => {
         "show system internal policy-mgr prefix  (compute leaf: external EPG prefixes and pcTags)",
         "show zoning-rule scope {vrfs.prod.vnid}  (compute leaf: 16385 → 15 outbound, {vrfs.prod.pcTag} → 16385 inbound)",
         "moquery -c l3extSubnet  (APIC: external EPG subnets and their scope)"]},
+    {id:"fw-gateway",group:"Firewalls",title:"Firewall as gateway (network-centric)",
+      summary:"BDs with unicast routing off: the leaves only bridge, and FW-Int holds each subnet’s gateway. Traffic between zones is bridged to the firewall, routed and checked there, and bridged back into the fabric: two fabric legs, each in its own BD VNID. ACI enforces nothing between zones; the firewall is the policy.",
+      presets:[
+        {id:"fw-hairpin",label:"Zone A → Zone B (hairpin)",flow:{source:"za1",destination:"zb1",protocol:"TCP",dstPort:443}},
+        {id:"fw-drop",label:"Dropped by the firewall (SSH)",flow:{source:"za1",destination:"zb1",protocol:"TCP",dstPort:22}},
+        {id:"fw-same-subnet",label:"Same subnet: no firewall",flow:{source:"za1",destination:"za2",protocol:"TCP",dstPort:443}},
+        {id:"fw-reply",label:"Reply in the session",flow:{source:"zb1",destination:"za1",protocol:"TCP",srcPort:443,dstPort:51000,reply:true}},
+        {id:"fw-no-session",label:"Reply with no session (dropped)",flow:{source:"zb1",destination:"za1",protocol:"TCP",srcPort:22,dstPort:51000,reply:true}},
+        {id:"fw-dest-leaf",label:"Destination on the firewall leaf",flow:{source:"za1",destination:"zb2",protocol:"TCP",dstPort:443}}],
+      verify:["show endpoint mac {firewalls.fw-int.mac}  (firewall leaf: the same MAC in {bds.zone-a.name} and {bds.zone-b.name}, on the firewall trunk)",
+        "moquery -c fvBD -f 'fv.BD.name==\"{bds.zone-a.name}\"' | egrep 'unicastRoute|unkMacUcastAct|arpFlood'  (APIC: unicastRoute no, flood, ARP flooding yes)",
+        "show vlan extended  (firewall leaf: VLANs {endpoints.za1.vlan} and {endpoints.zb1.vlan} on the firewall port map to {epgs.zone-a.name} and {epgs.zone-b.name})",
+        "show zoning-rule scope {vrfs.zones.vnid}  (any leaf: {vrfs.zones.name} is unenforced, so ACI permits everything between the zones)",
+        "packet-tracer input in-a tcp {endpoints.za1.ip} 51000 {endpoints.zb1.ip} 443  ({firewalls.fw-int.name}, ASA/FTD; PAN-OS: test security-policy-match)"]},
+    {id:"fw-perimeter",group:"Firewalls",title:"Perimeter firewall on the L3Out",
+      summary:"The L3Out peer is FW-Edge’s inside interface. Outbound, the ACI contract on the compute leaf and the firewall rule both apply, and the firewall translates the source to its outside address (PAT). Inbound, the firewall checks first, then the fabric. Either can drop.",
+      presets:[
+        {id:"edge-out",label:"Web to the internet (PAT)",flow:{source:"web01",destination:"ext",externalFrom:"internet",permit:"web-internet"}},
+        {id:"edge-fw-drop",label:"ACI permits, firewall drops",flow:{source:"web01",destination:"ext",externalIp:"198.19.66.10",permit:"web-internet"}},
+        {id:"edge-contract-drop",label:"Contract drops before the firewall",flow:{source:"web01",destination:"ext",externalFrom:"internet",avoid:"web-internet"}},
+        {id:"edge-partner-in",label:"Partner into Web",flow:{source:"ext",externalFrom:"partner",destination:"web01",permit:"partner-web"}},
+        {id:"edge-contract-in",label:"Firewall permits, contract drops",flow:{source:"ext",externalFrom:"partner",destination:"api01",protocol:"TCP",dstPort:8443}}],
+      verify:["show ip arp vrf {tenant}:{vrfs.prod.name} {l3outs.wan.peer}  (border leaf: the next hop resolves to {firewalls.fw-edge.mac}, {firewalls.fw-edge.name})",
+        "show ip route vrf {tenant}:{vrfs.prod.name} 0.0.0.0/0  (border leaf: next hop {l3outs.wan.peer}, the firewall)",
+        "show zoning-rule scope {vrfs.prod.vnid}  (compute leaf: the contract still decides inside the fabric)",
+        "show xlate / show conn  ({firewalls.fw-edge.name}, ASA/FTD: the PAT entry and the session; PAN-OS: show session all)"]},
     {id:"contracts",group:"Policy",title:"Contract direction and replies",
       summary:"A contract permits consumer → provider on the destination port. Replies come back through the return rule, which reverse filter ports make match the source port. A provider cannot open sessions to its consumer. vzAny and the preferred group change which groups a rule covers.",
       presets:[
@@ -153,7 +180,7 @@ const TwinPacks = (() => {
     }
     return {protocol:"TCP",dstPort:8443,...flow};
   }
-  const side = (id,preset,cfg) => id==="ext"?Boolean(preset.flow.externalFrom&&outsideAddress(cfg,preset.flow.externalFrom)):Boolean(find(cfg,"endpoints",id));
+  const side = (id,preset,cfg) => id==="ext"?Boolean(preset.flow.externalIp||preset.flow.externalFrom&&outsideAddress(cfg,preset.flow.externalFrom)):Boolean(find(cfg,"endpoints",id));
   const available = (preset,cfg) => {
     const {source,destination,permit,avoid,portFrom,replyTo}=preset.flow, contract=permit??portFrom??avoid??replyTo;
     return source!==destination&&side(source,preset,cfg)&&side(destination,preset,cfg)&&(!contract||Boolean(find(cfg,"contracts",contract)));
@@ -161,9 +188,15 @@ const TwinPacks = (() => {
   // The config a pack needs, derived from its presets: endpoints → EPGs → BDs → VRFs, the contracts
   // between those EPGs, and both leaves. Deriving it keeps the form right when a learner remaps things.
   function entitiesFor(pack,cfg) {
-    const ids={endpoints:new Set(),epgs:new Set(),externalEpgs:new Set(),bds:new Set(),vrfs:new Set(),l3outs:new Set(),contracts:new Set()};
+    const ids={endpoints:new Set(),epgs:new Set(),externalEpgs:new Set(),bds:new Set(),vrfs:new Set(),l3outs:new Set(),contracts:new Set(),firewalls:new Set()};
+    // A firewall belongs in the form when it is the gateway of a zone the presets use, or the peer of their L3Out.
+    const fwFor=(pred)=>(cfg.firewalls??[]).filter((f)=>f.interfaces.some(pred)).forEach((f)=>ids.firewalls.add(f.id));
     for (const preset of pack.presets.filter((p)=>available(p,cfg))) {
       const ext=preset.flow.externalFrom&&find(cfg,"externalEpgs",preset.flow.externalFrom);
+      if (preset.flow.source==="ext"||preset.flow.destination==="ext") {
+        const out=ext?find(cfg,"l3outs",ext.l3out):(cfg.l3outs??[])[0];
+        if (out) fwFor((i)=>i.l3out===out.id);
+      }
       if (ext) {
         // Classification is VRF-wide, so every external EPG in the VRF competes and belongs in the form.
         const vrf=find(cfg,"l3outs",ext.l3out).vrf;
@@ -174,6 +207,7 @@ const TwinPacks = (() => {
         const ep=find(cfg,"endpoints",id), epg=ep&&find(cfg,"epgs",ep.epg), bd=epg&&find(cfg,"bds",epg.bd);
         if (ep) ids.endpoints.add(ep.id);
         if (epg) ids.epgs.add(epg.id);
+        if (epg&&bd?.unicastRouting===false) fwFor((i)=>i.epg===epg.id);
         if (bd) { ids.bds.add(bd.id); ids.vrfs.add(bd.vrf); }
       }
     }
