@@ -117,7 +117,9 @@ topology: {
     check: {on, cmd, why, approx},        // the switch command shown on the diagram (optional)
     hop?,                                 // true: the packet moves straight from the previous step's
                                           // node to this one (e.g. across EVPN's vPC peer-link)
+    packet: [layer, ...],                 // the header stack after this step, outermost first (packet x-ray)
   }],
+  packet: [layer, ...],                   // the packet as it arrives on the first device, before any step
   outcome: "deliver" | "deny" | "unreachable" | "unsupported",
   spine,                                  // the node a "transit" step crosses
   source, destination, protocol, dstPort, srcPort, host,
@@ -137,9 +139,27 @@ Step IDs with roles in the scene and app:
 
 Use `PacketWalk.layout.fabric(leafIds, spineIds, focus)` for leaf/spine positions, or set `xyz` yourself. The scene fits whatever you return. `focus` lists the leaves this trace uses (source and destination leaf, border leaf). It returns `{xyz, compact}`: with up to four leaves every leaf stays an open chassis in one row (the 2×2 sample's coordinates never change); with more, the focus leaves are open in front and the others are in `compact` (a `Set`), placed in up to three rows behind. Give a compact leaf `compact:true` and no `pipeline`, so the scene draws it as a small closed box with its name; never put a step on a compact node (`core/topology.test.js` checks this on a 12-leaf fabric). `layout.clos(...)` returns just `xyz`. `PacketWalk.net` has IPv4 and MAC helpers (`ipNumber`, `parsePrefix`, `inPrefix`, `isMac`).
 
+## The packet x-ray: `run.packet` and `step.packet`
+
+The ribbon under the diagram shows the packet's headers at each step. The pack gives the full stack; the core (`core/xray.js`, `PacketXray.diff`) works out what was **added**, **removed** (shown as a ghost for one step), **changed** (old → new) and **read**, so a pack never marks those states itself.
+
+```js
+layer = {id, name, group, fields:[[key, value], ...],   // values are strings
+         read?:[key],     // fields this step's decision used (underlined)
+         enc?:true,       // this layer encrypts what follows it (lock, hatched inner layers)
+         approx?:[key],   // computed but illustrative values (≈)
+         desc?:[key]}     // a description in the slot, not an address the model holds ("BD gateway MAC")
+```
+
+- `id` must stay the same for the same header across steps (it is the diff key) and be unique in a stack. Shared IDs: `eth`, `dot1q`, `ip`, `l4`, `arp`, `outer-eth`, `outer-ip`, `outer-udp`, `vxlan`, `ivxlan`, `esp`. Shared field keys: `src`, `dst`, `VLAN`, `ports`, `type`, `dst port`, `VNI`, `VNID`, `sclass`, `SP`, `label`.
+- `group` names the envelope shown as a bracket: `Original packet` for the host's packet, one group per overlay (`VXLAN · EVPN fabric`, `iVXLAN · ACI fabric`, `IPsec · SD-WAN overlay`).
+- Show only what the model computes. Protocol constants (UDP 4789, 48879, 12346) are plain values; addresses the config does not hold go in as a `desc` value, never as an invented address.
+- Build the stacks with `PacketXray.walk(steps, arrival, at)`, next to `checkFor`: `at(step, stack)` returns `{stack?, read?:{layerId:[keys]}}` and `walk` gives each step its own copy. See `packetsFor` in `tech/sdwan/model.js` (the smallest example).
+- The scene leaves room for the ribbon with `scene.inset(px)`; layout coordinates do not change.
+
 ## Tests you get for free
 
-`core/contract.test.js` finds every `tech/*/pack.js` and, for **every preset of every use case**, checks that the run meets the contract above: known nodes, unique step IDs, steps on known nodes, links between known nodes, `web` and `app` present. You still write the golden traces (see CONTRIBUTING.md). The contract test only proves the scene can draw your run, not that it is right.
+`core/contract.test.js` finds every `tech/*/pack.js` and, for **every preset of every use case**, checks that the run meets the contract above: known nodes, unique step IDs, steps on known nodes, links between known nodes, `web` and `app` present, and a valid `packet` on the run and on every step (unique layer IDs, string values, `read`/`approx`/`desc` naming real fields). You still write the golden traces (see CONTRIBUTING.md). The contract test only proves the scene can draw your run, not that it is right.
 
 ```sh
 node --test

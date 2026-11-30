@@ -14,6 +14,8 @@ It complements emulators such as EVE-NG, GNS3, and containerlab rather than repl
 - **VXLAN BGP EVPN** (NX-OS style). L2VNI bridging with Type-2 MAC routes, symmetric IRB through the L3VNI, the distributed anycast gateway, ARP suppression, BUM by ingress replication or multicast, glean for silent hosts, a border leaf with Type-5 prefix routes, and vPC with an anycast VTEP (VIP next hop, peer-link to orphans, member failure). See [VXLAN EVPN](#vxlan-evpn) below.
 - **Cisco SD-WAN** (Catalyst SD-WAN, IOS XE WAN Edges). Service VPNs as separate routing tables, OMP routes whose next hops are TLOCs, a centralized data policy applied from-service to a site list, tunnel choice by color, restrict and TLOC preference, IPsec between TLOCs, and transport or edge failure. vSmart is drawn with control links only: it never forwards data. See [Cisco SD-WAN](#cisco-sd-wan) below.
 
+**Packet x-ray.** Under the diagram, the packet's headers change as it walks: you see the 802.1Q tag consumed at the access port, the VXLAN, iVXLAN or IPsec headers added at encap and removed at decap, MACs rewritten when routed, and the field each lookup reads, with real values from the trace. The timeline shows the header depth of each step, so the encapsulation profile of a walk is visible before you press Play.
+
 More technologies plug in as packs: see [docs/TECH-PACK.md](docs/TECH-PACK.md) to write one, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, and [CONTRIBUTING.md](CONTRIBUTING.md) for the accuracy rules.
 
 **Try it in your browser:** https://eduardd76.github.io/packet-walk/
@@ -168,6 +170,7 @@ With equal TLOC preference a real edge load-shares across the tunnels; the twin 
 | `index.html` | Page and script load order |
 | `core/registry.js` | Technology-pack registry and layout helpers |
 | `core/scene.js` | 3D fabric, switch cutaways, and packet animation |
+| `core/xray.js` | Packet x-ray: compares the header stacks of consecutive steps |
 | `core/app.js`, `core/style.css` | Use-case picker, map-to-your-lab form, flow controls, timeline, command box, configuration import/export, and browser persistence |
 | `tech/aci/model.js` | ACI forwarding, policy decisions, step explanations, and switch commands |
 | `tech/aci/config.js`, `tech/aci/sample-fabric.json` | ACI validation and sample fabric |
