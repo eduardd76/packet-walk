@@ -33,6 +33,8 @@ test("every preset step has a command, and no text says undefined, NaN or null",
     }
     assert.ok(!/undefined|NaN|null/.test(JSON.stringify([r.host, r.stopText ?? "", r.deliverText ?? "", r.legs ?? ""])), pack.id + "/" + preset.id);
     for (const s of r.steps.filter((x) => x.badge)) assert.ok(s.badge.text.length <= 32, s.badge.text);
+    for (const s of r.steps) assert.ok(s.label.length <= 7, "tray label too long: " + s.label);
+    for (const n of Object.values(r.nodes)) for (const l of n.standby ?? []) assert.ok(l.length <= 7, "standby label too long: " + l);
   }
 });
 

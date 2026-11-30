@@ -224,6 +224,19 @@ test("the inner Ethernet header is rewritten at encap: the edge routed the packe
   const e = layer(step(run, "encap"), "eth");
   assert.equal(field(e, "src"), "0000.0c9f.f45c");
   assert.ok(e.desc.includes("dst") && e.approx.includes("dst"), "the inner destination MAC is a placeholder, not a modelled value");
+  assert.equal(field(e, "dst"), "placeholder");
+  assert.match(step(run, "encap").detail, /fixed placeholder destination that the egress edge ignores/);
+});
+
+test("the SGACL step shows it used the source SGT carried in the GPO header", () => {
+  const run = trace({source: "emp1", destination: "srv1"});
+  const ip = layer(step(run, "policy"), "ip");
+  assert.equal(field(ip, "SGT"), "17 (from the GPO header, at decap)");
+  assert.ok(ip.desc.includes("SGT") && ip.read.includes("SGT"));
+  assert.equal(field(layer(step(run, "decap"), "ip"), "SGT"), "17 (from the GPO header, at decap)");
+  assert.equal(field(layer(step(run, "deliver"), "ip"), "SGT"), undefined, "the host never sees the SGT");
+  const local = trace({source: "emp1", destination: "emp2", dstPort: 445});
+  assert.equal(field(layer(step(local, "policy"), "ip"), "SGT"), "17 (local binding)");
   assert.deepEqual(layer(step(run, "lookup"), "eth").fields, [["src", "0050.56a1.0011"], ["dst", "0000.0c9f.f45c"]], "unchanged until encap");
 });
 
