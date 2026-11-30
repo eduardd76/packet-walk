@@ -230,8 +230,8 @@ test("Outbound to the internet routes via the border leaf; 0.0.0.0/0 classifies 
   assert.equal(fact(step(run, "classify"), "External EPG"), "Internet");
   assert.equal(fact(step(run, "classify"), "Class pcTag"), 15);
   assert.equal(step(run, "policy").at, "l101");
-  assert.equal(fact(step(run, "encap"), "Outer destination TEP"), "192.0.2.102");
-  assert.equal(step(run, "egress-lookup").at, "l102", "the border leaf routes it to the L3Out peer");
+  assert.equal(fact(step(run, "encap"), "Outer destination TEP"), "192.0.2.103");
+  assert.equal(step(run, "egress-lookup").at, "l103", "the border (service) leaf routes it to the L3Out peer");
   assert.equal(run.steps.at(-1).at, "fw-edge", "the L3Out peer is the perimeter firewall");
   assert.equal(run.deliverText, "Sent to 198.19.99.10 via FW-Edge");
 });
@@ -247,7 +247,7 @@ test("Longest prefix wins: the partner /24 beats 0.0.0.0/0, and the partner is p
   const run = ext({source: "ext", destination: "web01", externalIp: "198.19.20.15"});
   assert.equal(run.outcome, "deliver");
   const classify = step(run, "source-epg");
-  assert.equal(classify.at, "l102", "the border leaf classifies the outside source");
+  assert.equal(classify.at, "l103", "the border leaf classifies the outside source");
   assert.equal(fact(classify, "Matched subnet"), "198.19.20.0/24");
   assert.equal(fact(classify, "Class pcTag"), 16391);
   assert.equal(fact(classify, "Shorter matches"), "0.0.0.0/0 (Internet)");
@@ -264,11 +264,13 @@ test("The same host and port from an internet address is dropped on the compute 
 });
 
 test("A host on the border leaf reaches the L3Out without using the fabric", () => {
-  const run = ext({source: "web02", destination: "ext", externalIp: "198.19.99.10"});
+  // The sample keeps hosts off the service leaf; this lesson runs on a copy with Web-02 there.
+  const c = structuredClone(cfg); c.endpoints.find((e) => e.id === "web02").leaf = "l103";
+  const run = AciLab.trace(c, TwinConfig.validate(c), {protocol: "TCP", dstPort: 443, source: "web02", destination: "ext", externalIp: "198.19.99.10"});
   assert.equal(run.outcome, "deliver");
   assert.equal(run.local, true);
   assert.ok(!run.steps.some((s) => s.id === "transit"), "no fabric crossing");
-  assert.ok(run.steps.every((s) => s.at === "l102" || s.at === "fw-edge"));
+  assert.ok(run.steps.every((s) => s.at === "l103" || s.at === "fw-edge"));
 });
 
 test("Without a covering route the packet is dropped, even though an external EPG would classify it", () => {
@@ -453,16 +455,16 @@ test("Validation: preferred-group members need the VRF setting; 'any' is allowed
 
 test("the topology is no longer fixed: a third leaf and a third spine validate and trace", () => {
   const cfg = structuredClone(TwinConfig.demo);
-  cfg.leaves.push({id: "leaf103", name: "Leaf 103", tep: "192.0.2.103"});
+  cfg.leaves.push({id: "leaf104", name: "Leaf 104", tep: "192.0.2.104"});
   cfg.spines.push({id: "spine203", name: "Spine 203"});
-  cfg.links.push(["leaf103", "s201"], ["leaf103", "spine203"], ["l101", "spine203"]);
-  cfg.endpoints.push({id: "web04", name: "Web-04", epg: "web", leaf: "leaf103", ip: "198.51.100.13", mac: "0200.0000.0013", port: "Eth1/13", vlan: 110});
+  cfg.links.push(["leaf104", "s201"], ["leaf104", "spine203"], ["l101", "spine203"]);
+  cfg.endpoints.push({id: "web04", name: "Web-04", epg: "web", leaf: "leaf104", ip: "198.51.100.13", mac: "0200.0000.0013", port: "Eth1/13", vlan: 110});
   const index = TwinConfig.validate(cfg);
   const run = AciLab.trace(cfg, index, {source: "web01", destination: "web04", protocol: "TCP", dstPort: 8443});
   assert.equal(run.outcome, "deliver");
   assert.equal(run.spine, "s201", "the first spine both leaves reach");
-  assert.equal(step(run, "deliver").at, "leaf103");
-  assert.ok(run.nodes.leaf103.xyz[0] > run.nodes.l102.xyz[0], "leaves are laid out left to right");
+  assert.equal(step(run, "deliver").at, "leaf104");
+  assert.ok(run.nodes.leaf104.xyz[0] > run.nodes.l102.xyz[0], "leaves are laid out left to right");
   const viaNew = AciLab.trace(cfg, index, {source: "web01", destination: "web04", protocol: "TCP", dstPort: 8443, unavailableSpine: "s201"});
   assert.equal(viaNew.spine, "spine203");
 });
@@ -569,9 +571,17 @@ test("zones: FW-Int drops TCP/22 and the run says so on the firewall step", () =
 });
 
 test("zones: with the destination on the firewall leaf the second leg stays local", () => {
-  const run = zt({source: "za1", destination: "zb2"});
+  const c = structuredClone(cfg); c.endpoints.find((e) => e.id === "zb2").leaf = "l103";
+  const run = AciLab.trace(c, TwinConfig.validate(c), {protocol: "TCP", dstPort: 443, source: "za1", destination: "zb2"});
   assert.equal(run.outcome, "deliver");
   assert.ok(!ids(run).includes("encap-2") && !ids(run).includes("transit-2"));
+});
+
+test("zones: with the firewall on the service leaf the hairpin crosses three leaves", () => {
+  const run = zt({source: "za1", destination: "zb2"});
+  assert.equal(run.outcome, "deliver");
+  assert.ok(ids(run).includes("transit") && ids(run).includes("transit-2"));
+  assert.deepEqual([step(run, "to-firewall").at, step(run, "ingress-2").at, step(run, "ingress").at, step(run, "deliver").at], ["l103", "l103", "l101", "l102"]);
 });
 
 test("zones: hosts in the same subnet never reach the firewall", () => {
@@ -709,8 +719,8 @@ test("scene: outbound through FW-Edge shows the PAT rewrite on its deliver step;
 });
 test("scene: a firewall chassis never overlaps a leaf, also on a fabric with more leaves", () => {
   const wide = structuredClone(cfg);
-  for (const id of ["l103", "l104"]) wide.leaves.push({...wide.leaves[0], id, name: "Leaf " + id.slice(1), tep: "10.0.72." + id.slice(1)});
-  for (const l of ["l103", "l104"]) for (const s of wide.spines) wide.links.push([l, s.id]);
+  for (const id of ["l104", "l105"]) wide.leaves.push({...wide.leaves[0], id, name: "Leaf " + id.slice(1), tep: "10.0.72." + id.slice(1)});
+  for (const l of ["l104", "l105"]) for (const s of wide.spines) wide.links.push([l, s.id]);
   for (const [c, ix] of [[cfg, index], [wide, TwinConfig.validate(wide)]]) {
     for (const id of ["fw-hairpin", "edge-out"]) {
       const p = TwinPacks.packs.flatMap((k) => k.presets).find((x) => x.id === id);

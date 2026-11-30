@@ -104,7 +104,7 @@ const TwinPacks = (() => {
         {id:"fw-same-subnet",label:"Same subnet: no firewall",flow:{source:"za1",destination:"za2",protocol:"TCP",dstPort:443}},
         {id:"fw-reply",label:"Reply in the session",flow:{source:"zb1",destination:"za1",protocol:"TCP",srcPort:443,dstPort:51000,reply:true}},
         {id:"fw-no-session",label:"Reply with no session (dropped)",flow:{source:"zb1",destination:"za1",protocol:"TCP",srcPort:22,dstPort:51000,reply:true}},
-        {id:"fw-dest-leaf",label:"Destination on the firewall leaf",flow:{source:"za1",destination:"zb2",protocol:"TCP",dstPort:443}}],
+        {id:"fw-three-leaves",label:"Three leaves: firewall on the service leaf",flow:{source:"za1",destination:"zb2",protocol:"TCP",dstPort:443}}],
       verify:["show endpoint mac {firewalls.fw-int.mac}  (firewall leaf: the same MAC in {bds.zone-a.name} and {bds.zone-b.name}, on the firewall trunk)",
         "moquery -c fvBD -f 'fv.BD.name==\"{bds.zone-a.name}\"' | egrep 'unicastRoute|unkMacUcastAct|arpFlood'  (APIC: unicastRoute no, flood, ARP flooding yes)",
         "show vlan extended  (firewall leaf: VLANs {endpoints.za1.vlan} and {endpoints.zb1.vlan} on the firewall port map to {epgs.zone-a.name} and {epgs.zone-b.name})",
@@ -186,7 +186,7 @@ const TwinPacks = (() => {
     return source!==destination&&side(source,preset,cfg)&&side(destination,preset,cfg)&&(!contract||Boolean(find(cfg,"contracts",contract)));
   };
   // The config a pack needs, derived from its presets: endpoints → EPGs → BDs → VRFs, the contracts
-  // between those EPGs, and both leaves. Deriving it keeps the form right when a learner remaps things.
+  // between those EPGs, and the leaves they sit on. Deriving it keeps the form right when a learner remaps things.
   function entitiesFor(pack,cfg) {
     const ids={endpoints:new Set(),epgs:new Set(),externalEpgs:new Set(),bds:new Set(),vrfs:new Set(),l3outs:new Set(),contracts:new Set(),firewalls:new Set()};
     // A firewall belongs in the form when it is the gateway of a zone the presets use, or the peer of their L3Out.
@@ -217,7 +217,11 @@ const TwinPacks = (() => {
       if (sides.length&&sides.every(inPack)) ids.contracts.add(c.id);
     }
     const list=Object.entries(ids).flatMap(([type,set])=>[...set].map((id)=>({type,id})));
-    return [...list,...cfg.leaves.map(({id})=>({type:"leaves",id}))];
+    // The leaves those objects sit on: hosts, the L3Out's border leaf, the firewalls' ports.
+    const used=new Set([...[...ids.endpoints].map((id)=>find(cfg,"endpoints",id)?.leaf),
+      ...[...ids.l3outs].map((id)=>find(cfg,"l3outs",id)?.leaf),
+      ...[...ids.firewalls].flatMap((id)=>find(cfg,"firewalls",id)?.interfaces.map((i)=>i.leaf??find(cfg,"l3outs",i.l3out)?.leaf)??[])]);
+    return [...list,...cfg.leaves.filter(({id})=>used.has(id)).map(({id})=>({type:"leaves",id}))];
   }
 
   // find, label, applyValues and resolve come from the core kit.

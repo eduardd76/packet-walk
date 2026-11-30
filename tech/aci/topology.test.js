@@ -16,7 +16,7 @@ const topSystem = {totalCount: "6", imdata: [sys(1, "apic1", "controller", "10.0
 const fabricLink = {totalCount: "6", imdata: [link(101, 201), link(101, 201), link(101, 202), link(102, 201), link(102, 202), link(201, 103)]};
 
 test("new ACI switches continue the sample's numbering", () => {
-  assert.deepEqual(Topo.newLeaf(Config.demo), {id: "l103", name: "Leaf 103", tep: "192.0.2.103"});
+  assert.deepEqual(Topo.newLeaf(Config.demo), {id: "l104", name: "Leaf 104", tep: "192.0.2.104"});
   assert.deepEqual(Topo.newSpine(Config.demo), {id: "s203", name: "Spine 203"});
 });
 
@@ -51,8 +51,9 @@ test("APIC import reports endpoints on leaves the import does not contain", () =
   const ids = new Set(r.leaves.map((l) => l.id));
   const orphans = Core.topology.leafUsers(Config.demo, [{list: "endpoints", key: "leaf", label: "endpoint"}, {list: "l3outs", key: "leaf", label: "L3Out"}],
     (leaf) => !ids.has(leaf));
-  assert.equal(orphans.length, Config.demo.endpoints.length + 1);
-  assert.ok(orphans.some((o) => o.label === "L3Out" && o.leaf === "l102"));
+  // Leaf 103 is in the import, so only the hosts on 101 and 102 are orphans; the L3Out on 103 is not.
+  assert.equal(orphans.length, Config.demo.endpoints.filter((e) => e.leaf !== "l103").length);
+  assert.ok(!orphans.some((o) => o.label === "L3Out"));
 });
 
 test("APIC import explains bad input", () => {

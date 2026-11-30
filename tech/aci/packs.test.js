@@ -181,7 +181,7 @@ test("policy commands follow the zoning rule that decided the flow", () => {
 });
 
 test("firewall use cases: every preset is available and has the outcome it names", () => {
-  const expect = {"fw-hairpin": "deliver", "fw-drop": "deny", "fw-same-subnet": "deliver", "fw-reply": "deliver", "fw-no-session": "deny", "fw-dest-leaf": "deliver",
+  const expect = {"fw-hairpin": "deliver", "fw-drop": "deny", "fw-same-subnet": "deliver", "fw-reply": "deliver", "fw-no-session": "deny", "fw-three-leaves": "deliver",
     "edge-out": "deliver", "edge-fw-drop": "deny", "edge-contract-drop": "deny", "edge-partner-in": "deliver", "edge-contract-in": "deny"};
   const fwPacks = TwinPacks.packs.filter((p) => p.id === "fw-gateway" || p.id === "fw-perimeter");
   assert.deepEqual(fwPacks.map((p) => p.id), ["fw-gateway", "fw-perimeter"]);

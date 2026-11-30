@@ -16,7 +16,7 @@ for (const dir of fs.readdirSync(techDir)) {
 
 const ids = (prefix, n, start = 1) => Array.from({length: n}, (_, i) => prefix + (start + i));
 
-test("the 2-leaf, 2-spine sample keeps its coordinates, with or without a focus", () => {
+test("a 2-leaf, 2-spine fabric keeps its coordinates, with or without a focus", () => {
   const expected = {l101: [-4.8, .6, .1], l102: [4.8, .6, .1], s201: [-3.3, 3.1, -2.9], s202: [3.3, 3.1, -2.9]};
   for (const focus of [undefined, ["l101"], ["l101", "l102"]]) {
     const plan = layout.fabric(["l101", "l102"], ["s201", "s202"], focus);
@@ -24,6 +24,11 @@ test("the 2-leaf, 2-spine sample keeps its coordinates, with or without a focus"
     assert.equal(plan.compact.size, 0);
   }
   assert.deepEqual(layout.clos(["l101", "l102"], ["s201", "s202"]), expected);
+});
+
+test("the 3-leaf ACI sample (Leaf 103 is the service leaf) keeps its coordinates", () => {
+  assert.deepEqual(layout.fabric(["l101", "l102", "l103"], ["s201", "s202"]).xyz,
+    {l101: [-9.6, .6, .1], l102: [0, .6, .1], l103: [9.6, .6, .1], s201: [-3.3, 3.1, -2.9], s202: [3.3, 3.1, -2.9]});
 });
 
 // Footprints (half width in x, half depth in z) as core/scene.js draws them.
