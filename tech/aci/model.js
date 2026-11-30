@@ -375,6 +375,25 @@ const AciLab = (() => {
     return {nodes,links:[...cfg.links,["web",source.leaf],["app",destination.leaf]],steps,source,destination,host:destination.name,protocol,dstPort,srcPort,
       spine:undefined,unavailableSpine:flow.unavailableSpine,outcome:"unsupported",local:true,learned:true,traffic:arp?"arp":"unicast",flooded:false,stopText,packet};
   }
+  // Scene hints for a firewall walk (core: step.leg, run.legs, step.badge): the leg a step belongs to (before or after
+  // the firewall) and the firewall's verdict as a badge on its step.
+  // A firewall stands beside the outermost open leaf on its leaf's side, clear of every chassis (x), a little forward (z);
+  // what lies behind it (the internet) sits in front of it. Scene hints: a slim ember chassis, a cloud.
+  const besideFabric=(cfg,plan,leafId)=>{
+    const side=plan.xyz[leafId][0]>=0?1:-1;
+    const outer=Math.max(...cfg.leaves.filter((l)=>!plan.compact.has(l.id)&&(plan.xyz[l.id][0]>=0?1:-1)===side).map((l)=>side*plan.xyz[l.id][0]));
+    return side*(outer+5.1);
+  };
+  const fwNode=(fw,x,extra={})=>({type:"Firewall",label:fw.name,pipeline:true,size:"slim",accent:"ember",standby:["Rules","Session"],xyz:[x,0,1.2],...extra});
+  function fwBadge(d) {
+    if (d.reason==="session") return {text:"✓ session hit",tone:"permit"};
+    if (d.reason==="rule") return {text:(d.permits?"✓ seq ":"✕ seq ")+d.rule.seq+" "+d.rule.name,tone:d.permits?"permit":"deny"};
+    return {text:"✕ "+({default:"implicit deny","no-route":"no route","no-session":"no session"}[d.reason]??d.reason),tone:"deny"};
+  }
+  function markLegs(steps,turn,d) {
+    let leg=1;
+    for (const s of steps) { if (s.id===turn) leg=2; s.leg=leg; if (s.id==="firewall") s.badge=fwBadge(d); }
+  }
   function traceZones(cfg,index,flow,source,destination) {
     const {protocol,dstPort,unavailableSpine}=flow;
     const srcPort=flow.srcPort??EPHEMERAL;
@@ -386,11 +405,10 @@ const AciLab = (() => {
     const plan=placement(cfg,[source.leaf,fwLeaf,destination.leaf]), layout=plan.xyz;
     const nodes=Object.fromEntries(cfg.leaves.map((leaf)=>[leaf.id,leafNode(leaf,plan)]));
     for (const sp of cfg.spines) nodes[sp.id]={type:"Spine",label:sp.name,xyz:layout[sp.id]};
-    const fx=layout[fwLeaf][0], side=fx>=0?1:-1;
-    nodes[fw.id]={type:"Firewall",label:fw.name,tep:inIf.port,pipeline:true,standby:["Route","Rules","Session"],xyz:[fx+side*4.6,0,2.4]};
+    nodes[fw.id]=fwNode(fw,besideFabric(cfg,plan,fwLeaf),{tep:inIf.port});
     const same=source.leaf===destination.leaf;
-    nodes.web={type:"Endpoint",label:source.name,port:source.port+" · VLAN "+source.vlan,xyz:[layout[source.leaf][0]-(same?1.5:0),0,3.5]};
-    nodes.app={type:"Endpoint",label:destination.name,port:destination.port+" · VLAN "+destination.vlan,xyz:[layout[destination.leaf][0]+(same?1.5:0),0,3.5]};
+    nodes.web={type:"Endpoint",label:source.name,port:source.port+" · VLAN "+source.vlan,xyz:[layout[source.leaf][0]-(same?2.2:0),0,3.5]};
+    nodes.app={type:"Endpoint",label:destination.name,port:destination.port+" · VLAN "+destination.vlan,xyz:[layout[destination.leaf][0]+(same?2.2:0),0,3.5]};
     const links=[...cfg.links,["web",source.leaf],["app",destination.leaf],[fw.id,fwLeaf,{kind:"peer",label:inIf.port+" · VLANs "+inIf.vlan+", "+outIf.vlan}]];
     const L=(id)=>nodes[id].label, tepOf=(id)=>nodes[id].tep;
     const view=(ep)=>({name:ep.name,ip:ep.ip,mac:ep.mac,port:ep.port,vlan:ep.vlan,pcTag:ep.epg.pcTag,epg:ep.epg.name,leaf:L(ep.leaf)});
@@ -475,10 +493,12 @@ const AciLab = (() => {
     const ctx={nodes,tenant:cfg.tenant,vrf,fw,inIf,outIf,src:view(source),dst:view(destination),srcBd,dstBd,protocol,srcPort,dstPort,
       fwIf:{leafName:L(fwLeaf)},dstLeafName:L(destination.leaf),reason:d.reason,fwLocal,dstLocal:destination.leaf===fwLeaf,fwTep:tepOf(fwLeaf),dstTep:tepOf(destination.leaf)};
     for (const st of steps) st.check=zoneCheck(st,ctx);
+    markLegs(steps,"ingress-2",d);
     const packet=zonePackets(steps,{src:view(source),dst:view(destination),fw,inIf,outIf,srcBd,dstBd,protocol,srcPort,dstPort,
       srcTep:tepOf(source.leaf),fwTep:tepOf(fwLeaf),dstTep:tepOf(destination.leaf)});
     return {nodes,links,steps,source,destination,host:destination.name,protocol,dstPort,srcPort,spine:leg1&&leg1!=="none"?leg1:undefined,unavailableSpine,
-      outcome,local:false,learned:true,traffic:"unicast",flooded:false,packet,stopText:noPath?"No fabric path":undefined};
+      outcome,local:false,learned:true,traffic:"unicast",flooded:false,packet,stopText:noPath?"No fabric path":undefined,
+      legs:[{label:"Leg 1 · "+srcBd.name+" → "+fw.name},{label:"Leg 2 · "+fw.name+" → "+dstBd.name}]};
   }
 
   function trace(cfg, index, flow) {
@@ -796,11 +816,12 @@ const AciLab = (() => {
     const routerLabel=fwEdge?(match?.ext.name??"Outside"):l3out?"Router "+l3out.peer:"External network";
     const routerLeaf=border??compute;
     const endpointXyz=[layout[compute][0]-(local?1.5:0)*(inbound?-1:1),0,3.5];
-    const fx=layout[routerLeaf][0], side=fx>=0?1:-1;
-    if (fwEdge) nodes[fwEdge.id]={type:"Firewall",label:fwEdge.name,pipeline:true,standby:["Route","Rules","Session"],xyz:[fx+side*4.6,0,2.4]};
-    const routerXyz=fwEdge?[fx+side*9.2,0,2.4]:[layout[routerLeaf][0]+(local?1.5:0)*(inbound?-1:1),0,3.5];
+    const fwX=fwEdge?besideFabric(cfg,plan,routerLeaf):0;
+    if (fwEdge) nodes[fwEdge.id]=fwNode(fwEdge,fwX);
+    const routerXyz=fwEdge?[fwX,0,4.9]:[layout[routerLeaf][0]+(local?1.5:0)*(inbound?-1:1),0,3.5];
     nodes.web=inbound?{type:"Endpoint",label:routerLabel+" · "+externalIp,xyz:routerXyz}:{type:"Endpoint",label:ep.name,xyz:endpointXyz};
     nodes.app=inbound?{type:"Endpoint",label:ep.name,xyz:endpointXyz}:{type:"Endpoint",label:routerLabel,xyz:routerXyz};
+    if (fwEdge) nodes[inbound?"web":"app"].shape="cloud";
     const epPort=ep.port+" · VLAN "+ep.vlan, routerPort=l3out?l3out.port+(l3out.vlan?" · VLAN "+l3out.vlan:" · routed"):null;
     nodes.web.port=inbound?routerPort:epPort;
     nodes.app.port=inbound?epPort:routerPort;
@@ -814,7 +835,17 @@ const AciLab = (() => {
     const host=inbound?ep.name:routerLabel+" → "+externalIp;
     const view=(e)=>e.id==="ext"?{name:e.name,ip:e.ip,pcTag:e.epg.pcTag,epg:e.epg.name}:
       {name:e.name,ip:e.ip,mac:e.mac,port:e.port,vlan:e.vlan,pcTag:e.epg.pcTag,epg:e.epg.name,leaf:nodes[e.leaf].label};
-    const result=(extra)=>(withChecks(steps,{nodes,tenant:cfg.tenant,vrf,bd,src:view(source),dst:view(destination),bridged:false,arp:false,flooded:false,
+    // Legs before and after FW-Edge, its verdict badge, and the PAT rewrite as a badge on the way out.
+    const result=(extra)=>{
+      if (fwd&&steps.some((s)=>s.id==="firewall")) {
+        markLegs(steps,inbound?"from-firewall":"deliver",fwd);
+        const out=steps.find((s)=>s.id==="deliver"&&s.at===fwEdge.id);
+        if (out&&fwd.nat) out.badge={text:"PAT → "+fwd.nat.src+(fwd.nat.srcPort?":"+fwd.nat.srcPort:""),tone:"rewrite"};
+        extra={...extra,legs:inbound?[{label:"Outside · "+fwEdge.name},{label:"Inside · fabric"}]:[{label:"Inside · fabric → "+fwEdge.name},{label:"Outside · internet"}]};
+      }
+      return result0(extra);
+    };
+    const result0=(extra)=>(withChecks(steps,{nodes,tenant:cfg.tenant,vrf,bd,src:view(source),dst:view(destination),bridged:false,arp:false,flooded:false,
       learned,local,gipo:null,outcome,permits,zoning:decision.zoning,ext:{ip:externalIp,inbound,l3out:l3out??{},routed:!!route},fwEdge,fwIn,fwOut,fwd,protocol,srcPort,dstPort}),{nodes,links,steps,source,destination,host,protocol,dstPort,srcPort,spine,unavailableSpine,outcome,local,learned,
       traffic:"unicast",flooded:false,external:{inbound,ip:externalIp,l3out:l3out?.id,match:match?.ext.id??null,pcTag:match?.pcTag??null},
       packet:externalPackets(steps,{inbound,local,ep,l3out,externalIp,protocol,srcPort,dstPort,vnid:vrf.vnid,sclass:source.epg.pcTag??"none",

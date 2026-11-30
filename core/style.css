@@ -374,3 +374,5 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 @media(max-width:900px){.viewtop .orbit-hint{display:none}}
 .xr-layers:has(>.xr-fold){display:block}.xr-fold>.xr-layer+.xr-layer{margin-top:5px}
 .xray .xr-fold{margin:0;padding:0;border:0;background:none}
+/* Legs (step.leg): each strip cell's rule takes its leg's colour, faint until the packet has passed it. */
+.stages button[data-leg]{border-top-color:color-mix(in srgb,var(--leg) 40%,#38474d)}.stages button[data-leg].done{border-top-color:var(--leg);color:#c4d6dc}.stages button[data-leg][aria-current=step]{border-top-color:var(--mint)}

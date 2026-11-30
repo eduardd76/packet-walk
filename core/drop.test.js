@@ -22,3 +22,13 @@ test("leaf references can point inside a nested list (within)", () => {
   assert.equal(next.firewalls[0].interfaces[0].leaf, "a");
   assert.equal(next.firewalls[0].interfaces[1].leaf, undefined);
 });
+
+test("legColor: a run's own leg colour wins, else cyan then violet; no leg, no colour", () => {
+  assert.equal(Core.legColor({legs:[{label:"a",color:"#123456"}]},1),"#123456");
+  assert.equal(Core.legColor({legs:[{label:"a"},{label:"b"}]},2),"#b28cff");
+  assert.equal(Core.legColor({},1),"#5cc8e6");
+  assert.equal(Core.legColor({legs:[{label:"a"}]},undefined),null);
+});
+test("legColor: legs past the third still get a colour, so the strip and the scene agree", () => {
+  assert.equal(Core.legColor({},4),"#7fb8a8");
+});

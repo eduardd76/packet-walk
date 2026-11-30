@@ -3,7 +3,9 @@
 // tech pack's trace() returns. Node capabilities, not technology names, decide the shape:
 //   node.pipeline → open chassis with one block per step (node.standby labels before traffic arrives)
 //   node.compact → closed, dimmed device with its name only (a leaf the current packet does not use);
-//   node.type==="Endpoint" → small host box; anything else → device box.
+//   node.type==="Endpoint" → small host box (node.shape "cloud" → a cloud); anything else → device box.
+// Optional hints: node.size "slim" (tray sized to its blocks), node.accent "ember" (warm palette, brick wall),
+// step.leg + run.legs (one colour and one band of blocks per leg), step.badge {text, tone} (a verdict pill).
 // Step IDs with roles: ingress (enters from the "web" node), transit (via run.spine),
 // deliver (exits to the "app" node), policy (red when run.outcome is "deny").
 
@@ -24,7 +26,10 @@ function createScene(canvas, onSelect) {
     done:["#275249","#35675e","#21483e"],
     active:["#28715f","#409a83","#235b50"],
     blocked:["#733739","#9d5150","#572c33"],
-    compact:["#16262c","#1f343b","#122127"]
+    compact:["#16262c","#1f343b","#122127"],
+    emberChassis:["#3a2a24","#4a3529","#2c201b"],
+    emberRail:["#4a3128","#6e4a37","#3a2620"],
+    emberStud:["#4d3428","#6a4a3a","#3a281f"]
   };
   let previous = "";
   let pointer = null;
@@ -144,27 +149,49 @@ function createScene(canvas, onSelect) {
     zoomAt(Math.exp(-Math.max(-50,Math.min(50,event.deltaY))*.008),at.x,at.y);
   },{passive:false});
 
+  // Chassis size: a "slim" node (a device with a few steps, e.g. a firewall) is sized to its blocks; others get the standard tray.
+  function chassis(node,count) {
+    return node.size==="slim"?{hw:.78*(Math.max(1,count)-1)+.95,hd:.8}:{hw:2.62,hd:1.35};
+  }
   function layoutStages(run) {
-    const steps = new Map();
-    const leaves = Object.entries(run.nodes).filter(([,node])=>node.pipeline);
-    const layout = {};
-    for (const [id,node] of leaves) {
-      const [x,y,z] = node.xyz;
-      const current = run.steps.filter(({at})=>at===id);
+    const steps=new Map(), layout={}, sizes={}, bands={};
+    for (const [id,node] of Object.entries(run.nodes).filter(([,n])=>n.pipeline)) {
+      const [x,y,z]=node.xyz;
+      const current=run.steps.filter(({at})=>at===id);
       // Keep the boards visible before they receive traffic, including after a drop.
-      const stages = current.length ? current : (node.standby??[]).map((label)=>({label}));
-      layout[id] = stages.map((stage,i) => {
-        const row = Math.floor(i/3);
-        const column = row%2===0 ? i%3 : 2-i%3;
-        const compact=stages.length>6;
-        const index = run.steps.indexOf(stage);
-        const xyz = [x+(column-1)*1.50,y+.19,z+(compact?.77-row*.77:.61-row*1.16)];
-        const entry = {stage,xyz,index,compact};
+      const stages=current.length?current:(node.standby??[]).map((label)=>({label}));
+      sizes[id]=chassis(node,Math.max(current.length,node.standby?.length??0));
+      const place=(stage,xyz,hw,hd)=>{
+        const index=run.steps.indexOf(stage);
         if (index>=0) steps.set(stage.id,xyz);
-        return entry;
+        return {stage,xyz,index,hw,hd};
+      };
+      if (node.size==="slim") {
+        layout[id]=stages.map((stage,i)=>place(stage,[x+(i-(stages.length-1)/2)*1.56,y+.19,z],.72,.42));
+        continue;
+      }
+      const legs=[...new Set(stages.map((s)=>s.leg??0))];
+      if (legs.length<2) {
+        // The standard tray: 3 columns in a serpentine, 2 rows (tighter rows above 6 steps).
+        const compact=stages.length>6;
+        layout[id]=stages.map((stage,i)=>{
+          const row=Math.floor(i/3), column=row%2===0?i%3:2-i%3;
+          return place(stage,[x+(column-1)*1.50,y+.19,z+(compact?.77-row*.77:.61-row*1.16)],.70,compact?.33:.46);
+        });
+        continue;
+      }
+      // Steps of more than one leg (step.leg): one band per leg, front to back, rows of up to 4 read left to right,
+      // sized so every block stays inside the tray.
+      const groups=legs.map((l)=>stages.filter((s)=>(s.leg??0)===l));
+      const rows=groups.flatMap((g,gi)=>Array.from({length:Math.ceil(g.length/4)},(_,r)=>({leg:legs[gi],items:g.slice(r*4,r*4+4)})));
+      const gap=Math.min(1.16,2.3/rows.length), hd=Math.min(.42,gap*.4), rowZ=(r)=>z+gap*(rows.length-1)/2-r*gap;
+      layout[id]=rows.flatMap((row,r)=>row.items.map((stage,c)=>place(stage,[x+(c-1.5)*1.18,y+.19,rowZ(r)],.55,hd)));
+      bands[id]=groups.map((g,gi)=>{
+        const mine=rows.map((row,r)=>row.leg===legs[gi]?rowZ(r):null).filter((v)=>v!==null);
+        return {leg:legs[gi],z:(Math.max(...mine)+Math.min(...mine))/2,hd:(Math.max(...mine)-Math.min(...mine))/2+gap*.48};
       });
     }
-    return {layout,steps};
+    return {layout,steps,sizes,bands};
   }
 
   function draw(run, step, position) {
@@ -191,10 +218,11 @@ function createScene(canvas, onSelect) {
       return {x:x*cosYaw+z*sinYaw,y:d*sinPitch-y*cosPitch,d:d*cosPitch+y*sinPitch};
     }
     const visible = Object.entries(run.nodes).filter(([id])=>showFabric || id===camera.target);
-    const extents = visible.flatMap(([,node]) => {
+    const {layout,steps,sizes,bands}=layoutStages(run);
+    const extents = visible.flatMap(([id,node]) => {
       const [x,y,z]=node.xyz;
-      const spread=node.pipeline ? 2.62 : 1.05;
-      const depth=node.pipeline ? 1.36 : .47;
+      const spread=node.pipeline ? sizes[id].hw : 1.05;
+      const depth=node.pipeline ? sizes[id].hd+.01 : .47;
       return [[-spread,-depth],[-spread,depth],[spread,-depth],[spread,depth]]
         .flatMap(([dx,dz])=>[view([x+dx,y+.39,z+dz]),view([x+dx,y-.51,z+dz])]);
     });
@@ -253,23 +281,97 @@ function createScene(canvas, onSelect) {
       ctx.fillText(text,x,y,maxWidth);
     }
 
+    // Labels are queued and placed last, highest priority first: a label that would cover one already placed
+    // tries its alternative points and a nudge up or down; optional ones are skipped when nothing fits.
+    // Text that is too wide shrinks, then narrows a little, and only then is cut with an ellipsis.
+    const queue=[];
+    const put=(text,point,color,size,prio,options={})=>{ if (text) queue.push({text:String(text),point,color,size,prio,...options}); };
+    // Too wide: first a slightly smaller font (down to 80%), then glyphs down to 62% width (fillText's maxWidth),
+    // and only then an ellipsis.
+    function fit(text,max,px) {
+      if (!max||ctx.measureText(text).width<=max) return text;
+      for (let f=.94;f>=.8;f-=.06) {
+        ctx.font="650 "+(px*f).toFixed(1)+"px ui-monospace, monospace";
+        if (ctx.measureText(text).width<=max) return text;
+      }
+      if (ctx.measureText(text).width<=max*1.6) return text;
+      let cut=text;
+      while (cut.length>1&&ctx.measureText(cut+"…").width>max*1.6) cut=cut.slice(0,-1);
+      return cut+"…";
+    }
+    function flush(reserved=[]) {
+      const placed=[...reserved];
+      const overlaps=(r)=>placed.some((q)=>r.x<q.x+q.w&&q.x<r.x+r.w&&r.y<q.y+q.h&&q.y<r.y+r.h);
+      ctx.textAlign="center";
+      ctx.textBaseline="middle";
+      for (const item of queue.sort((a,b)=>a.prio-b.prio)) {
+        const px=item.size*Math.min(camera.zoom,2);
+        ctx.font="650 "+px.toFixed(1)+"px ui-monospace, monospace";
+        const text=fit(item.text,item.maxWidth,px);
+        const tw=Math.min(ctx.measureText(text).width,item.maxWidth??Infinity)+(item.pill?14:4), th=px+(item.pill?8:2);
+        let spot=null;
+        for (const point of [item.point,...(item.alts??[])]) {
+          const p=project(point);
+          for (const dy of item.force?[0]:[0,-(th+1),th+1]) {
+            const r={x:p.x-tw/2,y:p.y+dy-th/2,w:tw,h:th};
+            if (item.force||!overlaps(r)) { spot={x:p.x,y:p.y+dy,r}; break; }
+          }
+          if (spot) break;
+        }
+        if (!spot) {
+          if (item.optional) continue;
+          const p=project(item.point);
+          spot={x:p.x,y:p.y,r:{x:p.x-tw/2,y:p.y-th/2,w:tw,h:th}};
+        }
+        // Never past the canvas edge.
+        const shift=Math.max(2-spot.r.x,Math.min(0,w-2-(spot.r.x+tw)));
+        spot.x+=shift; spot.r.x+=shift;
+        const lift=Math.max(2-spot.r.y,Math.min(0,h-bottomInset-2-(spot.r.y+th)));
+        spot.y+=lift; spot.r.y+=lift;
+        placed.push(spot.r);
+        ctx.globalAlpha=item.alpha??1;
+        if (item.pill) {
+          const {x,y,w:bw,h:bh}=spot.r;
+          ctx.beginPath();
+          ctx.roundRect(x,y,bw,bh,bh/2);
+          ctx.fillStyle="rgba(9,22,27,.94)";
+          ctx.fill();
+          ctx.strokeStyle=item.color;
+          ctx.lineWidth=1;
+          ctx.stroke();
+        } else {
+          ctx.lineWidth=2.6;
+          ctx.strokeStyle="#0b1a20";
+          ctx.strokeText(text,spot.x,spot.y,item.maxWidth);
+        }
+        ctx.fillStyle=item.color;
+        ctx.fillText(text,spot.x,spot.y,item.maxWidth);
+        ctx.globalAlpha=1;
+      }
+    }
+
     const current=run.steps[step];
-    const {layout,steps}=layoutStages(run);
     const xyz=(id)=>run.nodes[id].xyz;
     const stagePoint=(stage)=>steps.get(stage.id)??xyz(stage.at);
     const denied=step===PacketWalk.dropIndex(run);
+    // step.leg: the walk's legs (run.legs, e.g. before and after a firewall) each get a colour for the path they leave behind.
+    const legColor=(leg)=>PacketWalk.legColor(run,leg)??"#458e7f";
     const paths=run.steps.map((stage,index) => {
       const prior=run.steps[index-1];
       const destination=stagePoint(stage);
-      // step.hop: the packet moves straight from the previous step's node to this one (a direct device link).
-      if (stage.hop&&prior) return [stagePoint(prior),destination];
-      if (stage.id==="transit") return [stagePoint(prior),xyz(run.spine),stagePoint(run.steps[index+1])];
-      // step.via: the packet crosses that node (e.g. a second spine) between the previous step and the next.
-      if (stage.via&&prior) return [stagePoint(prior),xyz(stage.via),stagePoint(run.steps[index+1]??stage)];
-      if (stage.id==="ingress") return [xyz("web"),[...destination.slice(0,2),xyz(stage.at)[2]+1.37],destination];
-      if (stage.id==="deliver") return [stagePoint(prior),destination,[destination[0],destination[1],xyz(stage.at)[2]+1.37],xyz("app")];
-      if (prior?.at===stage.at) return [stagePoint(prior),destination];
-      return [destination];
+      const path=(() => {
+        // step.hop: the packet moves straight from the previous step's node to this one (a direct device link).
+        if (stage.hop&&prior) return [stagePoint(prior),destination];
+        if (stage.id==="transit") return [stagePoint(prior),xyz(run.spine),stagePoint(run.steps[index+1])];
+        // step.via: the packet crosses that node (e.g. a second spine) between the previous step and the next.
+        if (stage.via&&prior) return [stagePoint(prior),xyz(stage.via),stagePoint(run.steps[index+1]??stage)];
+        if (stage.id==="ingress") return [xyz("web"),[...destination.slice(0,2),xyz(stage.at)[2]+(sizes[stage.at]?.hd??1.35)+.02],destination];
+        if (stage.id==="deliver") return [stagePoint(prior),destination,[destination[0],destination[1],xyz(stage.at)[2]+(sizes[stage.at]?.hd??1.35)+.02],xyz("app")];
+        if (prior?.at===stage.at) return [stagePoint(prior),destination];
+        return [destination];
+      })();
+      // A later leg that crosses the same device again bends a little aside there, so both crossings stay visible.
+      return stage.leg>1&&(stage.id==="transit"||stage.via)&&path.length>2?path.map((p,i)=>i&&i<path.length-1?[p[0]+.22*(stage.leg-1),p[1],p[2]+.22*(stage.leg-1)]:p):path;
     });
 
     // Floor grid: the sample's 16x10 grid, grown to cover larger fabrics.
@@ -280,41 +382,83 @@ function createScene(canvas, onSelect) {
       line([i,-1,gz],[i,-1,5],"#19363c");
       if (i>=gz&&i<=5) line([-gx,-1,i],[gx,-1,i],"#19363c");
     }
-    const peerLabels=[];
+    const small=w<550, tagSize=showFabric?(small?8:12):13;
     if (showFabric) {
       // With compact leaves the mesh gets dense: their links are faint, so the open leaves' links
       // (and the packet path drawn over them) stand out.
       for (const [a,b,style] of run.links) {
         const down=[a,b].includes(run.unavailableSpine), faint=run.nodes[a]?.compact||run.nodes[b]?.compact;
         // A styled link ({kind:"peer", label}): a bonded pair link between two devices, drawn as a doubled
-        // amber line with its label at the midpoint (EVPN: the vPC peer-link and the pair's VIP).
-        // A control-plane link ({kind:"control"}): thin, dashed and dim, so a controller never looks like part of
-        // the data path (SD-WAN: the edges' sessions to vSmart).
+        // amber line with its label at the midpoint (EVPN: the vPC peer-link and the pair's VIP); toward a node with
+        // an ember accent it takes that colour. A control-plane link ({kind:"control"}): thin, dashed and dim, so a
+        // controller never looks like part of the data path (SD-WAN: the edges' sessions to vSmart).
         if (style?.kind==="control") { line(xyz(a),xyz(b),faint?"rgba(124,246,201,.12)":"rgba(124,246,201,.30)",1,[3,5]); continue; }
         if (style?.kind==="peer") {
-          const [ax,ay,az]=xyz(a), [bx,by,bz]=xyz(b), color=down?"#805361":faint?"rgba(214,168,92,.35)":"#d6a85c";
+          const [ax,ay,az]=xyz(a), [bx,by,bz]=xyz(b), ember=[a,b].some((n)=>run.nodes[n]?.accent==="ember");
+          const color=down?"#805361":faint?(ember?"rgba(201,120,74,.35)":"rgba(214,168,92,.35)"):ember?"#c9784a":"#d6a85c";
           for (const dz of [-.09,.09]) line([ax,ay+.12,az+dz],[bx,by+.12,bz+dz],color,faint?1:1.6,down?[4,5]:[]);
-          if (style.label&&!faint) peerLabels.push([style.label,[(ax+bx)/2,(ay+by)/2+.42,(az+bz)/2],down]);
+          // Shown in full while the packet crosses this link (the current step and the one before sit at its two ends).
+          const touches=[a,b].includes(current.at)&&[a,b].includes(run.steps[step-1]?.at)&&current.at!==run.steps[step-1]?.at;
+          if (style.label&&!faint&&(!small||touches)) {
+            const at=(t)=>[ax+(bx-ax)*t,ay+(by-ay)*t+.42,az+(bz-az)*t];
+            put(style.label,at(.5),down?"#c98793":ember?"#f0b48c":"#e9c88a",small?8:10,touches?4:6,
+              {alts:[at(.68),at(.32),at(.8),at(.2)],optional:!touches,maxWidth:scale*6});
+          }
           continue;
         }
         line(xyz(a),xyz(b),down?"#805361":faint?"rgba(70,105,114,.28)":"#466972",faint?1:1.4,down?[4,5]:[]);
       }
     }
-    const tagSize = showFabric ? (w<550?8:12) : 13;
+
+    // A pipeline node's tray (node.accent "ember": a warm palette and a brick back wall, e.g. a firewall).
+    function brick(x,y,z,hw,hd) {
+      const face=z-hd+.165, mortar="rgba(255,159,67,.30)", y0=y-.2, y1=y+.32;
+      for (const yy of [y-.03,y+.15]) line([x-hw+.19,yy,face],[x+hw-.19,yy,face],mortar);
+      [[y0,y-.03,0],[y-.03,y+.15,.25],[y+.15,y1,0]].forEach(([lo,hi,shift]) => {
+        for (let bx=x-hw+.45+shift;bx<x+hw-.25;bx+=.5) line([bx,lo,face],[bx,hi,face],mortar);
+      });
+    }
+    // node.shape "cloud": a flat cloud of lobes (e.g. the internet); strokes first, then fills, so only the outline shows.
+    function cloud([x,y,z],active) {
+      const lobes=[[-.62,.05,.42],[-.2,-.2,.52],[.32,-.12,.5],[.7,.1,.38],[.05,.24,.45]].map((l)=>l.map((v)=>v*1.6));
+      for (const [yy,fill,edge] of [[y-.32,"#10242b","#45707a"],[y,"#1d3a44",active?mint:"#6f9aa3"]]) {
+        const rings=lobes.map(([dx,dz,r])=>Array.from({length:28},(_,i)=>{
+          const a=i/28*Math.PI*2;
+          return project([x+dx+Math.cos(a)*r,yy,z+dz+Math.sin(a)*r*.82]);
+        }));
+        for (const pass of [0,1]) for (const ring of rings) {
+          ctx.beginPath();
+          ring.forEach(({x:px,y:py},i)=>i?ctx.lineTo(px,py):ctx.moveTo(px,py));
+          ctx.closePath();
+          if (pass) { ctx.fillStyle=fill; ctx.fill(); }
+          else { ctx.strokeStyle=edge; ctx.lineWidth=3; ctx.stroke(); }
+        }
+      }
+    }
     for (const [id,node] of visible.sort(([,a],[,b])=>view(a.xyz).d-view(b.xyz).d)) {
       const [x,y,z]=node.xyz;
       const active=current.at===id, down=id===run.unavailableSpine;
       if (node.pipeline) {
-        box([x,y-.20,z],2.62,1.35,.35,palettes.chassis,active?mint:"#53737b");
-        box([x-2.52,y+.32,z],.08,1.35,.52,palettes.rail,"#56737b");
-        box([x+2.52,y+.32,z],.08,1.35,.52,palettes.rail,"#56737b");
-        box([x,y+.32,z-1.27],2.43,.08,.52,palettes.rail,"#56737b");
-        box([x,y-.06,z+1.27],2.43,.08,.17,palettes.rail,"#56737b");
+        const {hw,hd}=sizes[id], ember=node.accent==="ember", rim=ember?"#a06a4a":"#56737b";
+        box([x,y-.20,z],hw,hd,.35,ember?palettes.emberChassis:palettes.chassis,active?mint:ember?"#a06a4a":"#53737b");
+        box([x-hw+.10,y+.32,z],.08,hd,.52,ember?palettes.emberRail:palettes.rail,rim);
+        box([x+hw-.10,y+.32,z],.08,hd,.52,ember?palettes.emberRail:palettes.rail,rim);
+        box([x,y+.32,z-hd+.08],hw-.19,.08,.52,ember?palettes.emberRail:palettes.rail,rim);
+        if (ember) brick(x,y,z,hw,hd);
+        box([x,y-.06,z+hd-.08],hw-.19,.08,.17,ember?palettes.emberRail:palettes.rail,rim);
         for (const offset of [-1.95,-1.75,-1.55,-1.35,1.35,1.55,1.75,1.95]) {
-          box([x+offset,y-.048,z+1.36],.061,.035,.055,palettes.node,"#719299");
+          box([x+offset*hw/2.62,y-.048,z+hd+.01],.061,.035,.055,ember?palettes.emberStud:palettes.node,ember?"#b07c5a":"#719299");
+        }
+        // One band of rows per leg: a thin tab in the leg's colour on the tray's left edge.
+        for (const band of bands[id]??[]) {
+          const c=legColor(band.leg), tint=c+"2e";
+          box([x,y-.03,band.z],hw-.3,band.hd,.02,[tint,tint,tint],c+"66");
+          box([x-hw+.3,y-.01,band.z],.07,band.hd,.04,[c,c,c],c);
         }
       } else if (node.compact) {
         box([x,y-.12,z],.98,.42,.3,palettes.compact,active?mint:"#3a5359");
+      } else if (node.shape==="cloud") {
+        cloud(node.xyz,active);
       } else {
         box(node.xyz,node.type==="Endpoint"?.82:1.04,.47,.47,
           down?palettes.down:active?palettes.active:palettes.node,active?mint:"#53737b");
@@ -324,54 +468,75 @@ function createScene(canvas, onSelect) {
     paths.slice(0,step+1).forEach((path,index) => {
       const stage=run.steps[index];
       if (!showFabric && stage.at!==camera.target) return;
-      const color=index===step?(denied?red:mint):"#458e7f";
-      for (let i=1;i<path.length;i++) line(path[i-1],path[i],color,index===step?2.7:1.35);
+      const color=index===step?(denied?red:mint):stage.leg?legColor(stage.leg):"#458e7f";
+      for (let i=1;i<path.length;i++) line(path[i-1],path[i],color,index===step?2.7:stage.leg?(small?2:1.7):1.35);
     });
 
+    // Blocks first, for every node; their labels go into the queue, so a block in front never covers a label.
     for (const [id,node] of visible) {
-      const [x,y,z]=node.xyz;
-      if (node.pipeline) {
-        const entries=layout[id].slice().sort((a,b)=>view(a.xyz).d-view(b.xyz).d);
-        for (const {stage,xyz:point,index,compact} of entries) {
-          const isCurrent=index===step;
-          const palette=isCurrent?(denied?palettes.blocked:palettes.active):
-            index>=0&&index<step?palettes.done:palettes.step;
-          const faces=box(point,.70,compact?.33:.46,.34,palette,isCurrent?(denied?red:mint):"#537981");
-          if (index>=0) hitRegions.push(...faces.map((corners)=>({index,corners})));
-          const [cx,cy,cz]=point;
-          if (!showFabric || w>=550 || isCurrent) {
-            label(stage.label,[cx,cy+.06,cz],isCurrent?(denied?red:mint):"#ccdedf",
-              showFabric?(w<550?8:10):14,scale*1.23);
-          }
-        }
-        label(node.label,[x,y+.02,z+1.51],current.at===id?mint:"#e3faf4",tagSize,scale*4.9);
-      } else if (node.compact) {
-        label(node.label,[x,y-.08,z+.1],"#8ca7ab",showFabric?(w<550?7:10):13,scale*2.3);
-      } else {
-        label((id==="app"?run.host:node.label)+(id===run.unavailableSpine?" · down":""),[x,y+.23,z],
-          id===run.unavailableSpine?red:"#e3faf4",tagSize,scale*(node.type==="Endpoint"?3.0:2.6));
-        // The leaf port and VLAN, on the access link a third of the way from the endpoint to its leaf.
-        const leaf=node.port&&run.links.find(([a])=>a===id)?.[1];
-        if (leaf) {
-          const [lx,ly,lz]=xyz(leaf), t=.36;
-          const onPort=(id==="web"&&current.id==="ingress")||(id==="app"&&current.id==="deliver");
-          label(node.port,[x+(lx-x)*t,y+(ly-y)*t,z+(lz-z)*t],onPort?mint:"#9fc3bd",showFabric?(w<550?8:10):12,scale*2.6);
+      if (!node.pipeline) continue;
+      const entries=layout[id].slice().sort((a,b)=>view(a.xyz).d-view(b.xyz).d);
+      for (const {stage,xyz:point,index,hw,hd} of entries) {
+        const isCurrent=index===step;
+        const palette=isCurrent?(denied?palettes.blocked:palettes.active):
+          index>=0&&index<step?palettes.done:palettes.step;
+        const faces=box(point,hw,hd,.34,palette,isCurrent?(denied?red:mint):"#537981");
+        if (index>=0) hitRegions.push(...faces.map((corners)=>({index,corners})));
+        const [cx,cy,cz]=point;
+        if (!showFabric || !small || isCurrent) {
+          put(stage.label,[cx,cy+.06,cz],isCurrent?(denied?red:mint):"#ccdedf",showFabric?(small?8:10):14,isCurrent?0:1,
+            {force:true,maxWidth:scale*Math.max(hw*1.76,node.size==="slim"?1.5:1.45)});
         }
       }
     }
 
-    for (const [text,at,down] of peerLabels) label(text,at,down?"#c98793":"#e9c88a",w<550?8:10,scale*4.2);
-
-    if (showFabric || current.at===camera.target) {
+    for (const [id,node] of visible) {
+      const [x,y,z]=node.xyz;
+      if (node.pipeline) {
+        const {hw,hd}=sizes[id];
+        put(node.label,[x,y+.02,z+hd+.16],current.at===id?mint:node.accent==="ember"?"#ffd9bf":"#e3faf4",tagSize,current.at===id?1:2,{maxWidth:scale*hw*1.87});
+        // step.badge {text, tone: permit|deny|rewrite}: a verdict pinned above the device once the packet has reached that step.
+        const tones={permit:mint,deny:red,rewrite:"#f0b48c"};
+        layout[id].filter(({stage,index})=>stage.badge&&index>=0&&(index<step||(index===step&&position>=.6)))
+          .forEach(({stage,index},k)=>put(stage.badge.text,[x,y+1.0+k*.48,z],tones[stage.badge.tone]??"#ccdedf",small?8:10,1,
+            {pill:true,alpha:index===step?1:.8,maxWidth:small?scale*4:scale*5.2}));
+      } else if (node.compact) {
+        put(node.label,[x,y-.08,z+.1],"#8ca7ab",showFabric?(small?7:10):13,3,{maxWidth:scale*2.3});
+      } else {
+        const name=(id==="app"?run.host:node.label)+(id===run.unavailableSpine?" · down":"");
+        const color=id===run.unavailableSpine?red:"#e3faf4", width=scale*(node.type==="Endpoint"?3.0:2.6);
+        // A long "A → B" name takes two lines.
+        const [first,second]=name.split(" → ");
+        const lift=node.shape==="cloud"?.12:.23;
+        put(first,[x,y+lift,z-(second?.18:0)],color,tagSize,3,{maxWidth:node.type==="Endpoint"?width:scale*4.4});
+        if (second) put("→ "+second,[x,y+lift,z+.22],color,small?7:10,3,{maxWidth:width});
+        // The leaf port and VLAN, on the access link a third of the way from the endpoint to its leaf.
+        const leaf=node.port&&run.links.find(([a])=>a===id)?.[1];
+        if (leaf) {
+          const [lx,ly,lz]=xyz(leaf), at=(t)=>[x+(lx-x)*t,y+(ly-y)*t,z+(lz-z)*t];
+          const onPort=(id==="web"&&current.id==="ingress")||(id==="app"&&current.id==="deliver");
+          if (!small||onPort) put(node.port,at(.36),onPort?mint:"#9fc3bd",showFabric?(small?8:10):12,onPort?2:5,
+            {alts:[at(.5),at(.22),at(.62),at(.12)],optional:small&&!onPort,maxWidth:scale*3.8});
+        }
+      }
+    }
+    // The packet's place on its path: labels keep clear of it.
+    const showPacket=showFabric || current.at===camera.target;
+    let px=0, py=0;
+    if (showPacket) {
       const points=paths[step].map(([x,y,z])=>project([x,y+.27,z]));
       const lengths=points.slice(1).map((p,i)=>Math.hypot(p.x-points[i].x,p.y-points[i].y));
       let remaining=lengths.reduce((total,length)=>total+length,0)*position;
       let i=0;
       while (i<lengths.length-1 && remaining>lengths[i]) remaining-=lengths[i++];
       const a=points[i], b=points[i+1]??a, t=lengths[i]?remaining/lengths[i]:0;
+      px=a.x+(b.x-a.x)*t; py=a.y+(b.y-a.y)*t;
+    }
+    flush(showPacket?[{x:px-9,y:py-7,w:18,h:14}]:[]);
+
+    if (showPacket) {
       // The packet is always an intense red with a hot core; drops are still marked by the red path,
       // the red policy block, and the DROP label.
-      const px=a.x+(b.x-a.x)*t, py=a.y+(b.y-a.y)*t;
       ctx.save();
       ctx.shadowColor=packetRed;
       ctx.shadowBlur=22;

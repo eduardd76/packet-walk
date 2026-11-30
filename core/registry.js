@@ -174,8 +174,12 @@ const PacketWalk = (() => {
     return marked>=0?marked:run.outcome==="deny"?run.steps.findIndex((s)=>s.id==="policy"):-1;
   };
 
+  // A leg's colour (step.leg, 1-based): run.legs[i].color, else a default (leg 1 cyan, 2 violet, 3 ember); null without a leg.
+  const legColor=(run,leg)=>leg?run.legs?.[leg-1]?.color??["#5cc8e6","#b28cff","#f0b48c"][leg-1]??"#7fb8a8":null;
+
   return {
     dropIndex,
+    legColor,
     registerTech,
     useCaseKit,
     net,

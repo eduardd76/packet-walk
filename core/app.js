@@ -57,7 +57,8 @@ $("cli-copy").addEventListener("click",async()=>{
 
 function paintInspector() {
   const active=run.steps[step];
-  $("step-index").textContent="STEP "+(step+1)+" / "+run.steps.length+" · "+run.nodes[active.at].label.toUpperCase();
+  const leg=active.leg&&run.legs?.[active.leg-1]?.label?.split(" · ")[0];
+  $("step-index").textContent="STEP "+(step+1)+" / "+run.steps.length+" · "+run.nodes[active.at].label.toUpperCase()+(leg?" · "+leg.toUpperCase():"");
   $("step-title").textContent=active.title;
   $("step-description").textContent=active.detail;
   fillFacts("packet",ui.flowFacts?ui.flowFacts(run):[["Source",run.source.name],["Destination",run.destination.name]]);
@@ -224,7 +225,10 @@ function selectFlow(flow, example=null) {
     depth.setAttribute("aria-hidden","true");
     if (marks) depth.dataset.marks=marks;
     button.append(depth);
-    button.title=run.nodes[stage.at].label+" · "+stage.title;
+    // step.leg: the strip cell takes the leg's colour; the tooltip names the leg.
+    const legColor=PacketWalk.legColor(run,stage.leg);
+    if (legColor) { button.dataset.leg=stage.leg; button.style.setProperty("--leg",legColor); }
+    button.title=run.nodes[stage.at].label+" · "+stage.title+(legColor&&run.legs?.[stage.leg-1]?" · "+run.legs[stage.leg-1].label:"");
     button.setAttribute("aria-label",button.title);
     button.addEventListener("click",()=>jump(i));
     return button;
