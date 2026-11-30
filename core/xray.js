@@ -26,6 +26,20 @@ const PacketXray = (() => {
     return rows;
   }
   const depth=(stack)=>stack?.length??0;
+  // For packs: walk the steps from the arrival stack. at(step, stack) returns {stack?, read?:{layerId:[keys]}};
+  // each step gets its own copy in step.packet, with read set only for keys that exist. Returns the arrival stack.
+  function walk(steps,arrival,at) {
+    let stack=arrival;
+    for (const s of steps) {
+      const change=at(s,stack)??{};
+      stack=change.stack??stack;
+      s.packet=stack.map(({read:_,...l})=>{
+        const read=(change.read?.[l.id]??[]).filter((k)=>l.fields.some(([f])=>f===k));
+        return {...l,fields:l.fields.map((f)=>[...f]),...(read.length?{read}:{})};
+      });
+    }
+    return arrival;
+  }
   // One line for screen readers: what this step did to the packet.
   function summary(rows) {
     const names=(state)=>rows.filter((r)=>r.state===state).map((r)=>r.name);
@@ -33,7 +47,7 @@ const PacketXray = (() => {
     return [["Added",names("added")],["Removed",names("removed")],["Changed",changed]]
       .filter(([,list])=>list.length).map(([verb,list])=>verb+" "+list.join(", ")).join(" · ");
   }
-  return {diff,depth,summary};
+  return {diff,depth,summary,walk};
 })();
 
 if (typeof module!=="undefined") module.exports=PacketXray;

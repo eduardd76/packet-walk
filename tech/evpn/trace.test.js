@@ -304,3 +304,53 @@ test("vPC validation: VIP, members, one pair per leaf, and vpc hosts on a member
   bad((c) => { c.endpoints[0].vpc = true; }, /dual-attached \(vpc: true\), so its leaf must be a member/);
   bad((c) => { c.vpcPairs[0].vip = "10.0.0"; }, /needs a VIP/);
 });
+
+// ---- Packet x-ray ----
+const Xray = require("../../core/xray.js");
+const layers = (stack) => stack.map((l) => l.id);
+const field = (stack, id, key) => stack.find((l) => l.id === id)?.fields.find(([k]) => k === key)?.[1];
+
+test("x-ray: bridging adds VXLAN with the L2VNI; the access tag is consumed at ingress and added at delivery", () => {
+  const run = trace({source: "web1", destination: "web2"});
+  assert.deepEqual(layers(run.packet), ["eth", "dot1q", "ip", "l4"]);
+  assert.equal(field(run.packet, "dot1q", "VLAN"), "10");
+  const rows = Xray.diff(run.packet, step(run, "ingress").packet);
+  assert.equal(rows.find((r) => r.id === "dot1q").state, "removed");
+  const encap = step(run, "encap").packet;
+  assert.deepEqual(layers(encap), ["outer-ip", "outer-udp", "vxlan", "eth", "ip", "l4"]);
+  assert.equal(field(encap, "vxlan", "VNI"), "10010");
+  assert.equal(field(encap, "outer-udp", "dst port"), "4789");
+  assert.equal(field(encap, "outer-ip", "src"), "10.0.0.1");
+  assert.deepEqual(layers(step(run, "decap").packet), ["eth", "ip", "l4"]);
+  assert.deepEqual(layers(step(run, "deliver").packet), ["eth", "dot1q", "ip", "l4"]);
+  assert.ok(step(run, "lookup").packet.find((l) => l.id === "eth").read.includes("dst"));
+});
+
+test("x-ray: routing uses the L3VNI and rewrites the inner MACs to the router MACs", () => {
+  const run = trace({source: "web1", destination: "app1", dstPort: 8080});
+  assert.equal(field(run.packet, "eth", "dst"), demo.anycastGatewayMac);
+  const encap = step(run, "encap").packet;
+  assert.equal(field(encap, "vxlan", "VNI"), "50001");
+  const src = demo.leaves.find((l) => l.id === "leaf1").rmac;
+  assert.equal(field(encap, "eth", "src"), src);
+  const deliver = step(run, "deliver").packet;
+  assert.equal(field(deliver, "eth", "src"), demo.anycastGatewayMac);
+  assert.equal(field(deliver, "dot1q", "VLAN"), "20");
+});
+
+test("x-ray: return traffic carries its own ports", () => {
+  const run = trace({source: "app1", destination: "web1", dstPort: 51000, srcPort: 8080});
+  assert.equal(field(run.packet, "l4", "ports"), "8080 → 51000");
+});
+
+test("x-ray: ARP is a broadcast with an ARP payload", () => {
+  const run = trace({source: "app2", destination: "app1", traffic: "arp"});
+  assert.deepEqual(layers(run.packet), ["eth", "dot1q", "arp"]);
+  assert.equal(field(run.packet, "eth", "dst"), "ffff.ffff.ffff");
+});
+
+test("x-ray: an orphan reached over the peer-link crosses it tagged", () => {
+  const run = trace({source: "web1", destination: "web5"});
+  assert.deepEqual(layers(step(run, "peer-link").packet), ["eth", "dot1q", "ip", "l4"]);
+  assert.deepEqual(layers(step(run, "deliver").packet), ["eth", "dot1q", "ip", "l4"], "not tagged twice");
+});

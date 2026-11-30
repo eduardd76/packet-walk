@@ -14,6 +14,7 @@
 // vSmart (the controller) is drawn with control links only: it never forwards data.
 // Simplifications are listed in the pack's Model scope notes.
 const SdwanLab = (() => {
+  const Xray = typeof PacketXray!=="undefined" ? PacketXray : require("../../core/xray.js");
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const {ipNumber,parsePrefix,inPrefix}=Core.net;
   const standby = ["Decap","VPN lookup","Deliver"];
@@ -114,20 +115,14 @@ const SdwanLab = (() => {
     const arrival=[{id:"ip",name:"IP",group:orig,fields:[["src",c.srcIp],["dst",c.dstIp]]},l4];
     const m=c.decision.seq?.match??{};
     const policyReads={ip:[...(m.srcLan?["src"]:[]),...(m.dstLan?["dst"]:[])],l4:m.dstPort!==undefined||m.protocol?["ports","type"]:[]};
-    let stack=arrival;
-    for (const s of steps) {
-      if (s.id==="encap") stack=[
+    return Xray.walk(steps,arrival,(s,stack)=>({
+      encap:()=>({stack:[
         {id:"outer-ip",name:"Outer IP",group:wan,fields:[["src",c.tunnel.local.ip],["dst",c.tunnel.remote.ip]]},
         {id:"outer-udp",name:"UDP",group:wan,fields:[["dst port","12346"]]},
-        {id:"esp",name:"ESP",group:wan,fields:[["label",String(c.label)]],enc:true,approx:["label"]},...stack];
-      if (s.id==="decap") stack=stack.filter((l)=>l.group!==wan);
-      const reads=s.id==="policy"?policyReads:s.id==="lookup"||s.id==="egress-lookup"?{ip:["dst"]}:s.id==="transit"?{"outer-ip":["dst"]}:s.id==="decap"?{}:{};
-      s.packet=stack.map((l)=>{
-        const read=(reads[l.id]??[]).filter((k)=>l.fields.some(([f])=>f===k));
-        return {...l,fields:l.fields.map((f)=>[...f]),...(read.length?{read}:{})};
-      });
-    }
-    return arrival;
+        {id:"esp",name:"ESP",group:wan,fields:[["label",String(c.label)]],enc:true,approx:["label"]},...stack]}),
+      decap:()=>({stack:stack.filter((l)=>l.group!==wan)}),
+      policy:()=>({read:policyReads}),lookup:()=>({read:{ip:["dst"]}}),"egress-lookup":()=>({read:{ip:["dst"]}}),transit:()=>({read:{"outer-ip":["dst"]}}),
+    })[s.id]?.());
   }
 
   function trace(cfg,index,flow) {

@@ -12,6 +12,7 @@
 // - North-south: Type-5 IP prefix routes from a border leaf with a VRF-lite handoff (traceExternal).
 // Simplifications are listed in the pack's Model scope notes.
 const EvpnLab = (() => {
+  const Xray = typeof PacketXray!=="undefined" ? PacketXray : require("../../core/xray.js");
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const standby = ["Decap","VRF lookup","MAC lookup","Deliver"];
   // Device positions (core Clos layout). focus = the leaves this trace uses: in a large fabric they stay
@@ -85,6 +86,60 @@ const EvpnLab = (() => {
       case "peer-link": return ck("show vpc orphan-ports","Lists "+c.dst.port+" on "+on+": a single-attached port, reached from the peer across the peer-link. show vpc brief shows the peer-link up with VLAN "+c.dstVni.vlan+" active.",true);
       default: return null;
     }
+  }
+
+  // ---- Packet x-ray: the packet as it arrives and the header stack after each step (outermost first) ----
+  const ORIG="Original packet", FAB="VXLAN · EVPN fabric";
+  const eth=(src,dst,desc)=>({id:"eth",name:"Ethernet",group:ORIG,fields:[["src",src],["dst",dst]],...(desc?{desc}:{})});
+  const tag=(vlan)=>({id:"dot1q",name:"802.1Q",group:ORIG,fields:[["VLAN",String(vlan)]]});
+  const ip=(src,dst)=>({id:"ip",name:"IP",group:ORIG,fields:[["src",src],["dst",dst]]});
+  const l4=(protocol,srcPort,dstPort)=>protocol==="ICMP"?{id:"l4",name:"ICMP",group:ORIG,fields:[["type","echo request"]]}:
+    {id:"l4",name:protocol,group:ORIG,fields:[["ports",srcPort+" → "+dstPort]]};
+  const arpLayer=(fields)=>({id:"arp",name:"ARP",group:ORIG,fields});
+  const vxlan=(src,dst,vni)=>[{id:"outer-ip",name:"Outer IP",group:FAB,fields:[["src",src],["dst",dst]]},
+    {id:"outer-udp",name:"UDP",group:FAB,fields:[["dst port","4789"]]},{id:"vxlan",name:"VXLAN",group:FAB,fields:[["VNI",String(vni)]]}];
+  const swap=(stack,id,layer)=>stack.map((l)=>l.id===id?layer:l);
+  const addTag=(stack,vlan)=>stack.some((l)=>l.id==="dot1q")?stack:[stack[0],tag(vlan),...stack.slice(1)];
+  const inner=(stack)=>stack.filter((l)=>l.group!==FAB);
+  const noTag=(stack)=>stack.filter((l)=>l.id!=="dot1q");
+  function packetsFor(steps,c) {
+    const gwMac=c.gwMac, gwIp=c.srcVni.gateway.split("/")[0];
+    const routedEth=c.sameLeaf?eth(gwMac,c.dst.mac):eth(c.srcLeaf.rmac,c.dstLeaf.rmac);
+    const arrival=c.arp?[eth(c.src.mac,BCAST),tag(c.srcVni.vlan),arpLayer([["op","request"],["target",c.gatewayArp?gwIp:c.dst.ip]])]:
+      [eth(c.src.mac,c.bridged?c.dst.mac:gwMac),tag(c.srcVni.vlan),ip(c.src.ip,c.dst.ip),l4(c.protocol,c.srcPort,c.dstPort)];
+    const reply=(mac,ipAddr)=>[eth(mac,c.src.mac),tag(c.srcVni.vlan),arpLayer([["op","reply"],["sender",ipAddr+" is at "+mac]])];
+    return Xray.walk(steps,arrival,(s,stack)=>({
+      ingress:()=>({stack:noTag(stack)}),
+      gateway:()=>({read:{eth:["dst"]}}),
+      lookup:()=>c.gatewayArp||c.suppressed?{read:{arp:["target"]}}:c.arp||c.bridged?{read:{eth:["dst"]}}:c.glean?{read:{ip:["dst"]}}:
+        {stack:swap(stack,"eth",routedEth),read:{ip:["dst"]}},
+      encap:()=>({stack:[...vxlan(c.srcLeaf.vtep,c.flood&&!c.ir?c.srcVni.replication:c.dstLeaf.vtep,c.bridged?c.srcVni.vni:c.vrf.l3vni),...stack]}),
+      transit:()=>({read:{"outer-ip":["dst"]}}),
+      decap:()=>({stack:inner(stack)}),
+      "egress-lookup":()=>c.bridged?{read:{eth:["dst"]}}:{stack:swap(stack,"eth",eth(gwMac,c.dst.mac)),read:{ip:["dst"]}},
+      // The peer-link is a trunk: the frame crosses it tagged.
+      "peer-link":()=>({stack:addTag(stack,c.dstVni.vlan)}),
+      deliver:()=>({stack:c.gatewayArp?reply(gwMac,gwIp):c.suppressed?reply(c.dst.mac,c.dst.ip):addTag(stack,c.dstVni.vlan)}),
+    })[s.id]?.());
+  }
+  // North-south: the router side has no modelled MACs, so those slots name what they are.
+  function externalPackets(steps,c) {
+    const gwMac=c.gwMac, edge=["src","dst"];
+    const toRouter=eth("border leaf MAC","router MAC",edge), fromRouter=eth("router MAC","border leaf MAC",edge);
+    const pkt=[ip(c.inbound?c.externalIp:c.host.ip,c.inbound?c.host.ip:c.externalIp),l4(c.protocol,c.srcPort,c.dstPort)];
+    const arrival=c.inbound?[fromRouter,...(c.ext?.vlan?[tag(c.ext.vlan)]:[]),...pkt]:[eth(c.host.mac,gwMac),tag(c.host.vni.vlan),...pkt];
+    const [from,to]=c.inbound?[c.border,c.compute]:[c.compute,c.border];
+    const routed=c.local?(c.inbound?eth(gwMac,c.host.mac):toRouter):eth(from?.rmac,to?.rmac);
+    return Xray.walk(steps,arrival,(s,stack)=>({
+      ingress:()=>({stack:noTag(stack)}),
+      gateway:()=>({read:{eth:["dst"]}}),
+      lookup:()=>({stack:swap(stack,"eth",routed),read:{ip:["dst"]}}),
+      encap:()=>({stack:[...vxlan(from.vtep,to.vtep,c.vrf.l3vni),...stack]}),
+      transit:()=>({read:{"outer-ip":["dst"]}}),
+      decap:()=>({stack:inner(stack)}),
+      "egress-lookup":()=>({stack:swap(stack,"eth",c.inbound?eth(gwMac,c.host.mac):toRouter),read:{ip:["dst"]}}),
+      deliver:()=>({stack:c.inbound?addTag(stack,c.host.vni.vlan):c.ext?.vlan?addTag(stack,c.ext.vlan):stack}),
+    })[s.id]?.());
   }
 
   function trace(cfg,index,flow) {
@@ -186,7 +241,9 @@ const EvpnLab = (() => {
       const ctx={nodes,vrf,srcVni,dstVni,src:view(src),dst:view(dst),srcLeaf,dstLeaf,outLeaf,bridged,arp,local,flood,arpFlood,unknown,ir,
         suppressed,localHit,glean,gatewayArp,outcome,srcPair,dstPair:samePair?undefined:dstPair,peerHop,down:index.leaves.get(down),leafDown};
       for (const s of steps) s.check=checkFor(s,ctx);
-      return {nodes,links,steps,outcome,spine,unavailableSpine,local,learned,traffic,protocol,dstPort,srcPort,vpc:Boolean(srcPair||dstPair),
+      const packet=packetsFor(steps,{...ctx,gwMac:cfg.anycastGatewayMac,sameLeaf,protocol,srcPort,dstPort,
+        arpTarget:gatewayArp?gw(srcVni):dst.ip});
+      return {nodes,links,steps,outcome,spine,unavailableSpine,local,learned,traffic,protocol,dstPort,srcPort,vpc:Boolean(srcPair||dstPair),packet,
         source:src,destination:dst,host:dst.name,flooded:flood,arpTarget:gatewayArp?gw(srcVni):dst.ip,...extra};
     };
 
@@ -423,9 +480,10 @@ const EvpnLab = (() => {
     const result=(extra)=>{
       const ctx={nodes,vrf,host,border,compute,ext,externalIp,route,inbound,local,outcome};
       for (const s of steps) s.check=externalCheck(s,ctx);
+      const packet=externalPackets(steps,{...ctx,gwMac:cfg.anycastGatewayMac,protocol,srcPort,dstPort});
       return {nodes,links,steps,outcome,spine,unavailableSpine,local,learned:true,traffic:"unicast",protocol,dstPort,srcPort,
         source,destination,host:inbound?ep.name:routerLabel+" → "+externalIp,flooded:false,
-        external:{inbound,ip:externalIp,border:border?.id??null,route:route?.text??null},...extra};
+        external:{inbound,ip:externalIp,border:border?.id??null,route:route?.text??null},packet,...extra};
     };
     const stop=(at,title,detail,facts,stopText)=>{add(at,"stop","Stop",title,detail,facts);return result({stopText});};
 

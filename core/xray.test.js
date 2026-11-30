@@ -49,3 +49,16 @@ test("depth counts the layers", () => {
   assert.equal(X.depth([ip,l4]),2);
   assert.equal(X.depth(undefined),0);
 });
+
+test("walk: applies each step's change, copies the stack per step and marks reads", () => {
+  const steps=[{id:"in"},{id:"encap"},{id:"out"}];
+  const outer=L("outer-ip",[["dst","2.2.2.2"]],{group:"Overlay"});
+  const arrival=X.walk(steps,[ip],(s,stack)=>s.id==="encap"?{stack:[outer,...stack],read:{"outer-ip":["dst"]}}:s.id==="in"?{read:{ip:["dst","nope"]}}:{});
+  assert.deepEqual(arrival.map((l)=>l.id),["ip"]);
+  assert.deepEqual(steps[0].packet[0].read,["dst"],"unknown keys are ignored");
+  assert.deepEqual(steps[1].packet.map((l)=>l.id),["outer-ip","ip"]);
+  assert.deepEqual(steps[1].packet[0].read,["dst"]);
+  assert.equal(steps[2].packet[0].read,undefined,"reads do not leak into the next step");
+  steps[1].packet[1].fields[0][1]="changed";
+  assert.equal(steps[2].packet[1].fields[0][1],"10.0.0.1","each step owns its copy");
+});
