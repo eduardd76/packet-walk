@@ -19,13 +19,15 @@ const SdwanLab = (() => {
   const {ipNumber,parsePrefix,inPrefix}=Core.net;
   const standby = ["Decap","VPN lookup","Deliver"];
   const colorOf=(cfg,transportId)=>cfg.transports.find((t)=>t.id===transportId);
+  const subIf=(n)=>n.interface+(n.vlan?"."+n.vlan:"");
 
-  // Longest-prefix match over the lans of one VPN: the edge's view of that VPN's routing table. Lans on an edge
-  // that is down are gone: its OMP routes are withdrawn.
+  // Longest-prefix match over the lans of one VPN and the routes its service-side BGP neighbors advertise (index.routesOf,
+  // shaped like lans, with .neighbor): the edge's view of that VPN's routing table. On the neighbor's edge such a route is
+  // BGP via the peer, everywhere else an OMP route. Routes on an edge that is down are gone: its OMP routes are withdrawn.
   function routeLookup(cfg,index,edgeId,vpnId,ip,down) {
     const n=ipNumber(ip);
     let best=null;
-    for (const lan of index.lansOf.get(vpnId)??[]) {
+    for (const lan of [...index.lansOf.get(vpnId)??[],...index.routesOf?.get(vpnId)??[]]) {
       if (lan.edge===down&&lan.edge!==edgeId) continue;
       const p=parsePrefix(lan.prefix);
       if (inPrefix(p,n)&&(!best||p.length>best.p.length)) best={lan,p};
@@ -66,6 +68,12 @@ const SdwanLab = (() => {
     const here=c.nodes[s.at]?.type==="Edge"?c.nodes[s.at].label:c.srcEdge.name;
     const ck=(cmd,why,approx=false,on=here)=>({on,cmd,why,approx});
     const vrf=c.vpn.vpn, proto={TCP:6,UDP:17,ICMP:1}[c.protocol];
+    // A service-side BGP neighbor: where the packet came from (c.srcNb), or the route's next hop (c.route.lan.neighbor).
+    const nb=c.route?.lan.neighbor, bgpRoute=(n)=>"Known via \"bgp\", distance 20 (eBGP), next hop "+n.peer+" via "+c.route.lan.interface+".";
+    if (s.id==="ingress"&&c.srcNb) return ck("show bgp vrf "+vrf+" ipv4 unicast summary","The session to "+c.srcNb.peer+" ("+c.srcNb.name+") is Established and State/PfxRcd shows a count: "+
+      c.srcEdge.name+" learns "+c.srcNb.routes.join(", ")+" from it and advertises them into OMP. Older releases: show ip bgp vpnv4 vrf "+vrf+" summary.",true);
+    if (nb&&(s.id==="egress-lookup"||s.id==="lookup"&&c.route.local)) return ck("show ip route vrf "+vrf+" "+c.dstIp,bgpRoute(nb));
+    if (nb&&s.id==="deliver") return ck("show ip arp vrf "+vrf+" "+nb.peer,"The peer's MAC is resolved on "+c.route.lan.interface+", so the edge can build the frame"+(nb.vlan?" (802.1Q tag "+nb.vlan+")":"")+".");
     switch (s.id) {
       case "ingress": return ck("show running-config interface "+c.srcLan.interface,"vrf forwarding "+vrf+": the interface is in service VPN "+vrf+". show ip vrf interfaces lists every interface per VRF.");
       case "policy": {
@@ -90,7 +98,8 @@ const SdwanLab = (() => {
         if (c.route.local) return ck("show ip route vrf "+vrf+" "+c.dstIp,"Directly connected, via "+c.route.lan.interface+".");
         if (!c.tunnel) return ck("show sdwan omp routes vpn "+vrf+" "+c.route.lan.prefix,"The route is received from "+c.dstEdge.systemIp+", but no tunnel reaches its TLOC, so it is not installed: show ip route vrf "+vrf+" has no entry. show sdwan bfd sessions shows why.",true);
         return ck("show sdwan omp routes vpn "+vrf+" "+c.route.lan.prefix,"One path per TLOC of "+c.dstEdge.systemIp+", ENCAP ipsec, LABEL "+c.label+": the "+c.bestColors+" path"+(c.bestCount>1?"s show":" shows")+" C,I,R (chosen, installed, resolved)"+
-          (c.otherColors?"; "+c.otherColors+" shows R only (resolved, not installed)":"")+". show ip route vrf "+vrf+" "+c.dstIp+" shows Known via \"omp\", distance 251, next hop "+c.dstEdge.systemIp+".");
+          (c.otherColors?"; "+c.otherColors+" shows R only (resolved, not installed)":"")+". show ip route vrf "+vrf+" "+c.dstIp+" shows Known via \"omp\", distance 251, next hop "+c.dstEdge.systemIp+"."+
+          (nb?" The originator learned it over BGP from "+nb.peer+" and advertises it into OMP (advertise bgp in VPN "+vrf+").":""));
       case "encap": return ck("show sdwan bfd sessions | include "+c.dstEdge.systemIp,"The filter drops the header row; the columns are SYSTEM IP, SITE ID, STATE, SOURCE TLOC COLOR, REMOTE TLOC COLOR, SOURCE IP, DST PUBLIC IP, ENCAP. The row for the chosen tunnel: SYSTEM IP "+c.dstEdge.systemIp+", STATE up, SOURCE TLOC COLOR "+c.tunnel.local.color+", REMOTE TLOC COLOR "+c.tunnel.remote.color+", DST PUBLIC IP "+c.tunnel.remote.ip+", ENCAP ipsec.");
       case "transit": return ck("show sdwan omp tlocs","The TLOC "+c.dstEdge.systemIp+" / "+c.tunnel.remote.color+" / ipsec with public-ip "+c.tunnel.remote.ip+". The transport itself only routes the outer IP/UDP header.",true);
       case "decap": return ck("show sdwan ipsec inbound-connections","SOURCE IP "+c.tunnel.local.ip+" (remote TLOC "+c.srcEdge.systemIp+" "+c.tunnel.local.color+") to DEST IP "+c.tunnel.remote.ip+" (local TLOC "+c.tunnel.remote.color+").");
@@ -112,7 +121,13 @@ const SdwanLab = (() => {
     const orig="Original packet", wan="IPsec · SD-WAN overlay";
     const l4=c.protocol==="ICMP"?{id:"l4",name:"ICMP",group:orig,fields:[["type","echo request"]]}:
       {id:"l4",name:c.protocol,group:orig,fields:[["ports",c.srcPort+" → "+c.dstPort]]};
-    const arrival=[{id:"ip",name:"IP",group:orig,fields:[["src",c.srcIp],["dst",c.dstIp]]},l4];
+    // A BGP neighbor's frame: Ethernet and the sub-interface's 802.1Q tag (router MACs are not in the model).
+    const l2=(n,toPeer)=>[{id:"eth",name:"Ethernet",group:orig,fields:toPeer?[["src",subIf(n)+" MAC"],["dst","BGP peer MAC"]]:[["src","BGP peer MAC"],["dst",subIf(n)+" MAC"]],desc:["src","dst"]},
+      ...(n.vlan?[{id:"dot1q",name:"802.1Q",group:orig,fields:[["VLAN",String(n.vlan)]]}]:[])];
+    const ip=[{id:"ip",name:"IP",group:orig,fields:[["src",c.srcIp],["dst",c.dstIp]]},l4];
+    // From a neighbor: the frame as handed over (flow.arrival, e.g. from the data centre's L3Out), else a generic one.
+    const arrival=c.srcNb?c.arrival?.map(({read:_,...l})=>({...l,fields:l.fields.map((f)=>[...f])}))??[...l2(c.srcNb,false),...ip]:ip;
+    const nb=c.route?.lan.neighbor;
     // The fields the policy read: the matched sequence, or every sequence it checked before the default action.
     const checked=c.decision.seq?[c.decision.seq]:c.decision.applies?c.dataPolicy?.sequences??[]:[];
     const has=(f)=>checked.some(({match={}})=>f(match));
@@ -128,22 +143,34 @@ const SdwanLab = (() => {
         {id:"label",name:"VPN label",group:wan,fields:[["label",String(c.label)]],approx:["label"]},...stack]}),
       decap:()=>({stack:stack.filter((l)=>l.group!==wan)}),
       policy:()=>({read:policyReads}),lookup:()=>({read:{ip:["dst"]}}),"egress-lookup":()=>({read:{ip:["dst"]}}),transit:()=>({read:{"outer-ip":["dst"]}}),
+      // The service side strips the neighbor's L2 header; toward a neighbor the edge adds its own.
+      ingress:()=>c.srcNb?{stack:stack.filter((l)=>l.id!=="eth"&&l.id!=="dot1q")}:null,
+      deliver:()=>nb?{stack:[...l2(nb,true),...stack]}:null,
     })[s.id]?.());
   }
 
   function trace(cfg,index,flow) {
     const {protocol="TCP",dstPort=443,unavailableSpine}=flow;
     const srcPort=flow.srcPort??51000, down=unavailableSpine;
-    const src=index.endpoints.get(flow.source), dstEp=index.endpoints.get(flow.destination);
-    const srcLan=index.lans.get(src.lan), vpn=index.vpns.get(srcLan.vpn), srcEdge=index.edges.get(srcLan.edge);
+    // "ext": an address behind a service-side BGP neighbor (flow.externalIp). As a source it arrives from flow.neighbor,
+    // else the neighbor whose routes cover it, else the first one.
+    const outside={id:"ext",name:"External "+flow.externalIp,ip:flow.externalIp};
+    const nbs=[...(index.neighbors?.values()??[])];
+    const srcNb=flow.source==="ext"?index.neighbors?.get(flow.neighbor)??nbs.find((n)=>n.routes.some((r)=>inPrefix(parsePrefix(r),ipNumber(flow.externalIp))))??nbs[0]:null;
+    if (flow.source==="ext"&&!srcNb) throw new Error("An outside source needs a service-side neighbor (neighbors) to arrive from.");
+    const src=srcNb?outside:index.endpoints.get(flow.source), dstEp=flow.destination==="ext"?outside:index.endpoints.get(flow.destination);
+    const srcLan=srcNb?{id:srcNb.id,edge:srcNb.edge,vpn:srcNb.vpn,interface:subIf(srcNb),neighbor:srcNb}:index.lans.get(src.lan);
+    const vpn=index.vpns.get(srcLan.vpn), srcEdge=index.edges.get(srcLan.edge);
     const dstIp=dstEp.ip, intended=index.lans.get(dstEp.lan);
     const route=routeLookup(cfg,index,srcEdge.id,vpn.id,dstIp,down);
     // A route via an edge that is down: BFD to its TLOCs times out, so its OMP paths cannot be used.
     const stale=!route&&srcEdge.id!==down?routeLookup(cfg,index,srcEdge.id,vpn.id,dstIp):null;
     // The host the route really leads to: the destination, or whatever sits at that IP in the matched lan.
-    const host=route&&cfg.endpoints.find((ep)=>ep.lan===route.lan.id&&ep.ip===dstIp);
+    // A neighbor's route leads to the BGP peer, which routes it on.
+    const nb=route?.lan.neighbor;
+    const host=route&&(nb?{name:dstIp+" via "+nb.peer}:cfg.endpoints.find((ep)=>ep.lan===route.lan.id&&ep.ip===dstIp));
     const dstLabel=host?host.name:dstIp+" (no host)";
-    const dstEdge=index.edges.get((route??stale)?.lan.edge??intended.edge);
+    const dstEdge=index.edges.get((route??stale)?.lan.edge??intended?.edge??srcEdge.id);
     const local=Boolean(route?.local);
     const srcDown=srcEdge.id===down;
     // Centralized data policy runs on ingress, before the forwarding decision (its actions can override routing).
@@ -165,8 +192,9 @@ const SdwanLab = (() => {
     nodes[ctl.id]={type:"Controller",label:ctl.name,xyz:[0,Math.max(...spineXyz.map((p)=>p[1]))+1.6,Math.min(...spineXyz.map((p)=>p[2]))-2.4]};
     const port=(lan)=>lan.interface+" · VPN "+index.vpns.get(lan.vpn).vpn;
     const appLan=(route??stale)?.lan??intended;
-    nodes.web={type:"Endpoint",label:src.name,port:port(srcLan),xyz:[xyz[srcEdge.id][0]+(local?-1.5:0),0,3.5]};
-    nodes.app={type:"Endpoint",label:route?dstLabel:dstEp.name,port:port(appLan),xyz:[xyz[dstEdge.id][0]+(local?1.5:0),0,3.5]};
+    const appLabel=nb?nb.name+" → "+dstIp:route?dstLabel:dstEp.name;
+    nodes.web={type:"Endpoint",label:srcNb?srcNb.name+" · "+src.ip:src.name,port:port(srcLan),xyz:[xyz[srcEdge.id][0]+(local?-1.5:0),0,3.5]};
+    nodes.app={type:"Endpoint",label:appLabel,...(appLan?{port:port(appLan)}:{}),xyz:[xyz[dstEdge.id][0]+(local?1.5:0),0,3.5]};
     const links=[["web",srcEdge.id],["app",dstEdge.id],...cfg.tlocs.map((t)=>[t.edge,t.transport]),
       ...cfg.edges.filter((e)=>!plan.compact.has(e.id)&&e.id!==down).map((e)=>[e.id,ctl.id,{kind:"control"}])];
 
@@ -182,16 +210,22 @@ const SdwanLab = (() => {
     const bestRemote=[...new Set(best.map(({remote})=>remote))];
     const others=index.tlocsOf.get(dstEdge.id).filter((t)=>!bestRemote.includes(t));
     const result=(extra)=>{
-      const ctx={nodes,vpn,srcLan,srcEdge,dstEdge,route,stale,noHost,srcDown,local,dstIp,srcIp:src.ip,protocol,dstPort,dstLabel,decision,dataPolicy:cfg.dataPolicy,tunnel,label,
+      const ctx={nodes,vpn,srcLan,srcEdge,dstEdge,route,stale,noHost,srcDown,local,dstIp,srcIp:src.ip,protocol,dstPort,dstLabel,decision,dataPolicy:cfg.dataPolicy,tunnel,label,srcNb,arrival:flow.arrival,
         policyVpns:(cfg.dataPolicy?.vpns??[]).map((id)=>index.vpns.get(id).vpn).join(", "),
         bestColors:bestRemote.map(colorName).join(" and "),bestCount:bestRemote.length,otherColors:others.map(colorName).join(" and ")};
       for (const s of steps) s.check=checkFor(s,ctx);
       const packet=packetsFor(steps,{...ctx,srcPort,decision});
       return {nodes,links,steps,outcome,spine:crosses&&steps.some((st)=>st.id==="transit")?tunnel.local.transport:undefined,unavailableSpine,local,protocol,dstPort,srcPort,
-        source:src,destination:dstEp,host:route?dstLabel:dstEp.name,vpn:vpn.vpn,packet,...extra};
+        source:src,destination:dstEp,host:route?dstLabel:dstEp.name,vpn:vpn.vpn,packet,
+        ...(srcNb||nb?{external:{ip:flow.externalIp,from:srcNb?.id,to:nb?.id}}:{}),...extra};
     };
 
-    inStep("ingress","Service side","Put the packet in its service VPN",
+    if (srcNb) inStep("ingress","Service side","Receive from BGP neighbor "+srcNb.peer,
+      srcNb.name+" ("+srcNb.peer+") routes a packet from "+src.ip+" to "+dstIp+" to "+srcEdge.name+". It arrives on "+srcLan.interface+(srcNb.vlan?", a service-side sub-interface (encapsulation dot1Q "+srcNb.vlan+")":", a service-side interface")+
+      " in VPN "+vpn.vpn+", with the edge's address "+srcNb.ip+". The edge removes the Ethernet header"+(srcNb.vlan?" and the 802.1Q tag":"")+"; the interface's VRF decides the routing table. "+
+      "Over this interface "+srcEdge.name+" also runs BGP with "+srcNb.peer+": the routes it learns ("+srcNb.routes.join(", ")+") are advertised into OMP, which is how the other edges reach "+srcNb.name+".",
+      [["Interface",port(srcLan)],["VPN",vpnText],["Source",src.ip],["Neighbor",srcNb.peer+" · BGP"]]);
+    else inStep("ingress","Service side","Put the packet in its service VPN",
       src.name+" ("+src.ip+") sends a packet to "+dstIp+". It arrives on "+srcEdge.name+" "+srcLan.interface+", a service-side (LAN) interface in VPN "+vpn.vpn+
       ". On IOS XE a service VPN is a VRF (vrf definition "+vpn.vpn+"), and the interface's VRF decides which routing table the packet uses. In this model the VPN is the packet's only identity (no SGT tags, unlike ACI's EPGs).",
       [["Interface",port(srcLan)],["VPN",vpnText],["Source",src.ip]]);
@@ -225,8 +259,9 @@ const SdwanLab = (() => {
         "The routing table of VPN "+vpn.vpn+" has no route that covers "+dstIp+". Each service VPN is a separate table, and OMP advertises routes only into the VPN they were learned in.",
         [["VPN",vpnText],["Destination",dstIp],["Route","None"],["Learned via","—"]]);
       inStep("stop","No route","Dropped: no route in VPN "+vpn.vpn,
-        srcEdge.name+" has no route in VPN "+vpn.vpn+" for "+dstIp+", so the packet is dropped. "+dstEp.name+" is in VPN "+index.vpns.get(intended.vpn).vpn+
-        " ("+intended.prefix+"): that is the segmentation SD-WAN gives you. To let them talk you would leak routes between VPNs (for example with a control policy) or route through a firewall.",
+        srcEdge.name+" has no route in VPN "+vpn.vpn+" for "+dstIp+", so the packet is dropped. "+(intended?dstEp.name+" is in VPN "+index.vpns.get(intended.vpn).vpn+
+        " ("+intended.prefix+"): that is the segmentation SD-WAN gives you. To let them talk you would leak routes between VPNs (for example with a control policy) or route through a firewall.":
+        "No LAN and no service-side neighbor advertises a prefix that covers it into VPN "+vpn.vpn+"."),
         [["VPN",vpnText],["Result","No route → drop"]]);
       return result({stopText:"No route in VPN "+vpn.vpn});
     }
@@ -238,9 +273,21 @@ const SdwanLab = (() => {
           [["Interface",port(route.lan)],["Result","No ARP reply → drop"]]);
         return result({stopText:"No host at "+dstIp});
       }
+      if (nb) {
+        stepFn("deliver","To neighbor","Send it to BGP neighbor "+nb.peer,(stepFn===inStep?srcEdge:dstEdge).name+" resolves "+nb.peer+" with ARP on "+route.lan.interface+", builds the frame"+
+          (nb.vlan?" with the 802.1Q tag "+nb.vlan:"")+" and sends it to "+nb.name+", which routes it on toward "+dstIp+".",
+          [["Interface",port(route.lan)],["Next hop",nb.peer+" · "+nb.name]]);
+        return result({deliverText:"Sent to "+nb.peer+" ("+nb.name+")"});
+      }
       stepFn("deliver","Deliver","Deliver to "+dstLabel,(stepFn===inStep?srcEdge:dstEdge).name+" sends the packet out of "+route.lan.interface+" to "+dstLabel+".",[["Interface",port(route.lan)],["Host",dstLabel]]);
       return result();
     };
+    if (local&&nb) {
+      inStep("lookup","VPN lookup","BGP route: "+route.lan.prefix,
+        dstIp+" matches "+route.lan.prefix+" in VPN "+vpn.vpn+", a BGP route this edge learned from its neighbor "+nb.peer+" on "+route.lan.interface+". The packet is routed locally and never enters the overlay: no tunnel.",
+        [["VPN",vpnText],["Destination",dstIp],["Route",route.lan.prefix],["Learned via","BGP via "+nb.peer],["Interface",route.lan.interface]]);
+      return finish(inStep);
+    }
     if (local) {
       inStep("lookup","VPN lookup","Look up "+dstIp+" in VPN "+vpn.vpn,
         dstIp+" is inside "+route.lan.prefix+", directly connected on "+route.lan.interface+" of this edge. The packet is routed locally and never enters the overlay: no tunnel.",
@@ -248,7 +295,7 @@ const SdwanLab = (() => {
       return finish(inStep);
     }
     inStep("lookup","VPN lookup","OMP route: "+route.lan.prefix,
-      dstIp+" matches "+route.lan.prefix+" in VPN "+vpn.vpn+", an OMP route. "+dstEdge.name+" advertised it to vSmart with its VPN label "+label+", and vSmart reflected it to this edge. "+
+      dstIp+" matches "+route.lan.prefix+" in VPN "+vpn.vpn+", an OMP route. "+(nb?dstEdge.name+" learned it over BGP from "+nb.peer+" ("+nb.name+") and advertised it into OMP":dstEdge.name+" advertised it to vSmart")+" with its VPN label "+label+", and vSmart reflected it to this edge. "+
       "Its next hops are not IP addresses but TLOCs: the remote edge's system IP, a color, and the encapsulation. There is one path per TLOC; the routing table installs only the best ones (OMP, distance 251).",
       [["VPN",vpnText],["Destination",dstIp],["Route",route.lan.prefix],["Learned via","OMP"],["Next hops",index.tlocsOf.get(dstEdge.id).map(tlocText).join(", ")],
         ["Label",label+" (advertised by "+dstEdge.name+")"],["Originator",dstEdge.name+" · system IP "+dstEdge.systemIp]]);
@@ -276,7 +323,10 @@ const SdwanLab = (() => {
     outStep("decap","Decap","Decrypt and read the VPN label",
       dstEdge.name+" decrypts the packet with the inbound SA of its local TLOC ("+tunnel.remote.color+") and identifies the sender as "+srcEdge.systemIp+" / "+tunnel.local.color+". The VPN label "+label+" is the one it advertised for VPN "+vpn.vpn+", so the inner packet is looked up in that VPN's table.",
       [["Decrypted","Inbound SA, from "+tunnel.local.ip],["VPN label",label+" → VPN "+vpn.vpn+" (illustrative)"]]);
-    outStep("egress-lookup","VPN lookup","Look up "+dstIp+" in VPN "+vpn.vpn,
+    if (nb) outStep("egress-lookup","VPN lookup","Look up "+dstIp+" in VPN "+vpn.vpn,
+      dstIp+" matches "+route.lan.prefix+", a BGP route learned from "+nb.peer+" ("+nb.name+") on "+route.lan.interface+": the next hop is that peer, not an OMP path. eBGP's distance (20) is also lower than OMP's (251).",
+      [["Route",route.lan.prefix+" · BGP"],["Next hop",nb.peer],["Interface",route.lan.interface]]);
+    else outStep("egress-lookup","VPN lookup","Look up "+dstIp+" in VPN "+vpn.vpn,
       dstIp+" is inside "+route.lan.prefix+", directly connected on "+route.lan.interface+".",
       [["Route",route.lan.prefix+" · connected"],["Interface",route.lan.interface]]);
     return finish(outStep);
