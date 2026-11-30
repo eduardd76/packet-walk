@@ -233,7 +233,7 @@ const MplsLab = (() => {
         vrfName:vrf.name,rd:vrf.rd,importRts:rts(vrf.import),exportRts:rts(vrf.export),srcPeName:srcPe.name,transport:remote?transport+(expNull?" · explicit-null":""):"—",packet,...extra};
     };
 
-    inStep("ingress","CE interface","Put the packet in VRF "+vrf.name,
+    inStep("ingress","CE port","Put the packet in VRF "+vrf.name,
       src.name+" ("+src.ip+") sends a packet to "+dstIp+". It arrives from the CE on "+srcPe.name+" "+srcSite.interface+", an interface in VRF "+vrf.name+
       ". The incoming interface alone picks the routing table: nothing in the packet names the customer. P routers never see this table.",
       [["Interface",srcSite.interface],["VRF",vrf.name+" on "+srcPe.name],["RD",vrf.rd],["Source",src.ip]]);
@@ -274,7 +274,7 @@ const MplsLab = (() => {
         [["VRF",vrf.name],["Destination",dstIp],["Route",route.prefix],["RD",route.rd],["Route target",route.export.join(", ")],["Next hop",route.nh+" ("+route.pe.name+")"],
           ["VPN label",route.label+" (illustrative)"],["Learned via",viaBgp]]);
       if (nhDown) {
-        inStep("stop","No next hop","Dropped: next hop "+route.nh+" unreachable",
+        inStep("stop","NH down","Dropped: next hop "+route.nh+" unreachable",
           srcPe.name+" drops the packet: the only path to "+route.prefix+" is via "+route.nh+", which is no longer in the IGP. "+(route.pe.id===down?"With "+route.pe.name+" down its VPNv4 routes are withdrawn; a second PE advertising the same site (multihoming) would take over. ":"")+"An IGP summary or default route covering the loopbacks would keep "+route.nh+" looking reachable and black-hole the traffic instead.",
           [["Next hop",route.nh],["Result","Next hop unreachable → drop"]],{badge:{text:"next hop "+route.nh+" down",tone:"deny"}});
         return result({stopText:"Next hop "+route.nh+" unreachable"});
@@ -317,7 +317,7 @@ const MplsLab = (() => {
       spfText+labelWhy+(k===1?" "+route.pe.name+" is the next hop itself, so "+(expNull?"it asked for explicit-null: label 0 goes on top.":"it asked for implicit-null (PHP): no transport label is pushed."):""),
       [...resolveFacts,["Transport label",out(0)==="pop"?"Implicit-null (PHP: none pushed)":out(0)===0?"0 (explicit-null)":String(out(0))+(ldp?" (from "+routers[1].name+")":" (index "+sid+")")]]);
     const pushText=imposed.length>1?"push "+imposed.join(" | "):"push "+imposed[0];
-    inStep("impose","Push labels","Push "+(imposed.length>1?"two labels":"the VPN label"),
+    inStep("impose","Push","Push "+(imposed.length>1?"two labels":"the VPN label"),
       srcPe.name+" pushes "+(imposed.length>1?"the VPN label "+route.label+" (bottom of stack, S=1) and the transport label "+imposed[0]+" on top":"only the VPN label "+route.label+" (S=1)")+
       ". The transport label gets the packet to "+route.pe.name+"; only "+route.pe.name+" understands the VPN label. In the uniform TTL model (the IOS XR default) both labels copy the IP TTL.",
       [["Label stack",imposed.join(" | ")+" (top first)"],["Next hop",routers[1].name],["VPN label",route.label+" → "+route.vrf.name+" on "+route.pe.name]],{badge:{text:pushText,tone:"rewrite"}});
@@ -327,21 +327,21 @@ const MplsLab = (() => {
         add(h.at,"unlabelled","Unlabelled",r.name+" has no label toward "+next.name,
           r.name+" receives label "+h.in+", but "+next.name+" runs no LDP, so "+r.name+" has no binding from it: the outgoing label is Unlabelled. On IOS (No Label) the whole stack is removed; the twin models that: "+r.name+" removes every label, VPN label included, and sends a plain IP packet to "+next.name+". Check the exact behaviour on your release.",
           [["Incoming label",String(h.in)],["Outgoing","Unlabelled → "+next.name],["VPN label","Removed"]],{hop:true,badge:{text:"unlabelled: stack removed",tone:"deny"}});
-        add(next.id,"stop","Global lookup","Dropped: "+dstIp+" is not in the global table",
+        add(next.id,"stop","Global RIB","Dropped: "+dstIp+" is not in the global table",
           next.name+" gets a plain IP packet for "+dstIp+" on a core interface, without the VPN label, which it looks up in its global table → drop: customer routes live only in the VRF"+(next.role==="P"?" and a P router holds none (with a default route it would misforward instead)":"")+
           ". This is why every router on an LDP path needs LDP. SR avoids the problem when SR is enabled on every router on the path and the egress PE's loopback has a prefix-SID; transit routers need no SID of their own.",
           [["Table","Global (no VRF)"],["Result","No route → drop"]],{hop:true,badge:{text:"no route in global table",tone:"deny"}});
-        return result({stopText:"LSP broken at "+r.name});
+        return result({stopText:"Unlabelled at "+r.name+", dropped on "+next.name});
       }
       const pen=h.step==="penultimate";
-      add(h.at,h.step,pen?(h.out==="pop"?"PHP":"Explicit-null"):"Swap",pen?(h.out==="pop"?"Pop the transport label (PHP)":"Swap to explicit-null"):"Swap "+h.in+" → "+h.out,
+      add(h.at,h.step,pen?(h.out==="pop"?"PHP":"Exp-null"):"Swap",pen?(h.out==="pop"?"Pop the transport label (PHP)":"Swap to explicit-null"):h.in===h.out?"Swap "+h.in+" (same SID, uniform SRGB)":"Swap "+h.in+" → "+h.out,
         r.name+" switches on the top label "+h.in+" and does not route on the VPN label or the IP header (it may read deeper for the ECMP hash or an ICMP time-exceeded): it holds no VRFs and no customer routes. "+
         (pen?r.name+" is the penultimate hop: "+(h.out==="pop"?route.pe.name+" advertised implicit-null, so "+r.name+" pops the transport label and sends the packet with only the VPN label (Penultimate Hop Popping). The VPN label stays.":
           route.pe.name+" advertised explicit-null, so "+r.name+" swaps to label 0 and the stack keeps two labels: "+route.pe.name+" can still read the TC bits of the transport label (pipe model: the egress PE queues on the core's EXP/TC marking; short-pipe queues on the customer's IP DSCP and does not need explicit-null).")
           :(ldp?"LDP: the outgoing label is the one "+next.name+" bound, so the value changes ("+h.in+" → "+h.out+").":"SR: the outgoing label equals the incoming one, because every router uses the same SRGB."))+
         " The label TTL is decremented; the IP TTL is not.",
         [["Incoming label",String(h.in)],["Outgoing label",h.outText],["Next hop",next.name]],
-        {hop:true,badge:{text:pen?(h.out==="pop"?"pop (PHP)":"swap "+h.in+"→0 exp-null"):"swap "+h.in+"→"+h.out,tone:"rewrite"}});
+        {hop:true,badge:{text:pen?(h.out==="pop"?"pop (PHP)":"swap "+h.in+"→0 exp-null"):h.in===h.out?"swap "+h.in+" (same SID)":"swap "+h.in+"→"+h.out,tone:"rewrite"}});
     }
     add(route.pe.id,"vpn-label","VPN label","Read VPN label "+route.label,
       route.pe.name+" receives "+(expNull?"label 0 on top of ":"")+"VPN label "+route.label+(expNull?", pops the explicit-null label":"")+" and looks the VPN label up in its label table: it is the label it allocated for "+

@@ -32,6 +32,7 @@ test("every step of every preset has a switch command and no missing values", ()
       const text = JSON.stringify([s.title, s.detail, s.facts, s.check, s.badge ?? ""]);
       assert.ok(!/undefined|NaN|(?<!-)\bnull\b|\[object/.test(text), pack + "/" + id + "/" + s.id + ": " + text);
       if (s.badge) assert.ok(s.badge.text.length <= 32, s.badge.text);
+      assert.ok(s.label.length <= 10, "short block label: " + s.label);
     }
   }
 });
