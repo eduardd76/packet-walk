@@ -110,6 +110,8 @@ test("L3Out presets follow a learner's mapped subnets and keep their outcomes", 
     {type: "externalEpgs", id: "partner", key: "subnets", raw: "10.20.0.0/16"},
     {type: "l3outs", id: "wan", key: "routes", raw: "0.0.0.0/0, 10.20.0.0/16"},
   ]);
+  // The perimeter firewall's rule names the partner range too: a learner who maps the partner updates it as well.
+  lab.firewalls.find((f) => f.id === "fw-edge").rules.find((r) => r.name === "partner-to-web").src = "10.20.0.0/16";
   const labIndex = TwinConfig.validate(lab);
   const l3out = pack("l3out");
   const partner = l3out.presets.find((p) => p.id === "l3out-partner");
@@ -176,4 +178,24 @@ test("policy commands follow the zoning rule that decided the flow", () => {
   assert.equal(policy({source:"bil01",destination:"api01",protocol:"TCP",dstPort:9100}),"show zoning-rule scope 2600010 dst-epg 16386");
   const proxy=AciLab.trace(demo,index,{source:"web01",destination:"api01",protocol:"TCP",dstPort:8443,learned:false}).steps.find((s)=>s.id==="transit");
   assert.equal(proxy.check.cmd,"show coop internal info ip-db key 2600010 203.0.113.20");
+});
+
+test("firewall use cases: every preset is available and has the outcome it names", () => {
+  const expect = {"fw-hairpin": "deliver", "fw-drop": "deny", "fw-same-subnet": "deliver", "fw-reply": "deliver", "fw-no-session": "deny", "fw-dest-leaf": "deliver",
+    "edge-out": "deliver", "edge-fw-drop": "deny", "edge-contract-drop": "deny", "edge-partner-in": "deliver", "edge-contract-in": "deny"};
+  const fwPacks = TwinPacks.packs.filter((p) => p.id === "fw-gateway" || p.id === "fw-perimeter");
+  assert.deepEqual(fwPacks.map((p) => p.id), ["fw-gateway", "fw-perimeter"]);
+  const ids = fwPacks.flatMap((p) => p.presets.map((x) => x.id));
+  assert.deepEqual(ids.sort(), Object.keys(expect).sort());
+  for (const p of fwPacks) for (const preset of p.presets) {
+    assert.ok(TwinPacks.available(preset, demo), preset.id + " is available");
+    assert.equal(AciLab.trace(demo, index, TwinPacks.resolveFlow(preset, demo)).outcome, expect[preset.id], preset.id);
+  }
+});
+
+test("firewall use cases: the map-to-your-lab form lists the firewall", () => {
+  const gw = TwinPacks.entitiesFor(pack("fw-gateway"), demo).filter((e) => e.type === "firewalls").map((e) => e.id);
+  assert.deepEqual(gw, ["fw-int"]);
+  const edge = TwinPacks.entitiesFor(pack("fw-perimeter"), demo).filter((e) => e.type === "firewalls").map((e) => e.id);
+  assert.deepEqual(edge, ["fw-edge"]);
 });

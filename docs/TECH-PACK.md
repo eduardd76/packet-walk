@@ -82,7 +82,9 @@ topology: {
   limits: {leaves:24, spines:8},                                   // optional: disables "Add" at the limit
   newLeaf(cfg) → {id, name, ...leafFields},                        // smart defaults for the next leaf
   newSpine(cfg) → {id, name},
-  leafRefs: [{list:"endpoints", key:"leaf", label:"endpoint"}],    // config items that point at a leaf
+  leafRefs: [{list:"endpoints", key:"leaf", label:"endpoint"}],    // config items that point at a leaf;
+                                                                   // within:"interfaces" reaches a nested list
+                                                                   // (e.g. firewalls[].interfaces[].leaf)
   importers: [{id, label, help, placeholder,
                parse(text, cfg) → {leaves, spines, links, notes:[string]}}],  // throw Error(message) on bad input
 }
@@ -134,7 +136,12 @@ Step IDs with roles in the scene and app:
 | `ingress` | The packet path starts at the `web` node |
 | `transit` | The path goes through `run.spine` |
 | `deliver` | The path ends at the `app` node; the outcome reads "Delivered" |
-| `policy` | Drawn red when `outcome` is `deny`; the outcome reads "Dropped on …" |
+| `policy` | Drawn red when `outcome` is `deny` and no step is marked `drop`; the outcome reads "Dropped on …" |
+
+Two optional step fields, both technology-neutral:
+
+- `drop:true` marks the step where the packet is dropped, whatever its ID (e.g. a firewall step after a permitting `policy` step). The scene paints it red and the outcome reads "Dropped on …". `PacketWalk.dropIndex(run)` returns that step (else the first `policy` step of a denied run, else -1).
+- `via:nodeId` draws the packet from the previous step through that node to the next step, like `transit` does with `run.spine`. Use it for a second fabric crossing (e.g. `transit-2` in ACI's firewall hairpin).
 | `stop` | Ends the run without delivery |
 
 Use `PacketWalk.layout.fabric(leafIds, spineIds, focus)` for leaf/spine positions, or set `xyz` yourself. The scene fits whatever you return. `focus` lists the leaves this trace uses (source and destination leaf, border leaf). It returns `{xyz, compact}`: with up to four leaves every leaf stays an open chassis in one row (the 2×2 sample's coordinates never change); with more, the focus leaves are open in front and the others are in `compact` (a `Set`), placed in up to three rows behind. Give a compact leaf `compact:true` and no `pipeline`, so the scene draws it as a small closed box with its name; never put a step on a compact node (`core/topology.test.js` checks this on a 12-leaf fabric). `layout.clos(...)` returns just `xyz`. `PacketWalk.net` has IPv4 and MAC helpers (`ipNumber`, `parsePrefix`, `inPrefix`, `isMac`).

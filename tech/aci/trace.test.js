@@ -218,6 +218,10 @@ test("The gateway ARP reply node is labelled as the reply, not as the unreached 
 
 // L3Out: routes decide where a packet goes; external EPG subnets decide its class by longest prefix.
 const ext = (flow) => AciLab.trace(cfg, index, {protocol: "TCP", dstPort: 443, ...flow});
+// The sample's L3Out peer is the perimeter firewall FW-Edge. ACI-only lessons (classification, egress enforcement)
+// run on a copy without it, so the firewall does not decide first.
+const noFw = structuredClone(cfg); noFw.firewalls = noFw.firewalls.filter((f) => f.id !== "fw-edge");
+const extAci = (flow) => AciLab.trace(noFw, TwinConfig.validate(noFw), {protocol: "TCP", dstPort: 443, ...flow});
 
 test("Outbound to the internet routes via the border leaf; 0.0.0.0/0 classifies with pcTag 15; policy runs on the compute leaf", () => {
   const run = ext({source: "web01", destination: "ext", externalIp: "198.19.99.10"});
@@ -227,8 +231,9 @@ test("Outbound to the internet routes via the border leaf; 0.0.0.0/0 classifies 
   assert.equal(fact(step(run, "classify"), "Class pcTag"), 15);
   assert.equal(step(run, "policy").at, "l101");
   assert.equal(fact(step(run, "encap"), "Outer destination TEP"), "192.0.2.102");
-  assert.equal(run.steps.at(-1).at, "l102");
-  assert.equal(run.deliverText, "Sent to 198.19.255.2 via L3Out-WAN");
+  assert.equal(step(run, "egress-lookup").at, "l102", "the border leaf routes it to the L3Out peer");
+  assert.equal(run.steps.at(-1).at, "fw-edge", "the L3Out peer is the perimeter firewall");
+  assert.equal(run.deliverText, "Sent to 198.19.99.10 via FW-Edge");
 });
 
 test("Outbound on a port the contract does not allow is dropped on the compute leaf before the fabric", () => {
@@ -251,7 +256,7 @@ test("Longest prefix wins: the partner /24 beats 0.0.0.0/0, and the partner is p
 });
 
 test("The same host and port from an internet address is dropped on the compute leaf after crossing the fabric", () => {
-  const run = ext({source: "ext", destination: "web01", externalIp: "198.19.99.10"});
+  const run = extAci({source: "ext", destination: "web01", externalIp: "198.19.99.10"});
   assert.equal(run.outcome, "deny");
   assert.equal(run.steps.at(-1).id, "policy");
   assert.equal(run.steps.at(-1).at, "l101");
@@ -262,7 +267,8 @@ test("A host on the border leaf reaches the L3Out without using the fabric", () 
   const run = ext({source: "web02", destination: "ext", externalIp: "198.19.99.10"});
   assert.equal(run.outcome, "deliver");
   assert.equal(run.local, true);
-  assert.ok(run.steps.every((s) => s.at === "l102"));
+  assert.ok(!run.steps.some((s) => s.id === "transit"), "no fabric crossing");
+  assert.ok(run.steps.every((s) => s.at === "l102" || s.at === "fw-edge"));
 });
 
 test("Without a covering route the packet is dropped, even though an external EPG would classify it", () => {
@@ -296,7 +302,7 @@ test("Validation rejects bad L3Out and external EPG settings", () => {
 
 // ---- CCIE review fixes (A: wrong or misleading, B: precision) ----
 test("A1: inbound 0.0.0.0/0 is classified with the VRF pcTag; outbound 0.0.0.0/0 with pcTag 15", () => {
-  const inbound = ext({source: "ext", destination: "web01", externalIp: "198.19.99.10"});
+  const inbound = extAci({source: "ext", destination: "web01", externalIp: "198.19.99.10"});
   assert.equal(fact(step(inbound, "source-epg"), "Class pcTag"), 49153);
   assert.equal(fact(step(inbound, "policy"), "Policy classes"), "49153 → 16385");
   const outbound = ext({source: "web01", destination: "ext", externalIp: "198.19.99.10"});
@@ -333,7 +339,7 @@ test("A5: gateway ARP says whether the BD also floods it", () => {
 
 test("A6: a VLAN-tagged L3Out interface is called a routed sub-interface", () => {
   const run = ext({source: "ext", destination: "web01", externalIp: "198.19.20.15"});
-  assert.match(step(run, "ingress").detail, /routed sub-interface \(encap vlan-2048\)/);
+  assert.match(step(run, "from-firewall").detail, /routed sub-interface \(encap vlan-2048\)/);
 });
 
 test("A7: the inbound spine-proxy step shows the rewritten outer destination", () => {
@@ -417,7 +423,7 @@ test("vzAny as consumer covers every EPG in the VRF, including external EPGs", (
   const run = reply({source: "bil01", destination: "api01", dstPort: 9100});
   assert.equal(run.outcome, "deliver");
   assert.equal(fact(policyOf(run), "Zoning rule"), "any (vzAny) → 16386 · TCP dport 9100 · permit");
-  const outside = reply({source: "ext", destination: "api01", externalIp: "198.19.99.10", dstPort: 9100});
+  const outside = AciLab.trace(noFw, TwinConfig.validate(noFw), {protocol: "TCP", source: "ext", destination: "api01", externalIp: "198.19.99.10", dstPort: 9100});
   assert.equal(outside.outcome, "deliver");
 });
 
@@ -523,4 +529,162 @@ test("x-ray: routed traffic inside iVXLAN carries fabric-internal router MACs, w
 test("x-ray: the gateway ARP reply gives the BD gateway MAC as the sender", () => {
   const run = preset("arp-gateway");
   assert.match(field(run.steps.at(-1).packet, "arp", "sender"), /is at BD gateway MAC$/);
+});
+
+// ---- Network-centric zones: FW-Int is the gateway of L2-only BDs (hairpin through the firewall) ----
+const Core = require("../../core/registry.js");
+const zt = (flow, c = cfg) => AciLab.trace(c, TwinConfig.validate(c), {protocol: "TCP", dstPort: 443, ...flow});
+const ids = (run) => run.steps.map((s) => s.id);
+const zoneVnid = (id) => String(cfg.bds.find((b) => b.id === id).vnid);
+const allValues = (run) => run.steps.flatMap((s) => s.packet.flatMap((l) => l.fields.map(([, v]) => v)));
+
+test("zones: ZoneA-01 → ZoneB-01 hairpins through FW-Int with a bridged leg in each BD", () => {
+  const run = zt({source: "za1", destination: "zb1"});
+  assert.equal(run.outcome, "deliver");
+  assert.deepEqual(ids(run), ["ingress", "source-epg", "source-bd", "lookup", "policy", "encap", "transit", "decap", "egress-lookup", "to-firewall",
+    "firewall", "ingress-2", "lookup-2", "policy-2", "encap-2", "transit-2", "decap-2", "egress-lookup-2", "destination-epg", "deliver"]);
+  const encap = step(run, "encap").packet, encap2 = step(run, "encap-2").packet;
+  assert.equal(field(encap, "ivxlan", "VNID"), zoneVnid("zone-a"));
+  assert.equal(field(encap, "ivxlan", "sclass"), "16401");
+  assert.equal(field(encap2, "ivxlan", "VNID"), zoneVnid("zone-b"));
+  assert.equal(field(encap2, "ivxlan", "sclass"), "16402");
+  const fwStep = step(run, "firewall").packet;
+  assert.equal(field(fwStep, "eth", "src"), "0050.56aa.0001");
+  assert.equal(field(fwStep, "eth", "dst"), "0200.0000.0b11");
+  assert.equal(field(fwStep, "dot1q", "VLAN"), "302");
+  assert.equal(field(step(run, "to-firewall").packet, "dot1q", "VLAN"), "301");
+  assert.equal(field(run.packet, "eth", "dst"), "0050.56aa.0001", "the host sends to its gateway: the firewall's MAC");
+  const values = allValues(run);
+  assert.ok(!values.some((v) => /router MAC|gateway MAC/.test(v)), "bridged legs never show router or BD gateway MACs");
+  assert.ok(!values.includes("2600020"), "the VRF VNID is not the data-plane VNID on bridged legs");
+  assert.equal(step(run, "transit-2").via, run.steps.find((s) => s.id === "transit-2").at);
+});
+
+test("zones: FW-Int drops TCP/22 and the run says so on the firewall step", () => {
+  const run = zt({source: "za1", destination: "zb1", dstPort: 22});
+  assert.equal(run.outcome, "deny");
+  assert.equal(run.steps.at(-1).id, "firewall");
+  assert.equal(run.steps.at(-1).drop, true);
+  assert.equal(Core.dropIndex(run), run.steps.length - 1);
+});
+
+test("zones: with the destination on the firewall leaf the second leg stays local", () => {
+  const run = zt({source: "za1", destination: "zb2"});
+  assert.equal(run.outcome, "deliver");
+  assert.ok(!ids(run).includes("encap-2") && !ids(run).includes("transit-2"));
+});
+
+test("zones: hosts in the same subnet never reach the firewall", () => {
+  const run = zt({source: "za1", destination: "za2"});
+  assert.equal(run.outcome, "deliver");
+  assert.ok(!ids(run).includes("firewall"));
+});
+
+test("zones: a reply is allowed by the session; without a session it is dropped", () => {
+  const ok = zt({source: "zb1", destination: "za1", srcPort: 443, dstPort: 51000, reply: true});
+  assert.equal(ok.outcome, "deliver");
+  assert.match(fact(step(ok, "firewall"), "Decision"), /session/i);
+  const none = zt({source: "zb1", destination: "za1", srcPort: 22, dstPort: 51000, reply: true});
+  assert.equal(none.outcome, "deny");
+  assert.equal(none.steps.at(-1).id, "firewall");
+});
+
+test("zones: other networks and ARP for the firewall gateway are not modelled", () => {
+  const out = zt({source: "za1", destination: "web01"});
+  assert.equal(out.outcome, "unsupported");
+  assert.match(out.stopText, /firewall's routes/);
+  const arp = zt({source: "za1", destination: "zb1", traffic: "arp"});
+  assert.equal(arp.outcome, "unsupported");
+  assert.match(arp.stopText, /ARP for the firewall gateway/);
+});
+
+test("zones: a mapped firewall MAC follows into the trace", () => {
+  const c = JSON.parse(JSON.stringify(cfg));
+  c.firewalls[0].mac = "0050.56bb.0009";
+  assert.equal(field(step(zt({source: "za1", destination: "zb1"}, c), "firewall").packet, "eth", "src"), "0050.56bb.0009");
+});
+
+// ---- Perimeter firewall: FW-Edge is the L3Out peer (inside), with interface PAT toward the internet ----
+const perim = (flow) => AciLab.trace(cfg, index, {protocol: "TCP", dstPort: 443, ...flow});
+
+test("perimeter: outbound to the internet passes the contract, then FW-Edge, with PAT", () => {
+  const run = perim({source: "web01", destination: "ext", externalIp: "198.19.99.10"});
+  assert.equal(run.outcome, "deliver");
+  assert.deepEqual(ids(run).slice(-4), ["egress-lookup", "to-firewall", "firewall", "deliver"]);
+  assert.equal(field(step(run, "egress-lookup").packet, "eth", "dst"), "0050.56aa.0002", "the next hop is FW-Edge's MAC");
+  const fwPkt = step(run, "firewall").packet;
+  assert.equal(field(fwPkt, "ip", "src"), "198.19.200.2", "interface PAT on the outside interface");
+  assert.notEqual(field(fwPkt, "l4", "ports"), "51000 → 443");
+  assert.match(fact(step(run, "firewall"), "NAT"), /198\.19\.200\.2/);
+});
+
+test("perimeter: the contract drops before the firewall is reached", () => {
+  const run = perim({source: "web01", destination: "ext", externalIp: "198.19.99.10", dstPort: 22});
+  assert.equal(run.outcome, "deny");
+  assert.ok(!ids(run).includes("firewall"));
+});
+
+test("perimeter: ACI permits, FW-Edge drops", () => {
+  const run = perim({source: "web01", destination: "ext", externalIp: "198.19.66.10"});
+  assert.equal(run.outcome, "deny");
+  assert.equal(run.steps.at(-1).id, "firewall");
+  assert.equal(run.steps.at(-1).drop, true);
+});
+
+test("perimeter: inbound from the partner meets FW-Edge first, then the border leaf, without NAT", () => {
+  const run = perim({source: "ext", destination: "web01", externalIp: "198.19.20.15"});
+  assert.equal(run.outcome, "deliver");
+  assert.deepEqual(ids(run).slice(0, 3), ["ingress", "firewall", "from-firewall"]);
+  assert.equal(step(run, "ingress").at, "fw-edge");
+  assert.equal(field(step(run, "firewall").packet, "ip", "src"), "198.19.20.15");
+});
+
+test("perimeter: FW-Edge permits the partner, the ACI contract on the compute leaf drops", () => {
+  const run = perim({source: "ext", destination: "api01", externalIp: "198.19.20.15", dstPort: 8443});
+  assert.equal(run.outcome, "deny");
+  assert.equal(run.steps.at(-1).id, "policy");
+  assert.ok(ids(run).includes("firewall"));
+});
+
+test("perimeter: inbound from the internet range is dropped by FW-Edge (no rule, no NAT)", () => {
+  const run = perim({source: "ext", destination: "web01", externalIp: "198.19.99.10"});
+  assert.equal(run.outcome, "deny");
+  assert.equal(run.steps.at(-1).id, "firewall");
+});
+
+// ---- CCIE DC/Security review of the firewall implementation ----
+test("fw review: commands describe what each leaf can really show", () => {
+  const run = zt({source: "za1", destination: "zb1"});
+  assert.equal(step(run, "to-firewall").check.cmd, "show vlan extended", "the trunk view lists internal VLANs, not the encaps");
+  assert.match(step(run, "lookup").check.why, /remote entry .*tunnel/i);
+  assert.ok(!/Eth1\/30, VLAN 301/.test(step(run, "lookup").check.why), "Leaf 101 cannot see the remote port");
+  assert.match(step(run, "source-epg").check.cmd, /^show system internal epm endpoint mac /);
+  assert.match(step(run, "decap-2").check.why, /two rows, one per BD/i);
+  assert.equal(fact(step(run, "encap"), "Policy applied"), "Yes, at Leaf 101 (VRF permit)");
+});
+
+test("fw review: an unenforced VRF is an implicit any → any permit, in the facts and the command", () => {
+  const run = zt({source: "za1", destination: "za2"});
+  assert.equal(fact(step(run, "policy"), "Zoning rule"), "any → any implicit permit (VRF unenforced)");
+  assert.match(step(run, "policy").check.why, /unenforced/);
+});
+
+// ---- CCIE Security review of the firewall implementation ----
+test("fw sec: the reply to a PAT'd connection arrives at the PAT address and is un-translated", () => {
+  const run = perim({source: "ext", destination: "web01", externalIp: "198.19.99.10", srcPort: 443, dstPort: 51000, reply: true});
+  assert.equal(run.outcome, "deliver");
+  assert.equal(field(run.packet, "ip", "dst"), "198.19.200.2");
+  assert.equal(field(step(run, "firewall").packet, "ip", "dst"), "198.51.100.10");
+  assert.match(fact(step(run, "firewall"), "NAT"), /un-PAT/);
+  assert.ok(!/Only the partner range/.test(step(run, "ingress").detail));
+});
+
+test("fw sec: reply steps are verified with the session table or the drop counters, not packet-tracer", () => {
+  assert.match(step(zt({source: "zb1", destination: "za1", srcPort: 443, dstPort: 51000, reply: true}), "firewall").check.cmd, /^show conn/);
+  assert.match(step(zt({source: "zb1", destination: "za1", srcPort: 22, dstPort: 51000, reply: true}), "firewall").check.cmd, /^show asp drop/);
+});
+
+test("fw sec: a firewall drop at the edge says the packet never reaches the fabric", () => {
+  const run = perim({source: "ext", destination: "web01", externalIp: "198.19.99.10"});
+  assert.match(step(run, "firewall").detail, /never reaches the fabric/);
 });

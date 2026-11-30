@@ -89,9 +89,11 @@ The editor checks references, subnet membership, duplicate IDs, and inconsistent
 | Web-01 → Orders-01 | ARP request | Off-subnet, so Web-01 ARPs for its gateway and Leaf 101 answers |
 | Billing-01 → Billing-02 | TCP/8443, destination not learned | BD-Legacy floods unknown unicast via GIPo instead of using the spine proxy |
 
-| Web-01 → 198.19.99.10 | TCP/443 | Routed by 0.0.0.0/0 to the border leaf (Leaf 102); classified as Internet (pcTag 15); permitted on Leaf 101 by Web-to-Internet |
-| 198.19.20.15 → Web-01 | TCP/443 | Partner's 198.19.20.0/24 beats 0.0.0.0/0; permitted on Leaf 101 by Partner-to-Web |
-| 198.19.99.10 → Web-01 | TCP/443 | Classified as Internet, which has no contract into Web; crosses the fabric and is dropped on Leaf 101 |
+| Web-01 → 198.19.99.10 | TCP/443 | Routed by 0.0.0.0/0 to the border leaf (Leaf 102); classified as Internet (pcTag 15); permitted on Leaf 101 by Web-to-Internet; FW-Edge (the L3Out peer) permits it and translates the source to 198.19.200.2 (PAT) |
+| 198.19.20.15 → Web-01 | TCP/443 | FW-Edge permits it (partner-to-web, no NAT); Partner's 198.19.20.0/24 beats 0.0.0.0/0; permitted on Leaf 101 by Partner-to-Web |
+| 198.19.99.10 → Web-01 | TCP/443 | Dropped by FW-Edge before the fabric: no rule lets the internet in (without FW-Edge it would cross the fabric and be dropped on Leaf 101: no contract into Web) |
+| Web-01 → 198.19.66.10 | TCP/443 | Permitted by the ACI contract, dropped by FW-Edge (block-bad-range) |
+| 198.19.20.15 → Orders-01 | TCP/8443 | FW-Edge permits it, the ACI contract on Leaf 102 drops it: both policies must allow it |
 
 | Orders-01 → Web-01 | TCP 8443 → 51000 (reply) | Permitted by Web-to-Orders' return rule, which matches source port 8443 |
 | Orders-01 → Web-01 | TCP 51000 → 8443 | Dropped: a provider cannot open sessions to its consumer |
@@ -111,6 +113,23 @@ The four "inside" rows never leave the leaf: they have no VXLAN encapsulation, s
 **Check it on your switch.** While a trace plays, the box on the diagram shows the command for the current step, run on the switch it names, with your trace's addresses, pcTags and VRF VNID filled in, and what to look for in the output. Commands marked “Syntax varies by release” differ between NX-OS versions. Hide the box with the **>_** button.
 
 **Flooding and ARP.** Each BD can set `unknownUnicast` (`"proxy"`, the default, or `"flood"`), `arpFlooding` (default `false`), and `gipo`, the BD's multicast group from APIC. All three are optional. Flooded traffic gets local copies on the ingress leaf and one fabric copy to the GIPo, which the spines replicate to every leaf where the BD is deployed. ARP is allowed by the implicit ARP rule, never by contracts. Routed traffic is never flooded. The twin assumes the spine COOP database knows every endpoint, so it does not show glean. It does not model IP multicast.
+
+## Firewalls in ACI
+
+The ACI sample has the two firewall designs that dominate production fabrics:
+
+- **Firewall as gateway (network-centric).** BD-Zone-A and BD-Zone-B have unicast routing off: the leaves only bridge, and FW-Int (on Leaf 102, trunk Eth1/30) holds both gateways. Traffic between the zones is bridged to the firewall, routed and checked there, and bridged back: two fabric crossings, each with its own BD VNID. The zones' VRF is unenforced, so the firewall is the only policy.
+- **Perimeter firewall.** The L3Out-WAN peer is FW-Edge's inside interface. Outbound traffic passes the ACI contract on the compute leaf and the firewall's rules, and is translated to the firewall's outside address (interface PAT); inbound traffic meets the firewall first. Either can drop.
+
+The firewall is stateful and vendor-neutral (session, route, rules first match, implicit interzone deny); a reply passes only on a session, and the commands use ASA/FTD syntax with the PAN-OS equivalent.
+
+| Trace | Port | Result |
+| --- | --- | --- |
+| ZoneA-01 → ZoneB-01 | TCP/443 | Bridged to FW-Int (BD-Zone-A VNID), permitted by rule 10, bridged back (BD-Zone-B VNID) |
+| ZoneA-01 → ZoneB-01 | TCP/22 | Dropped by FW-Int (rule 20) |
+| ZoneA-01 → ZoneA-02 | TCP/443 | Same subnet: bridged directly, never reaches the firewall |
+| ZoneB-01 → ZoneA-01 (reply) | TCP 443 → 51000 | Session hit on FW-Int: rules not checked |
+| ZoneB-01 → ZoneA-01 (reply) | TCP 22 → 51000 | No session (the SSH connection was denied): dropped |
 
 ## VXLAN EVPN
 
