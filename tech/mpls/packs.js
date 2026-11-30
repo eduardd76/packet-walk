@@ -1,0 +1,98 @@
+"use strict";
+// MPLS L3VPN + SR use cases: presets, verify commands (IOS XR), and the mapping-form schema.
+// Generic helpers (find, label, applyValues, resolve) come from the core use-case kit.
+const MplsPacks = (() => {
+  const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
+
+  const schema = {
+    hosts:[{key:"name",label:"Name",type:"text"},{key:"ip",label:"IPv4 address",type:"text"}],
+    sites:[{key:"prefix",label:"Site prefix (from the CE)",type:"text"},{key:"interface",label:"PE interface",type:"text"}],
+    vrfs:[{key:"rd",label:"Route distinguisher",type:"text"},{key:"import",label:"Import route targets",type:"list"},{key:"export",label:"Export route targets",type:"list"}],
+    routers:[{key:"name",label:"Name",type:"text"},{key:"loopback",label:"Loopback (/32)",type:"text"},{key:"sidIndex",label:"Prefix-SID index",type:"int",optional:true}]
+  };
+  const typeLabels = {hosts:"Host",sites:"Site",vrfs:"VRF",routers:"Router"};
+  const a1a2={source:"ha1",destination:"ha2"};
+
+  const packs = [
+    {id:"l3vpn",group:"L3VPN forwarding",title:"L3VPN over SR-MPLS",
+      summary:"A1 at PE1 talks to A2 at PE2 in VRF CUST-A. PE1 finds a VPNv4 route whose next hop is PE2's loopback, pushes two labels (the SR transport label and the VPN label), the P routers swap the top label, P2 pops it (PHP) and PE2 reads the VPN label.",
+      presets:[
+        {id:"a1-a2",label:"A1 → A2",flow:a1a2},
+        {id:"reply",label:"Reply A2 → A1",flow:{source:"ha2",destination:"ha1",dstPort:51000,srcPort:443}}],
+      verify:["show bgp vpnv4 unicast vrf {vrfs.a-pe1.name} {sites.a2.prefix}  ({routers.pe1.name}: Source RD {vrfs.a-pe2.rd}, next hop {routers.pe2.loopback}, Received Label = the VPN label)",
+        "show cef vrf {vrfs.a-pe1.name} {hosts.ha2.ip}  ({routers.pe1.name}: labels imposed: the SR label of {routers.pe2.loopback}, then the VPN label)",
+        "show mpls forwarding prefix {routers.pe2.loopback}/32  ({routers.p1.name}: the same SR label in and out; on {routers.p2.name}: Outgoing Label Pop)",
+        "show isis segment-routing label table  (any router: SRGB base + prefix-SID index {routers.pe2.sidIndex} for {routers.pe2.loopback}/32)",
+        "show mpls forwarding labels  ({routers.pe2.name}: the VPN label points at {sites.a2.prefix}[V] on {sites.a2.interface})"]},
+    {id:"ldp",group:"Transport",title:"The same over LDP",
+      summary:"The same VPN, with LDP as the transport. Every router binds its own local label to PE2's loopback, so the transport label changes at every hop, unlike SR. LDP also needs every router on the path: PE3 runs none, so the LSP toward it breaks at P2.",
+      presets:[
+        {id:"ldp",label:"A1 → A2 over LDP",flow:{...a1a2,ldp:true}},
+        {id:"ldp-broken",label:"A1 → A3 (PE3 has no LDP)",flow:{source:"ha1",destination:"ha3",ldp:true}}],
+      verify:["show mpls ldp bindings {routers.pe2.loopback}/32  ({routers.pe1.name}: one local binding, and a remote binding per neighbour; each router's values differ)",
+        "show mpls forwarding prefix {routers.pe2.loopback}/32  ({routers.p1.name}: Local Label ≠ Outgoing Label)",
+        "show mpls ldp neighbor  ({routers.p2.name}: no session with {routers.pe3.name})",
+        "show mpls forwarding prefix {routers.pe3.loopback}/32  ({routers.p2.name}: Outgoing Label Unlabelled)"]},
+    {id:"explicit-null",group:"Transport",title:"PHP or explicit-null",
+      summary:"By default the egress PE advertises implicit-null, so the penultimate P pops the transport label (PHP) and the VPN label arrives alone. With explicit-null the penultimate P swaps to label 0 instead, and the egress PE still sees the transport label's TC bits.",
+      presets:[
+        {id:"php",label:"A1 → A2, PHP (default)",flow:a1a2},
+        {id:"exp-null",label:"A1 → A2, explicit-null",flow:{...a1a2,explicitNull:true}}],
+      verify:["show mpls forwarding prefix {routers.pe2.loopback}/32  ({routers.p2.name}: Outgoing Label Pop by default, Exp-Null-v4 with explicit-null)",
+        "show running-config router isis  ({routers.pe2.name}: prefix-sid index {routers.pe2.sidIndex} explicit-null under interface Loopback0)",
+        "show isis database verbose {routers.pe2.name}  (the Prefix-SID sub-TLV of {routers.pe2.loopback}/32 with the E flag set)"]},
+    {id:"rd",group:"Control plane",title:"Overlapping prefixes and the RD",
+      summary:"CUST-B uses the same prefixes and host addresses as CUST-A. Different RDs keep the two VPNv4 routes apart; the route targets decide which VRF imports which. CUST-B uses per-VRF labels, so PE2 does an IP lookup. A1 has no route to C2: another VRF is another table.",
+      presets:[
+        {id:"b1-b2",label:"B1 → B2 (same IPs as CUST-A)",flow:{source:"hb1",destination:"hb2"}},
+        {id:"a1-c2",label:"A1 → C2 (another VRF)",flow:{source:"ha1",destination:"hc2"}}],
+      verify:["show bgp vpnv4 unicast  ({routers.pe1.name}: {sites.b2.prefix} twice, under RD {vrfs.a-pe2.rd} and RD {vrfs.b-pe2.rd})",
+        "show mpls forwarding labels  ({routers.pe2.name}: {vrfs.b-pe2.name}: Per-VRF Aggr[V], Outgoing Label Aggregate)",
+        "show route vrf {vrfs.a-pe1.name} {hosts.hc2.ip}  ({routers.pe1.name}: % Network not in table)"]},
+    {id:"rt",group:"Control plane",title:"Route-target mismatch",
+      summary:"CUST-C on PE1 imports 65000:30 but PE2 exports 65000:300: a typo. PE1 never installs C2's route, so C1 → C2 dies at the VRF lookup, while C2 → C1 works because PE2's import is right. Import is decided by route targets alone.",
+      presets:[
+        {id:"typo",label:"C1 → C2 (RT typo)",flow:{source:"hc1",destination:"hc2"}},
+        {id:"other-way",label:"C2 → C1 works",flow:{source:"hc2",destination:"hc1"}}],
+      verify:["show running-config vrf {vrfs.c-pe1.name}  ({routers.pe1.name}: the import route-target does not match what {routers.pe2.name} exports)",
+        "show bgp vpnv4 unicast rd {vrfs.c-pe2.rd} {sites.c2.prefix} detail  ({routers.pe2.name}: Extended community RT: the export route target)",
+        "show bgp vpnv4 unicast rd {vrfs.c-pe2.rd} {sites.c2.prefix}  ({routers.pe1.name}: not found: the update is dropped unless retain route-target all is set)",
+        "show route vrf {vrfs.c-pe2.name} {hosts.hc1.ip}  ({routers.pe2.name}: via {routers.pe1.loopback}: the other direction is fine)"]},
+    {id:"no-sid",group:"Transport",title:"No label to the next hop",
+      summary:"PE3 has no prefix-SID on its loopback. PE1 has a VPN route to A3 with next hop 10.0.0.5, but no SR label to reach it, so there is no LSP: the twin drops the packet at PE1. A VPN route alone is not enough; the next hop needs a labelled path.",
+      presets:[{id:"a1-a3",label:"A1 → A3 (no prefix-SID)",flow:{source:"ha1",destination:"ha3"}}],
+      verify:["show isis segment-routing label table  ({routers.pe1.name}: no entry for {routers.pe3.loopback}/32)",
+        "show isis database verbose {routers.pe3.name}  (no Prefix-SID sub-TLV for {routers.pe3.loopback}/32)",
+        "show cef vrf {vrfs.a-pe1.name} {hosts.ha3.ip}  ({routers.pe1.name}: no transport label in labels imposed)"]},
+    {id:"reroute",group:"Failure",title:"P1 down: IGP reroute",
+      summary:"P1 fails. IS-IS recomputes the path to PE2's loopback over the PE1–P2 link; the SR label stays the same because it is global, and P2 is now the penultimate hop. With PE2 itself down, its VPN routes become unusable: the next hop leaves the IGP.",
+      presets:[
+        {id:"p1-down",label:"A1 → A2, P1 down",flow:{...a1a2,unavailableSpine:"p1"}},
+        {id:"pe2-down",label:"A1 → A2, PE2 down",flow:{...a1a2,unavailableSpine:"pe2"}}],
+      verify:["show isis route {routers.pe2.loopback}/32  ({routers.pe1.name}: via {routers.p2.name} once {routers.p1.name} is down)",
+        "show mpls forwarding prefix {routers.pe2.loopback}/32  ({routers.pe1.name}: the same SR label, now toward {routers.p2.name})",
+        "show bgp vpnv4 unicast vrf {vrfs.a-pe1.name} {sites.a2.prefix}  ({routers.pe1.name}: with {routers.pe2.name} down the path is inaccessible or withdrawn)"]},
+  ];
+
+  const find=(cfg,type,id)=>cfg[type]?.find((item)=>item.id===id);
+  // The flow a preset runs. There is no policy in this pack, so ports are fixed.
+  const resolveFlow=(preset)=>({protocol:"TCP",dstPort:443,traffic:"unicast",ldp:false,explicitNull:false,...preset.flow});
+  const available=(preset,cfg)=>preset.flow.source!==preset.flow.destination&&
+    Boolean(find(cfg,"hosts",preset.flow.source))&&Boolean(find(cfg,"hosts",preset.flow.destination))&&
+    (preset.flow.unavailableSpine===undefined||cfg.routers.some(({id})=>id===preset.flow.unavailableSpine));
+  // The config a use case needs: its hosts → their sites → VRFs, plus every router.
+  function entitiesFor(pack,cfg) {
+    const ids={hosts:new Set(),sites:new Set(),vrfs:new Set()};
+    for (const preset of pack.presets.filter((p)=>available(p,cfg)))
+      for (const id of [preset.flow.source,preset.flow.destination]) {
+        const host=find(cfg,"hosts",id), site=host&&find(cfg,"sites",host.site);
+        if (host) ids.hosts.add(host.id);
+        if (site) { ids.sites.add(site.id); ids.vrfs.add(site.vrf); }
+      }
+    return [...Object.entries(ids).flatMap(([type,set])=>[...set].map((id)=>({type,id}))),...cfg.routers.map(({id})=>({type:"routers",id}))];
+  }
+
+  return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,entitiesFor});
+})();
+
+if (typeof module!=="undefined") module.exports=MplsPacks;
