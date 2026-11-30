@@ -405,6 +405,8 @@ $("previous").onclick=()=>jump(step-1);
 $("next").onclick=()=>jump(step+1);
 $("restart").onclick=()=>jump(0);
 $("reset-view").onclick=scene.reset;
+$("zoom-in").onclick=()=>scene.zoom(1.4);
+$("zoom-out").onclick=()=>scene.zoom(1/1.4);
 $("play").onclick=()=>{
   if(step===run.steps.length-1) jump(0);
   playing=!playing;

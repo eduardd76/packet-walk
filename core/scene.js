@@ -13,7 +13,8 @@ function createScene(canvas, onSelect) {
   const red = "#ff9b92";
   const packetRed = "#ff1a3c";
   const packetCore = "#ffd9df";
-  const camera = {yaw:-.14,pitch:.65,target:"fabric"};
+  const camera = {yaw:-.14,pitch:.65,target:"fabric",zoom:1,panX:0,panY:0};
+  const zoomLimits = [1,4];
   const palettes = {
     chassis:["#223840","#2c4951","#172d35"],
     rail:["#29434a","#45646b","#20363c"],
@@ -27,6 +28,8 @@ function createScene(canvas, onSelect) {
   };
   let previous = "";
   let pointer = null;
+  const pointers = new Map();   // every active pointer, so two touches can pinch
+  let pinch = null;
   let hitRegions = [];
 
   function hit(event) {
@@ -44,17 +47,60 @@ function createScene(canvas, onSelect) {
     });
   }
 
+  // Zoom by factor f around (cx, cy) in canvas pixels: the point under the cursor stays put.
+  function zoomAt(f, cx, cy) {
+    const w=canvas.clientWidth, h=canvas.clientHeight;
+    const zoom=Math.max(zoomLimits[0],Math.min(zoomLimits[1],camera.zoom*f)), k=zoom/camera.zoom;
+    const ox=cx-w/2, oy=cy-h/2;
+    camera.panX=ox-(ox-camera.panX)*k;
+    camera.panY=oy-(oy-camera.panY)*k;
+    camera.zoom=zoom;
+    clampPan();
+  }
+  function clampPan() {
+    if (camera.zoom===1) { camera.panX=0; camera.panY=0; return; }
+    const mx=canvas.clientWidth*camera.zoom/2, my=canvas.clientHeight*camera.zoom/2;
+    camera.panX=Math.max(-mx,Math.min(mx,camera.panX));
+    camera.panY=Math.max(-my,Math.min(my,camera.panY));
+  }
+  const unzoom=()=>Object.assign(camera,{zoom:1,panX:0,panY:0});
+  function local(event) {
+    const rect=canvas.getBoundingClientRect();
+    return {x:event.clientX-rect.left,y:event.clientY-rect.top};
+  }
+  function pinchState() {
+    const [a,b]=[...pointers.values()];
+    return {d:Math.hypot(a.x-b.x,a.y-b.y)||1,x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+  }
+
   canvas.addEventListener("pointerdown",(event) => {
-    if (pointer || event.button !== 0) return;
-    pointer = {id:event.pointerId,x:event.clientX,y:event.clientY,dx:0,dy:0,dragging:false};
+    if (event.pointerType==="mouse" && event.button !== 0) return;
+    if (pointers.size>=2) return;
+    pointers.set(event.pointerId,local(event));
     canvas.setPointerCapture(event.pointerId);
+    if (pointers.size===2) {
+      if (pointer) pointer.dragging=true;   // a pinch never selects a block
+      pinch=pinchState();
+      return;
+    }
+    pointer = {id:event.pointerId,x:event.clientX,y:event.clientY,dx:0,dy:0,dragging:false};
   });
   canvas.addEventListener("pointermove",(event) => {
-    if (!pointer) {
+    if (!pointers.size) {
       canvas.dataset.hover = String(Boolean(hit(event)));
       return;
     }
-    if (pointer.id !== event.pointerId) return;
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId,local(event));
+    if (pointers.size===2) {
+      const now=pinchState();
+      camera.panX+=now.x-pinch.x;
+      camera.panY+=now.y-pinch.y;
+      zoomAt(now.d/pinch.d,now.x,now.y);
+      pinch=now;
+      return;
+    }
+    if (pointer?.id !== event.pointerId) return;
     pointer.dx += event.clientX-pointer.x;
     pointer.dy += event.clientY-pointer.y;
     pointer.x = event.clientX;
@@ -62,21 +108,40 @@ function createScene(canvas, onSelect) {
     if (pointer.dragging || Math.hypot(pointer.dx,pointer.dy)>5) {
       pointer.dragging = true;
       canvas.dataset.hover = "false";
-      camera.yaw = Math.max(-.55,Math.min(.55,camera.yaw+pointer.dx*.006));
-      camera.pitch = Math.max(.4,Math.min(1.08,camera.pitch+pointer.dy*.006));
+      if (event.shiftKey && camera.zoom>1) {
+        camera.panX+=pointer.dx;
+        camera.panY+=pointer.dy;
+        clampPan();
+      } else {
+        camera.yaw = Math.max(-.55,Math.min(.55,camera.yaw+pointer.dx*.006));
+        camera.pitch = Math.max(.4,Math.min(1.08,camera.pitch+pointer.dy*.006));
+      }
       pointer.dx = 0;
       pointer.dy = 0;
     }
   });
   canvas.addEventListener("pointerup",(event) => {
+    pointers.delete(event.pointerId);
+    if (pointers.size<2) pinch=null;
     if (pointer?.id !== event.pointerId) return;
-    const picked = !pointer.dragging && hit(event);
+    const picked = !pointer.dragging && !pointers.size && hit(event);
     pointer = null;
     if (picked) onSelect(picked.index);
   });
   for (const type of ["pointercancel","lostpointercapture"]) {
-    canvas.addEventListener(type,(event) => { if (pointer?.id===event.pointerId) pointer=null; });
+    canvas.addEventListener(type,(event) => {
+      pointers.delete(event.pointerId);
+      if (pointers.size<2) pinch=null;
+      if (pointer?.id===event.pointerId) pointer=null;
+    });
   }
+  // A trackpad pinch arrives as a wheel event with ctrlKey. A plain wheel keeps scrolling the page.
+  canvas.addEventListener("wheel",(event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const at=local(event);
+    zoomAt(Math.exp(-Math.max(-50,Math.min(50,event.deltaY))*.008),at.x,at.y);
+  },{passive:false});
 
   function layoutStages(run) {
     const steps = new Map();
@@ -105,7 +170,7 @@ function createScene(canvas, onSelect) {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
     const density = Math.min(devicePixelRatio || 1,2);
-    const key = [w,h,density,step,run.revision,run.spine,camera.target,camera.yaw,camera.pitch,position].join();
+    const key = [w,h,density,step,run.revision,run.spine,camera.target,camera.yaw,camera.pitch,camera.zoom,camera.panX,camera.panY,position].join();
     if (key===previous) return;
     previous=key;
     const bufferWidth=Math.round(w*density), bufferHeight=Math.round(h*density);
@@ -134,10 +199,10 @@ function createScene(canvas, onSelect) {
     });
     const left=Math.min(...extents.map(({x})=>x)), right=Math.max(...extents.map(({x})=>x));
     const top=Math.min(...extents.map(({y})=>y)), bottom=Math.max(...extents.map(({y})=>y));
-    const scale=Math.min((w-26)/(right-left),(h-110)/(bottom-top));
+    const scale=Math.min((w-26)/(right-left),(h-110)/(bottom-top))*camera.zoom;
     function project(point) {
       const p=view(point);
-      return {x:w/2+(p.x-(left+right)/2)*scale,y:h/2+(p.y-(top+bottom)/2)*scale,d:p.d};
+      return {x:w/2+camera.panX+(p.x-(left+right)/2)*scale,y:h/2+camera.panY+(p.y-(top+bottom)/2)*scale,d:p.d};
     }
 
     function line(a,b,color,width=1,dash=[]) {
@@ -176,7 +241,7 @@ function createScene(canvas, onSelect) {
 
     function label(text,point,color,size,maxWidth) {
       const {x,y}=project(point);
-      ctx.font="650 "+size+"px ui-monospace, monospace";
+      ctx.font="650 "+(size*Math.min(camera.zoom,2)).toFixed(1)+"px ui-monospace, monospace";
       ctx.textAlign="center";
       ctx.textBaseline="middle";
       ctx.lineWidth=2.6;
@@ -318,5 +383,10 @@ function createScene(canvas, onSelect) {
     }
   }
 
-  return {draw,focus:(target)=>{camera.target=target;},reset:()=>Object.assign(camera,{yaw:-.14,pitch:.65})};
+  return {draw,
+    focus:(target)=>{camera.target=target; unzoom();},
+    reset:()=>{Object.assign(camera,{yaw:-.14,pitch:.65}); unzoom();},
+    // Buttons zoom around the centre of the view; returns the new zoom so the caller can disable buttons at a limit.
+    zoom:(f)=>{zoomAt(f,canvas.clientWidth/2,canvas.clientHeight/2); return camera.zoom;},
+    zoomLimits};
 }

@@ -9,12 +9,12 @@
 <meta property="og:title" content="Packet Walk · watch a packet cross the fabric"><meta property="og:description" content="See exactly what an ACI or VXLAN EVPN fabric does to your packet, hop by hop, with the switch command that proves each step. Free and open source, in your browser.">
 <meta property="og:image" content="https://eduardd76.github.io/packet-walk/docs/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="A packet walking through a leaf-spine fabric in Packet Walk, with the switch command for the current step">
-<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Packet Walk · watch a packet cross the fabric"><meta name="twitter:description" content="See exactly what an ACI or VXLAN EVPN fabric does to your packet, hop by hop, with the switch command that proves each step. Free and open source, in your browser."><meta name="twitter:image" content="https://eduardd76.github.io/packet-walk/docs/og.png"><link rel="stylesheet" href="core/style.css?v=32">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Packet Walk · watch a packet cross the fabric"><meta name="twitter:description" content="See exactly what an ACI or VXLAN EVPN fabric does to your packet, hop by hop, with the switch command that proves each step. Free and open source, in your browser."><meta name="twitter:image" content="https://eduardd76.github.io/packet-walk/docs/og.png"><link rel="stylesheet" href="core/style.css?v=33">
 <!-- Load order: core registry, then each technology pack (its modules, then pack.js), then the core scene and app. -->
-<script defer src="core/registry.js?v=32"></script>
-<script defer src="tech/aci/config.js?v=32"></script><script defer src="tech/aci/model.js?v=32"></script><script defer src="tech/aci/packs.js?v=32"></script><script defer src="tech/aci/topology.js?v=32"></script><script defer src="tech/aci/pack.js?v=32"></script>
-<script defer src="tech/evpn/config.js?v=32"></script><script defer src="tech/evpn/model.js?v=32"></script><script defer src="tech/evpn/packs.js?v=32"></script><script defer src="tech/evpn/topology.js?v=32"></script><script defer src="tech/evpn/pack.js?v=32"></script>
-<script defer src="core/scene.js?v=32"></script><script defer src="core/app.js?v=32"></script>
+<script defer src="core/registry.js?v=33"></script>
+<script defer src="tech/aci/config.js?v=33"></script><script defer src="tech/aci/model.js?v=33"></script><script defer src="tech/aci/packs.js?v=33"></script><script defer src="tech/aci/topology.js?v=33"></script><script defer src="tech/aci/pack.js?v=33"></script>
+<script defer src="tech/evpn/config.js?v=33"></script><script defer src="tech/evpn/model.js?v=33"></script><script defer src="tech/evpn/packs.js?v=33"></script><script defer src="tech/evpn/topology.js?v=33"></script><script defer src="tech/evpn/pack.js?v=33"></script>
+<script defer src="core/scene.js?v=33"></script><script defer src="core/app.js?v=33"></script>
 </head>
 <body>
 <header class="top"><div class="brand"><strong>Packet Walk</strong><span>/</span><span id="tech-name"></span></div><label class="tech-picker" id="tech-picker" hidden><span class="tp-label">Technology</span><select id="tech"></select></label><nav class="top-links" aria-label="Project"><a href="https://github.com/eduardd76/packet-walk/issues/new" target="_blank" rel="noopener">Feedback</a><a href="https://github.com/eduardd76/packet-walk" target="_blank" rel="noopener">GitHub</a></nav></header>
@@ -35,9 +35,9 @@
 </div>
 <div class="step-content" aria-live="polite"><div class="eyebrow" id="step-index"></div><h2 id="step-title"></h2><p id="step-description"></p></div>
 <section class="viewport" aria-label="3D ACI fabric">
-<div class="viewtop"><div><span class="status-dot"></span><span id="view-label">SINGLE-POD FABRIC</span></div><div class="viewtools"><button id="cli-toggle" aria-pressed="true" aria-label="Show switch commands" title="Show the switch command for each step">&gt;_</button><button id="reset-view" aria-label="Reset camera">⌂</button></div></div>
+<div class="viewtop"><div><span class="status-dot"></span><span id="view-label">SINGLE-POD FABRIC</span></div><div class="viewtools"><button id="cli-toggle" aria-pressed="true" aria-label="Show switch commands" title="Show the switch command for each step">&gt;_</button><button id="zoom-out" aria-label="Zoom out" title="Zoom out (pinch, or Ctrl/⌘ + scroll)">−</button><button id="zoom-in" aria-label="Zoom in" title="Zoom in (pinch, or Ctrl/⌘ + scroll). Shift + drag to pan">+</button><button id="reset-view" aria-label="Reset camera" title="Reset view and zoom">⌂</button></div></div>
 <canvas id="scene" aria-label="3D fabric with open leaf chassis containing clickable forwarding constructs"></canvas>
-<div class="viewbottom"><div class="legend"><span><i></i>Packet path</span></div><span class="orbit-hint">Drag to orbit · Select a block</span></div>
+<div class="viewbottom"><div class="legend"><span><i></i>Packet path</span></div><span class="orbit-hint"><span class="hint-fine">Drag to orbit · Pinch or Ctrl+scroll to zoom · Shift+drag to pan</span><span class="hint-touch">Drag to orbit · Pinch to zoom · Tap a block</span></span></div>
 </section>
 <div class="cli" id="cli" aria-live="polite"><div class="cli-head"><span>CHECK IT ON</span><strong id="cli-on"></strong><button id="cli-copy" type="button">Copy</button></div><code id="cli-cmd"></code><p id="cli-why"></p></div>
 <section class="transport" aria-label="Walkthrough timeline">
