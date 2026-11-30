@@ -190,6 +190,27 @@ Pick **Cisco SD-WAN** in the header (or open `?tech=sdwan`). The sample is overl
 
 With equal TLOC preference a real edge load-shares across the tunnels; the twin draws the first and lists all of them. The pack's **Model scope** panel lists what is not modelled (Application-Aware Routing, control policy, DIA, and more).
 
+The SD-WAN config also accepts optional service-side BGP `neighbors` (a router on a LAN sub-interface): their routes are advertised into OMP, so the other edges reach them over the overlay, and an outside address behind one can be a source or destination.
+
+## End to end
+
+Pick **End to end** in the header (or open `?tech=e2e`). One packet crosses both domains: a host in the ACI data centre, the fabric, an L3Out, Cisco SD-WAN at the DC edge, the overlay, and a branch host, or the other way round. Each segment is the ACI or SD-WAN pack's own trace, with its own facts, commands and headers; the packet x-ray is one continuous packet across the hand-off.
+
+The sample is built from the two samples above. On the ACI side, L3Out-SDWAN sits on the border leaf next to L3Out-WAN (Leaf 103, Eth1/47 vlan-2047, 198.19.254.1/30, eBGP to 198.19.254.2) and advertises BD-Web and BD-API; external EPG Branches holds the VPN 10 branch prefixes, with contracts Branches-to-Web and Web-to-Branches (TCP/443). On the SD-WAN side, DC-Edge-1's Gi0/0/4.2047 in VPN 10 is the other end: it learns the two BD subnets over eBGP and advertises them into OMP, and it advertises the other edges' VPN 10 prefixes to the fabric. One hand-off maps VRF Prod to VPN 10. The Internet TLOCs move to 198.18.0.0/15 so no address is used twice. 0.0.0.0/0 still leaves via L3Out-WAN and FW-Edge.
+
+| Source → destination | Input | Expected result in the sample |
+| --- | --- | --- |
+| PC-1 → Web-01 | TCP/443 | Branch-1: OMP route 198.51.100.0/24 from DC-Edge-1, mpls → mpls; DC-Edge-1: BGP via 198.19.254.1, hands it to Leaf 103 (VLAN 2047); classified Branches (10.201.10.0/24 beats 0.0.0.0/0); permitted on Leaf 101 by Branches-to-Web |
+| Web-01 → PC-1 | TCP 443 → 51000 (reply) | Permitted on Leaf 101 by Branches-to-Web's return rule; 10.201.10.0/24 via L3Out-SDWAN to DC-Edge-1, then mpls → mpls to Branch-1 |
+| Web-01 → PC-4 | TCP/443 | Web-to-Branches on Leaf 101; Branch-3 has only biz-internet, so DC-Edge-1 uses biz-internet → biz-internet |
+| PC-1 → Orders-01 | TCP/22 | DP-BRANCH accepts it (sequence 10 blocks SSH only to the DC edge's own LAN); it crosses the overlay and the fabric and is dropped on Leaf 102: no Branches → API contract |
+| PC-1 → Web-01 | TCP/443, MPLS unavailable | biz-internet → biz-internet; the hand-off and the fabric are unchanged |
+| Web-01 → PC-1 | TCP/443, Spine 201 unavailable | Uses Spine 202; the WAN is unchanged |
+| Web-01 → POS-1 | TCP/443 | VPN 20 is not handed off: 0.0.0.0/0 via L3Out-WAN, the walk stops on Leaf 103 ("Left via L3Out-WAN, not the SD-WAN hand-off") |
+| POS-1 → Web-01 | TCP/443 | Unreachable: Branch-1 has no route in VPN 20 for 198.51.100.10 |
+
+Not modelled in this version: a firewall between the L3Out and the DC edge, route leaking, more than one hand-off, OSPF on the hand-off, and a DC edge pair.
+
 ## Files and scope
 
 | Path | Responsibility |
@@ -205,6 +226,7 @@ With equal TLOC preference a real edge load-shares across the tunnels; the twin 
 | `tech/aci/pack.js` | Registers ACI with the core |
 | `tech/evpn/` | The VXLAN EVPN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, `trace.test.js` |
 | `tech/sdwan/` | The Cisco SD-WAN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
+| `tech/e2e/` | The end-to-end walk: the combined config, the stitching of the ACI and SD-WAN traces, use cases, and tests |
 
 The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing, bridging, and the contract behaviour described above. The editor reads the simulator's JSON format. The app has no APIC connector and makes no changes to lab switches. Compare a modelled flow with your own APIC and leaf evidence when testing real traffic.
 
