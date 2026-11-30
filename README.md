@@ -114,6 +114,23 @@ The four "inside" rows never leave the leaf: they have no VXLAN encapsulation, s
 
 **Flooding and ARP.** Each BD can set `unknownUnicast` (`"proxy"`, the default, or `"flood"`), `arpFlooding` (default `false`), and `gipo`, the BD's multicast group from APIC. All three are optional. Flooded traffic gets local copies on the ingress leaf and one fabric copy to the GIPo, which the spines replicate to every leaf where the BD is deployed. ARP is allowed by the implicit ARP rule, never by contracts. Routed traffic is never flooded. The twin assumes the spine COOP database knows every endpoint, so it does not show glean. It does not model IP multicast.
 
+## Firewalls in ACI
+
+The ACI sample has the two firewall designs that dominate production fabrics:
+
+- **Firewall as gateway (network-centric).** BD-Zone-A and BD-Zone-B have unicast routing off: the leaves only bridge, and FW-Int (on Leaf 102, trunk Eth1/30) holds both gateways. Traffic between the zones is bridged to the firewall, routed and checked there, and bridged back: two fabric crossings, each with its own BD VNID. The zones' VRF is unenforced, so the firewall is the only policy.
+- **Perimeter firewall.** The L3Out-WAN peer is FW-Edge's inside interface. Outbound traffic passes the ACI contract on the compute leaf and the firewall's rules, and is translated to the firewall's outside address (interface PAT); inbound traffic meets the firewall first. Either can drop.
+
+The firewall is stateful and vendor-neutral (session, route, rules first match, implicit interzone deny); a reply passes only on a session, and the commands use ASA/FTD syntax with the PAN-OS equivalent.
+
+| Trace | Port | Result |
+| --- | --- | --- |
+| ZoneA-01 → ZoneB-01 | TCP/443 | Bridged to FW-Int (BD-Zone-A VNID), permitted by rule 10, bridged back (BD-Zone-B VNID) |
+| ZoneA-01 → ZoneB-01 | TCP/22 | Dropped by FW-Int (rule 20) |
+| ZoneA-01 → ZoneA-02 | TCP/443 | Same subnet: bridged directly, never reaches the firewall |
+| ZoneB-01 → ZoneA-01 (reply) | TCP 443 → 51000 | Session hit on FW-Int: rules not checked |
+| ZoneB-01 → ZoneA-01 (reply) | TCP 22 → 51000 | No session (the SSH connection was denied): dropped |
+
 ## VXLAN EVPN
 
 Pick **VXLAN EVPN** in the header (or open `?tech=evpn`). The sample is fabric DC1: four leaves (Leaf-1 and Leaf-2 with VTEPs 10.0.0.1 and 10.0.0.2, and the vPC pair below; Leaf-2 is also the border leaf, with an eBGP VRF-lite handoff to WAN router 172.16.0.2 that provides 0.0.0.0/0 and 203.0.113.0/24), two spines, VRF TENANT1 with L3VNI 50001, and two L2VNIs. VNI 10010 (Web, VLAN 10) uses ingress replication with ARP suppression on. VNI 10020 (App, VLAN 20) uses multicast group 239.1.1.20 with ARP suppression off. Leaf-3 and Leaf-4 (PIPs 10.0.0.3 and 10.0.0.4) form vPC domain 34 with the anycast VTEP (VIP) 10.0.0.34 and peer-link Po1: Web-4 is dual-attached on Po10, and Web-5 is an orphan on Leaf-4 Eth1/5. vPC pairs are edited in the JSON (`vpcPairs`; a dual-attached host has `"vpc": true`), and a member can be taken down under **Unavailable switch**.

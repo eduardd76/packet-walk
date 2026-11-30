@@ -371,7 +371,7 @@ const AciLab = (() => {
     const nodes=Object.fromEntries(cfg.leaves.map((leaf)=>[leaf.id,leafNode(leaf,plan)]));
     for (const sp of cfg.spines) nodes[sp.id]={type:"Spine",label:sp.name,xyz:layout[sp.id]};
     const fx=layout[fwLeaf][0], side=fx>=0?1:-1;
-    nodes[fw.id]={type:"Firewall",label:fw.name,tep:inIf.port,pipeline:true,standby:["Route","Rules","Session"],xyz:[fx+side*3.4,0,1.5]};
+    nodes[fw.id]={type:"Firewall",label:fw.name,tep:inIf.port,pipeline:true,standby:["Route","Rules","Session"],xyz:[fx+side*4.6,0,2.4]};
     const same=source.leaf===destination.leaf;
     nodes.web={type:"Endpoint",label:source.name,port:source.port+" · VLAN "+source.vlan,xyz:[layout[source.leaf][0]-(same?1.5:0),0,3.5]};
     nodes.app={type:"Endpoint",label:destination.name,port:destination.port+" · VLAN "+destination.vlan,xyz:[layout[destination.leaf][0]+(same?1.5:0),0,3.5]};
@@ -778,8 +778,8 @@ const AciLab = (() => {
     const routerLeaf=border??compute;
     const endpointXyz=[layout[compute][0]-(local?1.5:0)*(inbound?-1:1),0,3.5];
     const fx=layout[routerLeaf][0], side=fx>=0?1:-1;
-    if (fwEdge) nodes[fwEdge.id]={type:"Firewall",label:fwEdge.name,pipeline:true,standby:["Route","Rules","Session"],xyz:[fx+side*3.4,0,1.5]};
-    const routerXyz=fwEdge?[fx+side*3.4,0,3.5]:[layout[routerLeaf][0]+(local?1.5:0)*(inbound?-1:1),0,3.5];
+    if (fwEdge) nodes[fwEdge.id]={type:"Firewall",label:fwEdge.name,pipeline:true,standby:["Route","Rules","Session"],xyz:[fx+side*4.6,0,2.4]};
+    const routerXyz=fwEdge?[fx+side*9.2,0,2.4]:[layout[routerLeaf][0]+(local?1.5:0)*(inbound?-1:1),0,3.5];
     nodes.web=inbound?{type:"Endpoint",label:routerLabel+" · "+externalIp,xyz:routerXyz}:{type:"Endpoint",label:ep.name,xyz:endpointXyz};
     nodes.app=inbound?{type:"Endpoint",label:ep.name,xyz:endpointXyz}:{type:"Endpoint",label:routerLabel,xyz:routerXyz};
     const epPort=ep.port+" · VLAN "+ep.vlan, routerPort=l3out?l3out.port+(l3out.vlan?" · VLAN "+l3out.vlan:" · routed"):null;
@@ -787,7 +787,7 @@ const AciLab = (() => {
     nodes.app.port=inbound?epPort:routerPort;
     const outerNode=fwEdge?fwEdge.id:routerLeaf;
     const links=[...cfg.links,["web",inbound?outerNode:compute],["app",inbound?compute:outerNode],
-      ...(fwEdge?[[fwEdge.id,routerLeaf,{kind:"peer",label:l3out.port+(l3out.vlan?" · VLAN "+l3out.vlan:"")+" · "+fwIn.ip}]]:[])];
+      ...(fwEdge?[[fwEdge.id,routerLeaf,{kind:"peer",label:l3out.port+(l3out.vlan?" · VLAN "+l3out.vlan:"")}]]:[])];
     if (fwEdge) { if (inbound) nodes.web.port=fwOut.id+" · "+fwOut.ip; else nodes.app.port=fwOut.id+" · "+fwOut.ip; }
     const label=(id)=>nodes[id].label;
     const steps=[];
