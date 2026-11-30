@@ -185,25 +185,27 @@ With equal TLOC preference a real edge load-shares across the tunnels; the twin 
 
 ## Cisco SD-Access
 
-Pick **Cisco SD-Access** in the header (or open `?tech=sda`). The sample is fabric site Campus-Fabric: Edge-1 (RLOC 192.168.255.1) and Edge-2 (192.168.255.2), intermediate nodes Int-1 and Int-2 (IS-IS underlay only), and Border/CP-1 (192.168.255.10), one border with the LISP control plane collocated. VN Campus is instance-id 4099 with pools Users 10.10.10.0/24 (VLAN 1021) and Servers 10.10.20.0/24 (VLAN 1022); VN IoT is instance-id 4100 with pool Cams 10.30.0.0/24 (VLAN 1031). ISE assigns Employees (SGT 17) to Emp-1 and Emp-2, Contractors (18) to Con-1 and Cameras (30) to Cam-1; Srv-1 has a static SGT 20 (Servers). The matrix sends Employees → Servers to SGACL Allow_HTTPS (permit tcp dst eq 443) with a deny ip catch-all, Contractors → Servers to Deny_IP, and permits everything else by default. The border hands off over VRF-lite on Gi1/0/48 (VLAN 3001 Campus, 3002 IoT) to Fusion-1, which advertises 0.0.0.0/0 into Campus and only 198.51.100.0/24 into IoT; the border also registers the internal prefix 10.200.0.0/16 in Campus.
+Pick **Cisco SD-Access** in the header (or open `?tech=sda`). The sample is fabric site Campus-Fabric: Edge-1 (RLOC 192.168.255.1) and Edge-2 (192.168.255.2), intermediate nodes Int-1 and Int-2 (IS-IS underlay only), and Border/CP-1 (192.168.255.10), one Anywhere border (internal and external) with the LISP control plane collocated. VN Campus is instance-id 4099 with pools Users 10.10.10.0/24 (VLAN 1021) and Servers 10.10.20.0/24 (VLAN 1022); VN IoT is instance-id 4100 with pool Cams 10.30.0.0/24 (VLAN 1031). ISE assigns Employees (SGT 17) to Emp-1 and Emp-2, Contractors (18) to Con-1 and Cameras (30) to Cam-1; Srv-1 has a static SGT 20 (Servers). The matrix sends Employees → Servers to SGACL Allow_HTTPS (permit tcp dst eq 443) with a deny ip catch-all, Contractors → Servers to Deny_IP, and permits everything else by default. The border hands off over VRF-lite on Gi1/0/48 (VLAN 3001 Campus, 3002 IoT) to Fusion-1, which advertises 0.0.0.0/0 into Campus and only 198.51.100.0/24 into IoT; the border also registers the internal prefix 10.200.0.0/16 in Campus.
 
-Pick **Outside the fabric** as the destination and enter an address to leave the fabric (traffic from outside is not modelled). The **Destination in the map-cache** option, on by default, decides whether the walk starts with a map-cache hit or with a Map-Request and Map-Reply (drawn in violet; the twin walks the packet after the reply, while a real edge sends the first packet to the border with use-petr or drops it).
+Pick **Outside the fabric** as the destination and enter an address to leave the fabric (traffic from outside is not modelled). The **Destination in the map-cache** option, on by default, decides whether the walk starts with a map-cache hit or with a Map-Request and Map-Reply (drawn in violet; a real edge sends the first packet to the border with use-petr or drops it, and the twin walks the packet as the next ones go, after the reply).
 
 | Source → destination | Input | Expected result in the sample |
 | --- | --- | --- |
-| Emp-1 → Srv-1 | TCP/443 | Map-cache hit 10.10.20.10/32 → 192.168.255.2; VXLAN-GPO (G=1 I=1, VNI 4099, Group Policy ID 17) via Int-1; Edge-2 takes the destination SGT 20 from its own binding and permits with Allow_HTTPS; delivered |
+| Emp-1 → Srv-1 | TCP/443 | Map-cache hit 10.10.20.10/32 → 192.168.255.2; Edge-1 routes the packet and encapsulates it in VXLAN-GPO (G=1 I=1, VNI 4099, Group Policy ID 17; inner source MAC = its SVI MAC) via Int-1; Edge-2 takes the destination SGT 20 from its own binding and permits with Allow_HTTPS; delivered |
 | Srv-1 → Emp-1 | TCP 443 → 51000 | Return path; no cell Servers → Employees, so the default permits it at Edge-1 |
 | Emp-1 → Srv-1 | TCP/443, Int-1 unavailable | The IS-IS underlay goes through Int-2 |
 | Emp-1 → Srv-1 | TCP/443, map-cache empty | Map-Request to Border/CP-1, which answers for Edge-2 (proxy reply) with 192.168.255.2; then as above |
 | Emp-1 → Srv-1 | TCP/22 | Crosses the fabric and is dropped at Edge-2: no ACE of Allow_HTTPS matches, the cell's catch-all denies |
 | Con-1 → Srv-1 | TCP/443 | Dropped at Edge-2 by Deny_IP (Group Policy ID 18 in the header) |
-| Emp-1 → Emp-2 | TCP/445 | Same edge and VLAN: bridged on Edge-1, never encapsulated; the SGACL still runs there (no cell, default permit) |
+| Emp-1 → Emp-2 | TCP/445 | Same edge and VLAN: bridged on Edge-1, never encapsulated; the SGACL still runs there because of `cts role-based enforcement vlan-list 1021` (no cell, default permit) |
 | Emp-1 → 203.0.113.10 | TCP/443, map-cache empty | Negative Map-Reply 128.0.0.0/1 (forward-native); use-petr encapsulates to 192.168.255.10; Border/CP-1 decapsulates into VRF Campus, 0.0.0.0/0 from Fusion-1, out tagged VLAN 3001 |
 | Emp-1 → 10.200.1.10 | TCP/443 | The internal border registered 10.200.0.0/16: map-cache entry → 192.168.255.10, then the hand-off |
 | Cam-1 → 203.0.113.10 | TCP/443 | Dropped on Border/CP-1: VRF IoT has only 198.51.100.0/24 (VN isolation) |
 | Emp-1 → 203.0.113.10 | TCP/443, Border/CP-1 unavailable | Unreachable on Edge-1: the border's RLOC is gone from IS-IS |
 | Emp-1 → Srv-1 | TCP/443, Border/CP-1 unavailable | Still delivered: a cached destination does not need the control plane (a miss is dropped) |
 | Emp-1 → Cam-1 | TCP/443 | Not modelled: a negative reply (10.16.0.0/12) sends it to the border and out to Fusion-1 in VRF Campus; crossing VNs needs route leaking on the fusion device |
+| Emp-1 → 10.10.20.99 | TCP/443 (outside the fabric) | No host there: negative Map-Reply 10.10.20.64/26 (inside pool Servers, TTL 1 min); use-petr → Border/CP-1, which finds no registration and drops |
+| Emp-1 → 10.10.10.99 | TCP/443 (outside the fabric) | Not modelled: an address in the source's own subnet is same-subnet (L2) traffic |
 
 The pack's **Model scope** panel lists what is not modelled (same-subnet bridging between edges, multicast, wireless, SD-Access transit, and more).
 
