@@ -141,6 +141,8 @@ const AciLab = (() => {
       const proto=c.protocol==="ICMP"?"icmp "+src+" 8 0 "+dst:c.protocol.toLowerCase()+" "+src+" "+c.srcPort+" "+dst+" "+c.dstPort;
       if (s.id==="deliver") return {on:c.fwEdge.name,cmd:"show xlate",why:"The PAT entry maps "+c.src.ip+":"+c.srcPort+" to "+(c.fwd?.nat?.src??"")+
         ". show conn lists the session. PAN-OS: show session all filter source "+c.src.ip+".",approx:true};
+      if (s.id==="firewall"&&c.fwd?.reason==="session") return {on:c.fwEdge.name,cmd:"show conn address "+(inbound?c.dst.ip:c.src.ip),why:"The connection the reply belongs to, keyed client to server; with PAT, show xlate local "+c.dst.ip+". PAN-OS: show session all filter destination-port "+c.srcPort+". packet-tracer and test security-policy-match only simulate a new connection.",approx:false};
+      if (s.id==="firewall"&&c.fwd?.reason==="no-session") return {on:c.fwEdge.name,cmd:"show asp drop",why:"Counter tcp-not-syn (First TCP packet not SYN) goes up. PAN-OS: show counter global filter delta yes | match non_syn (flow_tcp_non_syn_drop).",approx:false};
       return {on:c.fwEdge.name,cmd:"packet-tracer input "+inIf.id+" "+proto,why:"ASA/FTD syntax; it walks route, NAT, rules and session for this flow. PAN-OS: test security-policy-match from "+
         inIf.zone+" to "+(c.fwd?.outIf?.zone??"")+" source "+src+" destination "+dst+" protocol "+(c.protocol==="UDP"?17:c.protocol==="ICMP"?1:6)+
         (c.protocol==="ICMP"?"":" destination-port "+c.dstPort)+".",approx:true};
@@ -257,13 +259,14 @@ const AciLab = (() => {
     const pkt=[ipL(c.inbound?c.externalIp:c.ep.ip,c.inbound?c.ep.ip:c.externalIp),l4(c.protocol,c.srcPort,c.dstPort)];
     const vlan=c.l3out?.vlan;
     const fw=c.fwEdge, toFw=fw?eth("L3Out interface MAC",fw.mac,["src"]):toRouter;
-    const arrival=c.inbound?(fw?[eth("upstream router MAC",fw.mac,["src"]),...pkt]:[eth("router MAC","L3Out interface MAC",["src","dst"]),...(vlan?[tag(vlan)]:[]),...pkt]):
+    const natPkt=c.unpat?[ipL(c.externalIp,c.unpat.ip),{...l4(c.protocol,c.srcPort,c.unpat.port??c.dstPort),...(c.unpat.port?{approx:["ports"]}:{})}]:pkt;
+    const arrival=c.inbound?(fw?[eth("upstream router MAC",fw.mac,["src"]),...natPkt]:[eth("router MAC","L3Out interface MAC",["src","dst"]),...(vlan?[tag(vlan)]:[]),...pkt]):
       [eth(c.ep.mac,gw,["dst"]),tag(c.ep.vlan),...pkt];
     const routed=c.local?(c.inbound?eth(gw,c.ep.mac,["src"]):toFw):fabricEth;
     // The firewall step: inbound it forwards to the border leaf (tagged on the L3Out), outbound it translates (PAT).
     const fwOps=(stack)=>{
       if (!c.fwd.permits) return {read:{ip:["src","dst"],l4:["ports","type"]}};
-      if (c.inbound) return {stack:[eth(fw.mac,"L3Out interface MAC",["dst"]),...(vlan?[tag(vlan)]:[]),...stack.slice(1)],read:{ip:["dst"]}};
+      if (c.inbound) return {stack:[eth(fw.mac,"L3Out interface MAC",["dst"]),...(vlan?[tag(vlan)]:[]),...(c.unpat?pkt:stack.slice(1))],read:{ip:["dst"]}};
       const nat=c.fwd.nat, body=noTag(stack).slice(1).map((l)=>
         nat&&l.id==="ip"?{...l,fields:[["src",nat.src],l.fields[1]]}:
         nat&&l.id==="l4"&&nat.srcPort?{...l,fields:[["ports",nat.srcPort+" → "+c.dstPort]],approx:["ports"]}:l);
@@ -317,9 +320,14 @@ const AciLab = (() => {
       case "egress-lookup": return ck("show endpoint mac "+dmac,"A local entry on "+(second?c.dst.port+" VLAN "+c.dst.vlan:c.inIf.port+" VLAN "+c.inIf.vlan)+".");
       case "to-firewall": return ck("show vlan extended",c.fw.interfaces.filter((i)=>i.port===c.inIf.port&&i.epg).map((i)=>"vlan-"+i.vlan).join(" and ")+" on "+c.inIf.port+
         " map to "+c.fw.interfaces.filter((i)=>i.port===c.inIf.port&&i.epg).map((i)=>i.epg).join(" and ")+", each in its own BD. (show interface … trunk lists the leaf’s internal VLAN IDs, not these encaps.)");
-      case "firewall": return {on:c.fw.name,cmd:"packet-tracer input "+c.inIf.id+" "+(c.protocol==="ICMP"?"icmp "+c.src.ip+" 8 0 "+c.dst.ip:c.protocol.toLowerCase()+" "+c.src.ip+" "+c.srcPort+" "+c.dst.ip+" "+c.dstPort),
+      case "firewall":
+        if (c.reason==="session") return {on:c.fw.name,cmd:"show conn address "+c.dst.ip+" port "+c.dstPort,
+          why:"The session of the original connection ("+c.dst.ip+" → "+c.src.ip+"), keyed client to server. PAN-OS: show session all filter source "+c.dst.ip+" destination "+c.src.ip+" destination-port "+c.srcPort+". packet-tracer and test security-policy-match only simulate a new connection.",approx:false};
+        if (c.reason==="no-session") return {on:c.fw.name,cmd:"show asp drop",
+          why:"Counter tcp-not-syn (First TCP packet not SYN) goes up: no session, so the reply is dropped. PAN-OS: show counter global filter delta yes | match non_syn (flow_tcp_non_syn_drop).",approx:false};
+        return {on:c.fw.name,cmd:"packet-tracer input "+c.inIf.id+" "+(c.protocol==="ICMP"?"icmp "+c.src.ip+" 8 0 "+c.dst.ip:c.protocol.toLowerCase()+" "+c.src.ip+" "+c.srcPort+" "+c.dst.ip+" "+c.dstPort),
         why:"ASA/FTD syntax; it walks route, rules and session for this flow. PAN-OS: test security-policy-match from "+c.inIf.zone+" to "+c.outIf.zone+
-          " source "+c.src.ip+" destination "+c.dst.ip+" protocol "+(c.protocol==="UDP"?17:c.protocol==="ICMP"?1:6)+(c.protocol==="ICMP"?"":" destination-port "+c.dstPort)+". Sessions: show conn / show session all.",approx:true};
+          " source "+c.src.ip+" destination "+c.dst.ip+" protocol "+(c.protocol==="UDP"?17:c.protocol==="ICMP"?1:6)+(c.protocol==="ICMP"?"":" destination-port "+c.dstPort)+". Add detailed for every phase. Sessions: show conn / show session all.",approx:false};
       case "destination-epg": return ck("show vlan extended","VLAN "+c.dst.vlan+" on "+c.dst.port+" maps to "+c.dst.epg+".");
       case "deliver": return ck("show interface "+c.dst.port+" counters","Output counters go up as frames leave toward "+c.dst.name+".");
       default: return ck("show endpoint mac "+c.src.mac,"");
@@ -465,7 +473,7 @@ const AciLab = (() => {
       }
     }
     const ctx={nodes,tenant:cfg.tenant,vrf,fw,inIf,outIf,src:view(source),dst:view(destination),srcBd,dstBd,protocol,srcPort,dstPort,
-      fwIf:{leafName:L(fwLeaf)},dstLeafName:L(destination.leaf),fwLocal,dstLocal:destination.leaf===fwLeaf,fwTep:tepOf(fwLeaf),dstTep:tepOf(destination.leaf)};
+      fwIf:{leafName:L(fwLeaf)},dstLeafName:L(destination.leaf),reason:d.reason,fwLocal,dstLocal:destination.leaf===fwLeaf,fwTep:tepOf(fwLeaf),dstTep:tepOf(destination.leaf)};
     for (const st of steps) st.check=zoneCheck(st,ctx);
     const packet=zonePackets(steps,{src:view(source),dst:view(destination),fw,inIf,outIf,srcBd,dstBd,protocol,srcPort,dstPort,
       srcTep:tepOf(source.leaf),fwTep:tepOf(fwLeaf),dstTep:tepOf(destination.leaf)});
@@ -779,6 +787,8 @@ const AciLab = (() => {
     const fwd=fwEdge&&fwOut&&(inbound||aciOutcome==="deliver")?firewallDecide(cfg,index,fwEdge,inbound?fwOut.id:fwIn.id,
       {src:inbound?externalIp:ep.ip,dst:inbound?ep.ip:externalIp,protocol,srcPort,dstPort,reply:flow.reply},opposite):null;
     const outcome=fwd&&!fwd.permits?"deny":aciOutcome;
+    // A reply to an outbound connection that was PAT'd arrives at the PAT address and port; the firewall un-translates it.
+    const unpat=inbound&&flow.reply&&fwd?.reason==="session"&&fwOut?.pat?{ip:fwOut.ip.split("/")[0],port:protocol==="ICMP"?null:String(20000+dstPort%10000)}:null;
 
     const plan=placement(cfg,[compute,border]), layout=plan.xyz;
     const nodes=Object.fromEntries(cfg.leaves.map((leaf)=>[leaf.id,leafNode(leaf,plan)]));
@@ -808,18 +818,19 @@ const AciLab = (() => {
       learned,local,gipo:null,outcome,permits,zoning:decision.zoning,ext:{ip:externalIp,inbound,l3out:l3out??{},routed:!!route},fwEdge,fwIn,fwOut,fwd,protocol,srcPort,dstPort}),{nodes,links,steps,source,destination,host,protocol,dstPort,srcPort,spine,unavailableSpine,outcome,local,learned,
       traffic:"unicast",flooded:false,external:{inbound,ip:externalIp,l3out:l3out?.id,match:match?.ext.id??null,pcTag:match?.pcTag??null},
       packet:externalPackets(steps,{inbound,local,ep,l3out,externalIp,protocol,srcPort,dstPort,vnid:vrf.vnid,sclass:source.epg.pcTag??"none",
-        proxied:inbound&&!learned,fromTep:nodes[inbound?border:compute]?.tep,toTep:nodes[inbound?compute:border]?.tep,fwEdge,fwd}),...extra});
+        proxied:inbound&&!learned,fromTep:nodes[inbound?border:compute]?.tep,toTep:nodes[inbound?compute:border]?.tep,fwEdge,fwd,unpat}),...extra});
     // The perimeter firewall's step: route, rules (or session), session, PAT on the way out.
     const fwStep=()=>{
       const nat=fwd.nat?" Interface PAT: the source becomes "+fwd.nat.src+(fwd.nat.srcPort?" with a new source port ("+fwd.nat.srcPort+", chosen by the firewall)":"")+
         ", the outside interface's address, so the reply comes back to the firewall, which translates it back from its session.":"";
       add(fwEdge.id,"firewall","Firewall",fwd.permits?(inbound?"Permit inbound":"Permit and translate"):"Dropped by the firewall",
         (fwd.permits&&fwd.reason!=="session"?fwEdge.name+" routes "+(inbound?ep.ip+" through "+fwIn.id+" (the fabric's subnets, learned from "+l3out.name+")":externalIp+" through "+fwOut.id+" (its default route)")+". ":"")+
-        fwd.text+nat+(fwd.permits?" It is a routed hop: ASA/FTD do not decrement the TTL by default, PAN-OS and FortiGate do.":"")+
-        (inbound?" The ACI contract is checked later, on the compute leaf: both must allow it.":" The ACI contract already allowed it on the compute leaf: both must allow it."),
+        fwd.text+nat+(unpat?" The session's translation (xlate) maps "+unpat.ip+(unpat.port?":"+unpat.port:"")+" back to "+ep.ip+(unpat.port?":"+dstPort:"")+": the firewall un-translates the destination before routing it inside.":"")+
+        (fwd.permits?" It is a routed hop: ASA/FTD do not decrement the TTL by default, PAN-OS and FortiGate do.":"")+
+        (!fwd.permits&&inbound?" It never reaches the fabric.":inbound?" The ACI contract is checked later, on the compute leaf: both must allow it.":" The ACI contract already allowed it on the compute leaf: both must allow it."),
         [["In",(inbound?fwOut:fwIn).id+" · zone "+(inbound?fwOut:fwIn).zone],["Out",(fwd.outIf??{id:"—",zone:"—"}).id+" · zone "+(fwd.outIf??{zone:"—"}).zone],
          ["Decision",fwd.reason==="session"?"Session hit (rules not checked)":fwd.rule?"Rule "+fwd.rule.seq+" · "+fwd.rule.name+" · "+fwd.rule.action:fwd.reason==="no-session"?"No session (non-SYN)":fwd.reason==="no-route"?"No route":"Interzone default deny"],
-         ["NAT",fwd.nat?"PAT "+(inbound?"":ep.ip+":"+srcPort+" → ")+fwd.nat.src+(fwd.nat.srcPort?":"+fwd.nat.srcPort:""):"None"],
+         ["NAT",unpat?"un-PAT "+unpat.ip+(unpat.port?":"+unpat.port:"")+" → "+ep.ip+(unpat.port?":"+dstPort:""):fwd.nat?"PAT "+(inbound?"":ep.ip+":"+srcPort+" → ")+fwd.nat.src+(fwd.nat.srcPort?":"+fwd.nat.srcPort:""):"None"],
          ["Session",fwd.permits?(fwd.reason==="session"?"Existing":"Created"):"None"]],fwd.permits?{}:{drop:true});
     };
     const vnid=vrf.vnid;
@@ -891,8 +902,8 @@ const AciLab = (() => {
     } else {
       if (fwEdge) {
         add(fwEdge.id,"ingress","Outside","Arrive on "+fwEdge.name+"’s outside interface",
-          "A packet from "+externalIp+" to "+ep.ip+" ("+protocol+(protocol==="ICMP"?"":" "+srcPort+" → "+dstPort)+") reaches "+fwEdge.name+" on "+fwOut.id+" ("+fwOut.ip+"). "+
-          "Inbound traffic meets the perimeter firewall before the fabric. Only the partner range is reachable: it is routed, with no NAT.",
+          "A packet from "+externalIp+" to "+(unpat?unpat.ip+(unpat.port?":"+unpat.port:"")+" (the PAT address of the original connection)":ep.ip)+" ("+protocol+(protocol==="ICMP"?"":" "+srcPort+" → "+(unpat?.port??dstPort))+") reaches "+fwEdge.name+" on "+fwOut.id+" ("+fwOut.ip+"). "+
+          "Inbound traffic meets the perimeter firewall before the fabric."+(unpat?"":" Only the partner range is reachable: it is routed, with no NAT."),
           [["Interface",fwOut.id+" · zone "+fwOut.zone],["Source",externalIp]]);
         fwStep();
         if (!fwd.permits) return result();

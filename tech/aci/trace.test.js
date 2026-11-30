@@ -668,3 +668,23 @@ test("fw review: an unenforced VRF is an implicit any → any permit, in the fac
   assert.equal(fact(step(run, "policy"), "Zoning rule"), "any → any implicit permit (VRF unenforced)");
   assert.match(step(run, "policy").check.why, /unenforced/);
 });
+
+// ---- CCIE Security review of the firewall implementation ----
+test("fw sec: the reply to a PAT'd connection arrives at the PAT address and is un-translated", () => {
+  const run = perim({source: "ext", destination: "web01", externalIp: "198.19.99.10", srcPort: 443, dstPort: 51000, reply: true});
+  assert.equal(run.outcome, "deliver");
+  assert.equal(field(run.packet, "ip", "dst"), "198.19.200.2");
+  assert.equal(field(step(run, "firewall").packet, "ip", "dst"), "198.51.100.10");
+  assert.match(fact(step(run, "firewall"), "NAT"), /un-PAT/);
+  assert.ok(!/Only the partner range/.test(step(run, "ingress").detail));
+});
+
+test("fw sec: reply steps are verified with the session table or the drop counters, not packet-tracer", () => {
+  assert.match(step(zt({source: "zb1", destination: "za1", srcPort: 443, dstPort: 51000, reply: true}), "firewall").check.cmd, /^show conn/);
+  assert.match(step(zt({source: "zb1", destination: "za1", srcPort: 22, dstPort: 51000, reply: true}), "firewall").check.cmd, /^show asp drop/);
+});
+
+test("fw sec: a firewall drop at the edge says the packet never reaches the fabric", () => {
+  const run = perim({source: "ext", destination: "web01", externalIp: "198.19.99.10"});
+  assert.match(step(run, "firewall").detail, /never reaches the fabric/);
+});
