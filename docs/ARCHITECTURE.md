@@ -12,6 +12,7 @@ core/
   contract.test.js  checks every registered pack's runs against the scene contract
 tech/aci/           the Cisco ACI pack (model, config, use cases, golden traces, pack.js)
 tech/evpn/          the VXLAN BGP EVPN pack, same structure
+tech/mpls/          the MPLS L3VPN + SR pack (IOS XR provider core), same structure
 docs/               ARCHITECTURE.md (this file), TECH-PACK.md (how to write a pack)
 ```
 
