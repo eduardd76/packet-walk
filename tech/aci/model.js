@@ -27,6 +27,26 @@ const AciLab = (() => {
   // then the implicit interzone deny → session created → ARP for the next hop → L2 rewrite.
   // flow = {src, dst, protocol, srcPort, dstPort, reply?}; opposite() answers whether the original flow (the
   // other direction) was permitted end to end, i.e. whether a session exists for this reply.
+  // A load balancer's decision (BIG-IP style): the virtual server's pool, round robin from the client's source port
+  // (deterministic for teaching; a real BIG-IP takes the next member), members the monitor marks down are skipped,
+  // then SNAT (automap: the self IP). A reply belongs to the connection the first packet created.
+  // flow.memberDown: true marks the member the rotation would pick as down, "all" every member.
+  function adcDecide(cfg,index,adc,vs,flow) {
+    const pool=index.pools.get(vs.pool), members=pool.members, n=members.length;
+    const snat=vs.snat==="automap"?adc.selfIp.split("/")[0]:null;
+    const name=(m)=>index.endpoints.get(m.endpoint).name;
+    if (flow.reply) return {member:null,snat,reason:"conn",text:adc.name+" finds the connection this reply belongs to and translates it back: the pool and monitor are not consulted again."};
+    const start=(flow.srcPort??EPHEMERAL)%n;
+    const down=(i)=>flow.memberDown==="all"||(flow.memberDown===true&&i===start);
+    const pick=Array.from({length:n},(_,k)=>(start+k)%n).find((i)=>!down(i));
+    if (pick===undefined) return {member:null,snat,reason:"no-member",text:"Every member of "+pool.name+" is marked down by the "+(pool.monitor??"")+" monitor: "+adc.name+" has nowhere to send the connection and resets it."};
+    const member=members[pick], skipped=pick!==start;
+    return {member,snat,reason:skipped?"down-skip":"pick",
+      text:(skipped?"The monitor marks "+name(members[start])+" down, so "+adc.name+" skips it and picks "+name(member)+". ":
+        "Round robin picks "+name(member)+" from "+pool.name+". ")+
+        (snat?"SNAT automap replaces the client's address with the self IP "+snat+", so the server's reply comes back to "+adc.name+".":
+          "SNAT is off: the server sees the client's own address and replies to it directly.")};
+  }
   function firewallDecide(cfg,index,fw,inIfId,flow,opposite=()=>false) {
     const inIf=fw.interfaces.find((i)=>i.id===inIfId), dst=ip4(flow.dst), src=ip4(flow.src);
     // covers() compares subnet numbers, so an interface address with its length (10.30.1.1/24) names its subnet.
@@ -995,7 +1015,7 @@ const AciLab = (() => {
     return result();
   }
 
-  return {trace,classifyExternal,routeExternal,firewallDecide};
+  return {trace,classifyExternal,routeExternal,firewallDecide,adcDecide};
 })();
 
 if(typeof module!=="undefined") module.exports=AciLab;

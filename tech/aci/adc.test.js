@@ -39,3 +39,27 @@ test("config: pool members are endpoints in the ADC's VRF", () => {
   rejects((c) => { c.pools[0].members.push({endpoint: "nobody", port: 443}); }, /member/);
   rejects((c) => { c.pools[0].members.push({endpoint: "za1", port: 443}); }, /member/);
 });
+
+// ---- The BIG-IP's decision: virtual server → pool member (round robin, monitor) → SNAT; replies hit the connection ----
+const AciLab = require("./model.js");
+const index = TwinConfig.validate(demo);
+const decide = (vsId, flow) => AciLab.adcDecide(demo, index, index.adcs.get("f5"), index.virtualServers.get(vsId),
+  {protocol: "TCP", srcPort: 51000, ...flow});
+
+test("adc: the rotation picks a member from the client's source port; automap translates to the self IP", () => {
+  const d = decide("vs-web", {});
+  assert.deepEqual([d.member.endpoint, d.reason, d.snat], ["web02", "pick", "10.9.0.5"]);
+  assert.equal(decide("vs-web", {srcPort: 51001}).member.endpoint, "web01");
+  assert.equal(decide("vs-web-nosnat", {}).snat, null);
+});
+
+test("adc: a member the monitor marks down is skipped; with every member down there is none", () => {
+  const d = decide("vs-web", {memberDown: true});
+  assert.deepEqual([d.member.endpoint, d.reason], ["web01", "down-skip"]);
+  const none = decide("vs-web", {memberDown: "all"});
+  assert.deepEqual([none.member, none.reason], [null, "no-member"]);
+});
+
+test("adc: a reply belongs to the connection, the rules are not evaluated again", () => {
+  assert.equal(decide("vs-web", {reply: true}).reason, "conn");
+});
