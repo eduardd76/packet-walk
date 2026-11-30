@@ -57,7 +57,7 @@ const E2ePacks = (() => {
       presets:[
         {id:"to-web",label:"PC-1 → Web-01 {protocol}/{port}",flow:{source:"pc1",destination:"web01",permit:"branches-web"}},
         {id:"reply",label:"Reply Web-01 → PC-1",flow:{source:"web01",destination:"pc1",replyTo:"branches-web"}}],
-      verify:["show bgp vrf {e2e:vpn} ipv4 unicast summary  ({e2e:edge}: the session to {e2e:l3outIp} is Established; PfxRcd = the BD subnets the L3Out advertises)",
+      verify:["show ip bgp vpnv4 vrf {e2e:vpn} summary  ({e2e:edge}: the session to {e2e:l3outIp} is Established; PfxRcd = the BD subnets the L3Out advertises; also show bgp vpnv4 unicast vrf {e2e:vpn} summary)",
         "show sdwan omp routes vpn {e2e:vpn}  ({sdwan:edges.br1.name}: BD-Web's subnet (gateway {aci:bds.web.gateway}), originator {sdwan:edges.dc1.systemIp})",
         "show ip route vrf {e2e:vrf} {sdwan:endpoints.pc1.ip}  ({e2e:border}: {sdwan:lans.b1-corp.prefix} via {aci:l3outs.sdwan.peer}, learned over L3Out-SDWAN)",
         "show system internal policy-mgr prefix  ({e2e:border}: {sdwan:lans.b1-corp.prefix} in class {aci:externalEpgs.branches.pcTag}, Branches)",
@@ -76,22 +76,23 @@ const E2ePacks = (() => {
       verify:["show logging ip access-list internal packet-log deny  (the leaf with Orders-01: {sdwan:endpoints.pc1.ip} → {aci:endpoints.api01.ip}, from class {aci:externalEpgs.branches.pcTag})",
         "show sdwan policy data-policy-filter  ({sdwan:edges.br1.name}: counter ssh-drop does not move: sequence 10 matches only {sdwan:lans.dc-corp.prefix})"]},
     {id:"failover",group:"Failures",title:"MPLS down: failover to the Internet",
-      summary:"Failures stay inside their domain. With MPLS down, Branch-1's BFD sessions on mpls time out and the OMP route resolves over biz-internet; the hand-off and the fabric do not change. "+
+      summary:"Failures stay inside their domain. With MPLS down, Branch-1's BFD sessions on mpls time out and its data plane skips that tunnel: the packet goes biz-internet to biz-internet. The OMP entry is unchanged (BFD does not change the OMP best path). The hand-off and the fabric do not change. "+
         "With a spine down, the fabric uses the other spine; the WAN does not change.",
       presets:[
         {id:"mpls-down",label:"PC-1 → Web-01, MPLS down",flow:{source:"pc1",destination:"web01",permit:"branches-web",unavailableSpine:"wan:mpls"}},
         {id:"spine-down",label:"Web-01 → PC-1, Spine 201 down",flow:{source:"web01",destination:"pc1",permit:"web-branches",unavailableSpine:"aci:s201"}}],
       verify:["show sdwan bfd sessions  ({sdwan:edges.br1.name}: the mpls sessions are down, biz-internet to {sdwan:edges.dc1.systemIp} is up)",
-        "show sdwan omp routes vpn {e2e:vpn}  ({sdwan:edges.br1.name}: the biz-internet path to {sdwan:edges.dc1.systemIp} is now C,I,R)",
+        "show sdwan omp routes vpn {e2e:vpn}  ({sdwan:edges.br1.name}: the OMP entry is unchanged, the mpls path still C,I,R)",
+        "show sdwan policy service-path vpn {e2e:vpn} interface GigabitEthernet0/0/2 source-ip {sdwan:endpoints.pc1.ip} dest-ip {aci:endpoints.web01.ip} protocol 6 dest-port 443  ({sdwan:edges.br1.name}: now remote color biz-internet)",
         "show isis adjacency vrf overlay-1  (any leaf: the adjacency to the failed spine is gone)"]},
     {id:"segmentation",group:"Segmentation",title:"VPN 20 is not handed off",
       summary:"The hand-off maps one VRF to one VPN: Prod ↔ VPN 10. POS-1 is in VPN 20, so L3Out-SDWAN has no route for it and 0.0.0.0/0 sends Web-01's packet out of L3Out-WAN toward FW-Edge and the internet: "+
-        "the walk stops where it leaves the fabric. In the other direction Branch-1 has no route in VPN 20 for the data centre.",
+        "the walk stops where it leaves the fabric (to FW-Edge). In the other direction Branch-1 has no route in VPN 20 for the data centre.",
       presets:[
         {id:"pos",label:"Web-01 → POS-1",flow:{source:"web01",destination:"pos1",permit:"web-internet"}},
         {id:"pos-in",label:"POS-1 → Web-01",flow:{source:"pos1",destination:"web01",protocol:"TCP",dstPort:443}}],
       verify:["show ip route vrf {e2e:vrf} {sdwan:endpoints.pos1.ip}  ({e2e:border}: 0.0.0.0/0 via {aci:l3outs.wan.peer}, L3Out-WAN; nothing via {aci:l3outs.sdwan.peer})",
-        "show ip route vrf {sdwan:vpns.pos.vpn} {aci:endpoints.web01.ip}  ({sdwan:edges.br1.name}: % Subnet not in table)"]},
+        "show ip route vrf {sdwan:vpns.pos.vpn} {aci:endpoints.web01.ip}  ({sdwan:edges.br1.name}: % Network not in table, or % Subnet not in table)"]},
   ];
 
   const contract=(cfg,id)=>byId(cfg?.aci?.contracts,id);

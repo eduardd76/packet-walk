@@ -69,9 +69,9 @@ const SdwanLab = (() => {
     const ck=(cmd,why,approx=false,on=here)=>({on,cmd,why,approx});
     const vrf=c.vpn.vpn, proto={TCP:6,UDP:17,ICMP:1}[c.protocol];
     // A service-side BGP neighbor: where the packet came from (c.srcNb), or the route's next hop (c.route.lan.neighbor).
-    const nb=c.route?.lan.neighbor, bgpRoute=(n)=>"Known via \"bgp\", distance 20 (eBGP), next hop "+n.peer+" via "+c.route.lan.interface+".";
-    if (s.id==="ingress"&&c.srcNb) return ck("show bgp vrf "+vrf+" ipv4 unicast summary","The session to "+c.srcNb.peer+" ("+c.srcNb.name+") is Established and State/PfxRcd shows a count: "+
-      c.srcEdge.name+" learns "+c.srcNb.routes.join(", ")+" from it and advertises them into OMP. Older releases: show ip bgp vpnv4 vrf "+vrf+" summary.",true);
+    const nb=c.route?.lan.neighbor, bgpRoute=(n)=>"Known via \"bgp <AS>\", distance 20, metric 0 (eBGP), next hop "+n.peer+" via "+c.route.lan.interface+".";
+    if (s.id==="ingress"&&c.srcNb) return ck("show ip bgp vpnv4 vrf "+vrf+" summary","The session to "+c.srcNb.peer+" ("+c.srcNb.name+") is Established and State/PfxRcd shows a count: "+
+      c.srcEdge.name+" learns "+c.srcNb.routes.join(", ")+" from it and advertises them into OMP (advertise bgp under OMP). Same view: show bgp vpnv4 unicast vrf "+vrf+" summary.",true);
     if (nb&&(s.id==="egress-lookup"||s.id==="lookup"&&c.route.local)) return ck("show ip route vrf "+vrf+" "+c.dstIp,bgpRoute(nb));
     if (nb&&s.id==="deliver") return ck("show ip arp vrf "+vrf+" "+nb.peer,"The peer's MAC is resolved on "+c.route.lan.interface+", so the edge can build the frame"+(nb.vlan?" (802.1Q tag "+nb.vlan+")":"")+".");
     switch (s.id) {
@@ -94,12 +94,16 @@ const SdwanLab = (() => {
       }
       case "lookup":
         if (c.stale) return ck("show sdwan omp routes vpn "+vrf+" "+c.stale.lan.prefix,"The paths via "+c.dstEdge.systemIp+" are no longer C,I,R: their TLOCs are unreachable (BFD down). With OMP graceful restart they may stay listed as stale for a while.",true);
-        if (!c.route) return ck("show ip route vrf "+vrf+" "+c.dstIp,"% Subnet not in table: VPN "+vrf+" has no route to "+c.dstIp+". Other VPNs are separate tables.");
+        if (!c.route) return ck("show ip route vrf "+vrf+" "+c.dstIp,"% Network not in table (or % Subnet not in table): VPN "+vrf+" has no route to "+c.dstIp+". Other VPNs are separate tables.");
         if (c.route.local) return ck("show ip route vrf "+vrf+" "+c.dstIp,"Directly connected, via "+c.route.lan.interface+".");
         if (!c.tunnel) return ck("show sdwan omp routes vpn "+vrf+" "+c.route.lan.prefix,"The route is received from "+c.dstEdge.systemIp+", but no tunnel reaches its TLOC, so it is not installed: show ip route vrf "+vrf+" has no entry. show sdwan bfd sessions shows why.",true);
+        // A transport down: BFD does not change the OMP best path; the data plane skips the tunnel whose BFD session is down.
+        if (c.downColor&&c.ompColors!==c.bestColors) return ck("show sdwan omp routes vpn "+vrf+" "+c.route.lan.prefix,"The OMP entry is unchanged: BFD does not change OMP best-path selection, so the "+
+          c.ompColors+" path still shows C,I,R. The data plane skips tunnels whose BFD session is down: show sdwan bfd sessions shows "+c.downColor+" down, and show sdwan policy service-path vpn "+vrf+
+          " … dest-ip "+c.dstIp+" now gives remote color "+c.tunnel.remote.color+".",true);
         return ck("show sdwan omp routes vpn "+vrf+" "+c.route.lan.prefix,"One path per TLOC of "+c.dstEdge.systemIp+", ENCAP ipsec, LABEL "+c.label+": the "+c.bestColors+" path"+(c.bestCount>1?"s show":" shows")+" C,I,R (chosen, installed, resolved)"+
           (c.otherColors?"; "+c.otherColors+" shows R only (resolved, not installed)":"")+". show ip route vrf "+vrf+" "+c.dstIp+" shows Known via \"omp\", distance 251, next hop "+c.dstEdge.systemIp+"."+
-          (nb?" The originator learned it over BGP from "+nb.peer+" and advertises it into OMP (advertise bgp in VPN "+vrf+").":""));
+          (nb?" The originator learned it over BGP from "+nb.peer+" and advertises it into OMP (advertise bgp under OMP).":""));
       case "encap": return ck("show sdwan bfd sessions | include "+c.dstEdge.systemIp,"The filter drops the header row; the columns are SYSTEM IP, SITE ID, STATE, SOURCE TLOC COLOR, REMOTE TLOC COLOR, SOURCE IP, DST PUBLIC IP, ENCAP. The row for the chosen tunnel: SYSTEM IP "+c.dstEdge.systemIp+", STATE up, SOURCE TLOC COLOR "+c.tunnel.local.color+", REMOTE TLOC COLOR "+c.tunnel.remote.color+", DST PUBLIC IP "+c.tunnel.remote.ip+", ENCAP ipsec.");
       case "transit": return ck("show sdwan omp tlocs","The TLOC "+c.dstEdge.systemIp+" / "+c.tunnel.remote.color+" / ipsec with public-ip "+c.tunnel.remote.ip+". The transport itself only routes the outer IP/UDP header.",true);
       case "decap": return ck("show sdwan ipsec inbound-connections","SOURCE IP "+c.tunnel.local.ip+" (remote TLOC "+c.srcEdge.systemIp+" "+c.tunnel.local.color+") to DEST IP "+c.tunnel.remote.ip+" (local TLOC "+c.tunnel.remote.color+").");
@@ -109,7 +113,7 @@ const SdwanLab = (() => {
         if (c.srcDown) return ck("show sdwan bfd sessions","On a peer: the sessions to "+c.srcEdge.systemIp+" are in state down. On vSmart, show omp peers no longer lists "+c.srcEdge.systemIp+" as up.",true,c.dstEdge.name);
         if (c.noHost) return ck("show ip arp vrf "+vrf+" "+c.dstIp,"Incomplete or no entry: nothing at "+c.dstIp+" answers ARP on "+c.route.lan.interface+".");
         if (c.stale) return ck("show sdwan bfd sessions","The sessions to "+c.dstEdge.systemIp+" are in state down: no usable path to its TLOCs.");
-        if (!c.route) return ck("show ip route vrf "+vrf+" "+c.dstIp,"% Subnet not in table: VPN "+vrf+" has no route to "+c.dstIp+".");
+        if (!c.route) return ck("show ip route vrf "+vrf+" "+c.dstIp,"% Network not in table (or % Subnet not in table): VPN "+vrf+" has no route to "+c.dstIp+".");
         return ck("show sdwan bfd sessions","No session to "+c.dstEdge.systemIp+": compare the colors on both sides with show sdwan omp tlocs.");
       default: return null;
     }
@@ -212,7 +216,8 @@ const SdwanLab = (() => {
     const result=(extra)=>{
       const ctx={nodes,vpn,srcLan,srcEdge,dstEdge,route,stale,noHost,srcDown,local,dstIp,srcIp:src.ip,protocol,dstPort,dstLabel,decision,dataPolicy:cfg.dataPolicy,tunnel,label,srcNb,arrival:flow.arrival,
         policyVpns:(cfg.dataPolicy?.vpns??[]).map((id)=>index.vpns.get(id).vpn).join(", "),
-        bestColors:bestRemote.map(colorName).join(" and "),bestCount:bestRemote.length,otherColors:others.map(colorName).join(" and ")};
+        bestColors:bestRemote.map(colorName).join(" and "),downColor:cfg.transports.find((t)=>t.id===down)?.color,
+        ompColors:[...new Set(tunnels(cfg,index,srcEdge.id,dstEdge.id).best.map(({remote})=>remote))].map(colorName).join(" and "),bestCount:bestRemote.length,otherColors:others.map(colorName).join(" and ")};
       for (const s of steps) s.check=checkFor(s,ctx);
       const packet=packetsFor(steps,{...ctx,srcPort,decision});
       return {nodes,links,steps,outcome,spine:crosses&&steps.some((st)=>st.id==="transit")?tunnel.local.transport:undefined,unavailableSpine,local,protocol,dstPort,srcPort,
@@ -316,7 +321,7 @@ const SdwanLab = (() => {
       "The packet gets the label "+label+" that "+dstEdge.name+" advertised with the route, is encrypted with IPsec (ESP), and gets an outer IP and UDP header (port 12346 by default) from TLOC "+tunnel.local.ip+" to TLOC "+tunnel.remote.ip+". "+
       "There is no IKE between edges by default: vSmart distributes each TLOC's keys in OMP.",
       [["Tunnel",pairText(pick)],["Outer source",tunnel.local.ip],["Outer destination",tunnel.remote.ip],["BFD session","Up"],
-        ["Qualifying tunnels",qualifying],["Encapsulation","IPsec (ESP) over UDP 12346 (default base port)"],["VPN label",label+" (illustrative)"]]);
+        ["Qualifying tunnels",qualifying],["Encapsulation","IPsec (ESP) over UDP 12346 (base port; each extra color offsets it: 12366, 12386…)"],["VPN label",label+" (illustrative)"]]);
     add(tunnel.local.transport,"transit","Transport","Cross the "+colorOf(cfg,tunnel.local.transport).name+" transport",
       "The "+colorOf(cfg,tunnel.local.transport).name+" network routes only the outer IP/UDP header, "+tunnel.local.ip+" → "+tunnel.remote.ip+". It never sees VPN "+vpn.vpn+" or the inner addresses.",
       [["Outer",tunnel.local.ip+" → "+tunnel.remote.ip+" · UDP"],["Color",tunnel.local.color]]);
