@@ -94,9 +94,9 @@ function xrayLayer(row,sealed,fold) {
   if (row.enc&&row.state!=="removed") seg.dataset.enc="true";
   if (sealed) seg.dataset.sealed="true";
   const head=el("div","xr-name");
-  if (glyph[row.state]) head.append(el("span","xr-glyph",glyph[row.state]));
+  if (glyph[row.state]) { const g=el("span","xr-glyph",glyph[row.state]); g.setAttribute("aria-hidden","true"); head.append(g); }
   head.append(el("span","",row.name));
-  if (row.enc&&row.state!=="removed") head.append(el("span","xr-lock","🔒"));
+  if (row.enc&&row.state!=="removed") { const lock=el("span","xr-lock","🔒"); lock.setAttribute("aria-hidden","true"); head.append(lock,el("span","sr-only"," encrypts what follows")); }
   if (row.state!=="same") head.append(el("span","xr-tag",row.state));
   seg.append(head);
   for (const f of row.fields) {
@@ -108,8 +108,8 @@ function xrayLayer(row,sealed,fold) {
     const val=el("span","xr-val");
     if (f.old!==undefined) val.append(el("s","xr-old",f.old),el("span","xr-arrow"," → "));
     val.append(el("span","xr-now",f.value));
-    if (f.approx) { const a=el("span","xr-approx","≈"); a.title="Illustrative value"; val.append(a); }
-    if (f.read) { const r=el("span","xr-read","◉"); r.title="Read by this step"; val.prepend(r); }
+    if (f.approx) { const a=el("span","xr-approx","≈"); a.title="Illustrative value"; a.setAttribute("aria-hidden","true"); val.append(a,el("span","sr-only"," (illustrative)")); }
+    if (f.read) { const r=el("span","xr-read","◉"); r.title="Read by this step"; r.setAttribute("aria-hidden","true"); val.prepend(r,el("span","sr-only","read: ")); }
     line.append(val);
     seg.append(line);
   }
@@ -119,7 +119,7 @@ function xrayLayer(row,sealed,fold) {
 function paintXray(i,animate) {
   const box=$("xray"), stack=stackAt(i);
   box.hidden=!stack;
-  if (!stack) { scene.inset(0); return; }
+  if (!stack) { scene.inset(0); $("xray-live").textContent=""; return; }
   const rows=PacketXray.diff(i<0?undefined:stackAt(i-1),stack);
   const active=run.steps[i], at=active?run.nodes[active.at].label:run.nodes.web.label;
   box.dataset.animate=String(animate);
@@ -154,12 +154,13 @@ function paintXray(i,animate) {
   head.append(el("span","xr-cap"),el("span","xr-title",i<0?"PACKET · as sent by "+at:"PACKET · after "+(active.label??active.id)+" on "+at));
   const out=[head,el("div","xr-groups")];
   out[1].append(...parts);
-  const dropped=active&&i===run.steps.length-1&&(active.id==="stop"||run.outcome==="deny"&&active.id==="policy");
+  const dropped=active&&i===run.steps.length-1&&run.outcome!=="deliver";
   if (dropped) out.push(el("div","xr-drop","✕ dropped on "+at));
   box.replaceChildren(...out);
   // Headers are added inside out (the real encapsulation order): the innermost new layer appears first.
   [...box.querySelectorAll(".xr-layer[data-state=added]")].reverse().forEach((seg,k)=>seg.style.setProperty("--xr-delay",k*40+"ms"));
-  $("xray-live").textContent=PacketXray.summary(rows);
+  // Announce only when the walk is not playing: the step text and the command box already speak on every step.
+  $("xray-live").textContent=playing?"":PacketXray.summary(rows);
   placeXray();
 }
 function placeXray() {
@@ -170,13 +171,16 @@ function placeXray() {
 }
 function syncXray() {
   if (!run) return;
-  const target=!playing||reducedMotion.matches?step:phase>=.6?step:step-1;
+  // Paused mid-step, the dot is still on its way: keep the previous stack until it arrives.
+  const target=reducedMotion.matches||phase>=.6||!playing&&phase===0?step:step-1;
   if (target===xrayShown&&run.revision===xrayRun) return;
   const animate=run.revision===xrayRun&&xrayShown!==null&&target===xrayShown+1&&!reducedMotion.matches;
   xrayShown=target; xrayRun=run.revision;
   paintXray(target,animate);
 }
 xrayWide.addEventListener("change",()=>{ xrayShown=null; syncXray(); });
+// The ribbon's height changes with the stack and on resize: keep the scene's bottom inset in step with it.
+if (typeof ResizeObserver!=="undefined") new ResizeObserver(()=>{ if (!$("xray").hidden) placeXray(); }).observe($("xray"));
 
 function jump(value) {
   step=Math.max(0,Math.min(run.steps.length-1,value));
