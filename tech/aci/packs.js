@@ -90,7 +90,7 @@ const TwinPacks = (() => {
         {id:"l3out-out",label:"Web to the internet",flow:{source:"web01",destination:"ext",externalFrom:"internet",permit:"web-internet"}},
         {id:"l3out-partner",label:"Partner into Web (/24 wins)",flow:{source:"ext",externalFrom:"partner",destination:"web01",permit:"partner-web"}},
         {id:"l3out-blocked",label:"Internet into Web (0/0, dropped)",flow:{source:"ext",externalFrom:"internet",destination:"web01",portFrom:"partner-web"}},
-        {id:"l3out-border",label:"From a host on the border leaf",flow:{source:"web02",destination:"ext",externalFrom:"internet",permit:"web-internet"}}],
+        {id:"l3out-other-leaf",label:"From another leaf (Web-02)",flow:{source:"web02",destination:"ext",externalFrom:"internet",permit:"web-internet"}}],
       verify:["show ip route vrf {tenant}:{vrfs.prod.name}  (border leaf: routes from {l3outs.wan.peer})",
         "show bgp ipv4 unicast summary vrf {tenant}:{vrfs.prod.name}  (border leaf)",
         "show system internal policy-mgr prefix  (compute leaf: external EPG prefixes and pcTags)",

@@ -93,7 +93,7 @@ test("preset ports follow the contract, so permit and deny stay true after remap
 test("every preset's named outcome holds on the sample", () => {
   const expect = {permit: "deliver", deny: "deny", reports: "deliver", alternate: "deliver", proxy: "deliver", "egress-deny": "deny",
     "local-bd": "deliver", "local-routed": "deliver", "local-epg": "deliver", bridge: "deliver",
-    "l3out-out": "deliver", "l3out-partner": "deliver", "l3out-blocked": "deny", "l3out-border": "deliver",
+    "l3out-out": "deliver", "l3out-partner": "deliver", "l3out-blocked": "deny", "l3out-other-leaf": "deliver",
     reply: "deliver", "provider-opens": "deny", "no-reverse": "deny", vzany: "deliver", preferred: "deliver", "preferred-out": "deny"};
   for (const p of TwinPacks.packs) for (const preset of p.presets) if (expect[preset.id]) {
     assert.equal(AciLab.trace(demo, index, TwinPacks.resolveFlow(preset, demo)).outcome, expect[preset.id], preset.id);
