@@ -20,6 +20,8 @@ const AciLab = (() => {
     return parts.every((p)=>p<=255)?parts.reduce((a,b)=>a*256+b,0):null;
   };
   const prefixOf=(text)=>{const [net,len]=text.split("/");return {text,ip:ip4(net),length:Number(len),size:2**(32-Number(len))};};
+  // "198.51.100.1/24" → "198.51.100.0/24": the network a BD gateway's subnet advertises.
+  const prefixText=(gateway)=>{const p=prefixOf(gateway), n=Math.floor(p.ip/p.size)*p.size;return [24,16,8,0].map((s)=>Math.floor(n/2**s)%256).join(".")+"/"+p.length;};
   const covers=(prefix,ip)=>Math.floor(ip/prefix.size)===Math.floor(prefix.ip/prefix.size);
   // Longest-prefix match of an address against every external EPG subnet in a VRF. The VRF has one
   // classification table, so external EPGs of different L3Outs in the same VRF compete here.
@@ -281,7 +283,8 @@ const AciLab = (() => {
     const vlan=c.l3out?.vlan;
     const fw=c.fwEdge, toFw=fw?eth("L3Out interface MAC",fw.mac,["src"]):toRouter;
     const natPkt=c.unpat?[ipL(c.externalIp,c.unpat.ip),{...l4(c.protocol,c.srcPort,c.unpat.port??c.dstPort),...(c.unpat.port?{approx:["ports"]}:{})}]:pkt;
-    const arrival=c.inbound?(fw?[eth("upstream router MAC",fw.mac,["src"]),...natPkt]:[eth("router MAC","L3Out interface MAC",["src","dst"]),...(vlan?[tag(vlan)]:[]),...pkt]):
+    // flow.arrival: the packet as another domain hands it over (e.g. the end-to-end walk), instead of a generic router frame.
+    const arrival=c.inbound&&!fw&&c.arrival?c.arrival.map(({read:_,...l})=>({...l,fields:l.fields.map((f)=>[...f])})):c.inbound?(fw?[eth("upstream router MAC",fw.mac,["src"]),...natPkt]:[eth("router MAC","L3Out interface MAC",["src","dst"]),...(vlan?[tag(vlan)]:[]),...pkt]):
       [eth(c.ep.mac,gw,["dst"]),tag(c.ep.vlan),...pkt];
     const routed=c.local?(c.inbound?eth(gw,c.ep.mac,["src"]):toFw):fabricEth;
     // The firewall step: inbound it forwards to the border leaf (tagged on the L3Out), outbound it translates (PAT).
@@ -1014,7 +1017,7 @@ const AciLab = (() => {
       learned,local,gipo:null,outcome,permits,zoning:decision.zoning,ext:{ip:externalIp,inbound,l3out:l3out??{},routed:!!route},fwEdge,fwIn,fwOut,fwd,protocol,srcPort,dstPort}),{nodes,links,steps,source,destination,host,protocol,dstPort,srcPort,spine,unavailableSpine,outcome,local,learned,
       traffic:"unicast",flooded:false,external:{inbound,ip:externalIp,l3out:l3out?.id,match:match?.ext.id??null,pcTag:match?.pcTag??null},
       packet:externalPackets(steps,{inbound,local,ep,l3out,externalIp,protocol,srcPort,dstPort,vnid:vrf.vnid,sclass:source.epg.pcTag??"none",
-        proxied:inbound&&!learned,fromTep:nodes[inbound?border:compute]?.tep,toTep:nodes[inbound?compute:border]?.tep,fwEdge,fwd,unpat}),...extra});
+        proxied:inbound&&!learned,fromTep:nodes[inbound?border:compute]?.tep,toTep:nodes[inbound?compute:border]?.tep,fwEdge,fwd,unpat,arrival:flow.arrival}),...extra});
     // The perimeter firewall's step: route, rules (or session), session, PAT on the way out.
     const fwStep=()=>{
       const nat=fwd.nat?" Interface PAT: the source becomes "+fwd.nat.src+(fwd.nat.srcPort?" with a new source port ("+fwd.nat.srcPort+", chosen by the firewall)":"")+
@@ -1104,10 +1107,15 @@ const AciLab = (() => {
         fwStep();
         if (!fwd.permits) return result();
       }
+      // A BD this L3Out advertises (l3out.advertise) is why the peer routes the destination here.
+      const advertised=(l3out.advertise??[]).includes(bd.id);
       add(border,fwEdge?"from-firewall":"ingress",fwEdge?"From FW":"L3Out",fwEdge?"Receive from "+fwEdge.name:"Receive from the external router",
         l3out.peer+" routes a packet from "+externalIp+" to "+label(border)+" over "+l3out.name+". It arrives on "+l3out.port+
-        (l3out.vlan?" tagged with VLAN "+l3out.vlan+", the border leaf’s routed sub-interface (encap vlan-"+l3out.vlan+") "+l3out.ip+".":", the border leaf’s routed interface "+l3out.ip+"."),
-        [["Interface",l3out.port+(l3out.vlan?" · VLAN "+l3out.vlan:"")],["Peer",l3out.peer+" · "+l3out.protocol],["L3Out",l3out.name]],fwEdge?{hop:true}:{});
+        (l3out.vlan?" tagged with VLAN "+l3out.vlan+", the border leaf’s routed sub-interface (encap vlan-"+l3out.vlan+") "+l3out.ip+".":", the border leaf’s routed interface "+l3out.ip+".")+
+        (advertised?" The peer has a route for "+ep.ip+" because "+label(border)+" advertises "+bd.name+"’s subnet "+prefixText(bd.gateway)+" to it over "+l3out.protocol+
+          ": the subnet is Advertised Externally and "+bd.name+" is associated with "+l3out.name+" (an export route map that matches the subnet works too).":""),
+        [["Interface",l3out.port+(l3out.vlan?" · VLAN "+l3out.vlan:"")],["Peer",l3out.peer+" · "+l3out.protocol],["L3Out",l3out.name],
+         ...(advertised?[["Advertised",prefixText(bd.gateway)+" ("+bd.name+")"]]:[])],fwEdge?{hop:true}:{});
       classifyStep(border,"source-epg");
       add(border,"lookup","VRF lookup","Find the destination endpoint",
         label(border)+" looks up "+ep.ip+" in "+vrf.name+". "+(local?ep.name+" is attached to this leaf.":
@@ -1159,7 +1167,7 @@ const AciLab = (() => {
     return result();
   }
 
-  return {trace,classifyExternal,routeExternal,firewallDecide,adcDecide};
+  return {trace,classifyExternal,routeExternal,firewallDecide,adcDecide,prefixText};
 })();
 
 if(typeof module!=="undefined") module.exports=AciLab;
