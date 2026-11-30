@@ -68,7 +68,7 @@ test("map-cache miss: Map-Request to Border/CP-1, proxy Map-Reply, then the data
   assert.equal(rep.at, "edge1");
   assert.ok(req.hop && rep.hop);
   assert.deepEqual(run.steps.map((s) => s.leg), [1, 1, 2, 2, 3, 3, 3, 3, 3, 3]);
-  assert.equal(run.legs[1].label, "LISP control · UDP 4342 · the data packet waits");
+  assert.equal(run.legs[1].label, "LISP control · UDP 4342 · the first packet goes to the PETR or is dropped");
   assert.equal(run.legs[1].color, "#b28cff");
   assert.equal(rep.badge.text, "→ 192.168.255.2");
   assert.match(fact(req, "Registration"), /proxy-reply/);
@@ -185,10 +185,64 @@ test("same subnet across two edges is not modelled", () => {
   assert.deepEqual(ids(run), ["ingress", "stop"]);
 });
 
-test("an unregistered address inside a fabric pool is unreachable", () => {
+test("an unregistered address inside a pool: negative reply for the hole (1 min), use-petr, the border drops it", () => {
   const run = trace({source: "emp1", destination: "ext", externalIp: "10.10.20.99"});
   assert.equal(run.outcome, "unreachable");
-  assert.equal(run.steps.at(-1).id, "stop");
+  assert.deepEqual(ids(run), ["ingress", "lookup", "encap", "transit", "decap", "stop"]);
+  assert.match(fact(step(run, "lookup"), "Map-cache"), /^Negative 10\.10\.20\.64\/26 \(inside pool Servers\) · TTL 1 min/);
+  assert.equal(field(layer(step(run, "encap"), "outer-ip"), "dst"), "192.168.255.10");
+  assert.equal(run.steps.at(-1).at, "bcp1", "the border finds no registration and drops");
+  assert.match(run.steps.at(-1).detail, /no registration/);
+});
+
+test("an unregistered address inside a pool, map-cache empty: the trace does not throw and the reply is negative", () => {
+  const run = trace({source: "emp1", destination: "ext", externalIp: "10.10.20.99", learned: false});
+  assert.equal(run.outcome, "unreachable");
+  assert.deepEqual(ids(run), ["ingress", "lookup", "map-request", "map-reply", "encap", "transit", "decap", "stop"]);
+  const req = step(run, "map-request");
+  assert.equal(req.check.cmd, "show lisp instance-id 4099 ipv4 server 10.10.20.99/32");
+  assert.equal(req.check.approx, true);
+  assert.match(req.check.why, /No registration for 10\.10\.20\.99: the answer is a negative Map-Reply/);
+  assert.equal(fact(step(run, "map-reply"), "TTL"), "1 min (unregistered space inside a pool)");
+  assert.equal(run.steps.at(-1).at, "bcp1");
+});
+
+test("an unregistered address in the source's own subnet is same-subnet (L2) traffic: not modelled", () => {
+  const run = trace({source: "emp1", destination: "ext", externalIp: "10.10.10.99"});
+  assert.equal(run.outcome, "unsupported");
+  assert.deepEqual(ids(run), ["ingress", "stop"]);
+});
+
+test("source = destination is not a flow", () => {
+  const run = trace({source: "emp1", destination: "emp1"});
+  assert.equal(run.outcome, "unsupported");
+  assert.match(run.steps[0].check.cmd, /^show device-tracking/);
+});
+
+test("the inner Ethernet header is rewritten at encap: the edge routed the packet", () => {
+  const run = trace({source: "emp1", destination: "srv1"});
+  const e = layer(step(run, "encap"), "eth");
+  assert.equal(field(e, "src"), "0000.0c9f.f45c");
+  assert.ok(e.desc.includes("dst") && e.approx.includes("dst"), "the inner destination MAC is a placeholder, not a modelled value");
+  assert.deepEqual(layer(step(run, "lookup"), "eth").fields, [["src", "0050.56a1.0011"], ["dst", "0000.0c9f.f45c"]], "unchanged until encap");
+});
+
+test("local enforcement says why it runs: enforcement on the VLAN (bridged) or globally (routed)", () => {
+  const run = trace({source: "emp1", destination: "emp2", dstPort: 445});
+  const p = step(run, "policy");
+  assert.equal(p.check.cmd, "show running-config | include cts role-based enforcement");
+  assert.match(p.detail, /cts role-based enforcement vlan-list 1021/);
+  assert.match(p.detail, /Catalyst Center/);
+});
+
+test("checks the reviewer asked for: transit CEF, miss map-cache text, policy authored in Catalyst Center", () => {
+  const known = trace({source: "emp1", destination: "srv1"});
+  assert.equal(step(known, "transit").check.cmd, "show ip cef 192.168.255.2");
+  assert.match(step(known, "policy").check.why, /Policy > Group-Based Access Control/);
+  const miss = trace({source: "emp1", destination: "srv1", learned: false});
+  assert.match(step(miss, "lookup").check.why, /static-send-map-request.*Encapsulating to proxy ETR/);
+  assert.match(step(miss, "lookup").check.why, /10\.10\.10\.0\/24/);
+  assert.match(step(miss, "map-request").detail, /The Map-Server function never forwards data; this node forwards data only in its border\/PETR role/);
 });
 
 test("traffic from outside is not modelled", () => {
