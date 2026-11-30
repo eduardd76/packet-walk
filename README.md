@@ -185,20 +185,20 @@ With equal TLOC preference a real edge load-shares across the tunnels; the twin 
 
 ## MPLS L3VPN + SR
 
-Pick **MPLS L3VPN + SR** in the header (or open `?tech=mpls`). The sample is provider core SP-CORE (AS 65000, IOS XR): PE1, P1, P2 and PE2 with loopbacks 10.0.0.1–10.0.0.4 and prefix-SID indexes 1–4 in SRGB 16000–23999, and PE3 (10.0.0.5) with no prefix-SID and no LDP. IS-IS links PE1–P1, P1–P2, P2–PE2 and P2–PE3 have metric 10, PE1–P2 metric 30. VRF CUST-A is on all three PEs (RT 65000:100, RD `<loopback>:100`, sites 172.16.1.0/24, 172.16.2.0/24 and 172.16.3.0/24, per-prefix labels). CUST-B on PE1 and PE2 reuses CUST-A's prefixes and host addresses (RT 65000:200, per-VRF labels). CUST-C has a deliberate typo: PE2 exports RT 65000:300, PE1 imports 65000:30. Two flow options compare transports: **Transport LDP instead of SR** and **Explicit-null (no PHP)**.
+Pick **MPLS L3VPN + SR** in the header (or open `?tech=mpls`). The sample is provider core SP-CORE (AS 65000, IOS XR): PE1, P1, P2 and PE2 with loopbacks 10.0.0.1–10.0.0.4 and prefix-SID indexes 1–4 in SRGB 16000–23999, P3 (10.0.0.6, SID 6) running SR but no LDP, and PE3 (10.0.0.5) with no prefix-SID and no LDP. IS-IS links PE1–P1, P1–P2, P2–PE2, P2–P3 and P3–PE3 have metric 10, PE1–P2 metric 30. VRF CUST-A is on all three PEs (RT 65000:100, RD `<loopback>:100`, sites 172.16.1.0/24, 172.16.2.0/24 and 172.16.3.0/24, per-prefix labels). CUST-B on PE1 and PE2 reuses CUST-A's prefixes and host addresses (RT 65000:200, per-VRF labels). CUST-C has a deliberate typo: PE2 exports RT 65000:300, PE1 imports 65000:30. Two flow options compare transports: **Transport LDP instead of SR** and **Explicit-null (no PHP)**.
 
 | Source → destination | Input | Expected result in the sample |
 | --- | --- | --- |
-| A1 → A2 | TCP/443 | VPNv4 route 172.16.2.0/24 (RD 10.0.0.4:100, RT 65000:100, next hop 10.0.0.4); IS-IS path PE1 → P1 → P2 → PE2, metric 30; PE1 pushes 16004 \| 24005; P1 swaps 16004 → 16004; P2 pops (PHP); PE2 reads VPN label 24005 (per-prefix: no IP lookup); delivered |
-| A2 → A1 | TCP 443 → 51000 | Reply: push 16001 \| 24005, P2 swaps, P1 pops; delivered |
-| A1 → A2 | TCP/443, LDP | Push 24002 \| 24005; P1 swaps 24002 → 24001 (LDP labels are local); P2 pops; delivered |
-| A1 → A3 | TCP/443, LDP | PE3 runs no LDP: P2's entry is Unlabelled, it removes the label stack, and PE3 drops the IP packet (no customer route in its global table) |
-| A1 → A2 | TCP/443, explicit-null | P2 swaps 16004 → 0; PE2 receives 0 \| 24005, pops both; delivered |
-| B1 → B2 | TCP/443 | Same addresses as CUST-A, kept apart by RD 10.0.0.4:200; RT 65000:200; per-VRF label 24006, so PE2 does an IP lookup; delivered |
+| A1 → A2 | TCP/443 | VPNv4 route 172.16.2.0/24 (RD 10.0.0.4:100, RT 65000:100, next hop 10.0.0.4); IS-IS path PE1 → P1 → P2 → PE2, metric 30; PE1 pushes 16004 \| 24006; P1 swaps 16004 → 16004; P2 pops (PHP); PE2 reads VPN label 24006 (per-prefix: no IP lookup); delivered |
+| A2 → A1 | TCP 443 → 51000 | Reply: push 16001 \| 24006, P2 swaps, P1 pops; delivered |
+| A1 → A2 | TCP/443, LDP | Push 24001 \| 24006; P1 swaps 24001 → 24000 (LDP labels are local; with SR also running, IOS XR would prefer LDP unless `sr-prefer`); P2 pops; delivered |
+| A1 → A3 | TCP/443, LDP | P3 runs no LDP: P2's entry toward it is Unlabelled. On IOS (No Label) the whole stack is removed; the twin models that. P3 then gets a plain IP packet on a core interface, looks it up in its global table → drop |
+| A1 → A2 | TCP/443, explicit-null | P2 swaps 16004 → 0; PE2 receives 0 \| 24006, pops both; delivered |
+| B1 → B2 | TCP/443 | Same addresses as CUST-A, kept apart by RD 10.0.0.4:200; RT 65000:200; per-VRF label 24007, so PE2 does an IP lookup; delivered |
 | A1 → C2 | TCP/443 | Unreachable at PE1's VRF lookup: 10.30.2.0/24 carries RT 65000:300, which CUST-A does not import |
 | C1 → C2 | TCP/443 | Unreachable at PE1's VRF lookup: not imported, RT 65000:300 ≠ 65000:30 (the typo) |
 | C2 → C1 | TCP/443 | Delivered: PE2 imports 65000:300, which PE1 exports |
-| A1 → A3 | TCP/443 | PE3 has no prefix-SID, so there is no SR label for 10.0.0.5: dropped at PE1's resolve step |
+| A1 → A3 | TCP/443 | PE3 has no prefix-SID, so there is no SR label for 10.0.0.5. Real routers typically forward with only the VPN label and the first P drops (or misforwards) it; the twin stops at PE1's resolve step to show where the LSP is missing |
 | A1 → A2 | TCP/443, P1 unavailable | IS-IS reroutes PE1 → P2 → PE2 (metric 40); the label stays 16004; P2 is now the penultimate hop |
 | A1 → A2 | TCP/443, PE2 unavailable | Next hop 10.0.0.4 leaves the IGP: dropped at PE1 |
 
