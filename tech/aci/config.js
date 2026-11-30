@@ -262,8 +262,8 @@ const TwinConfig = (() => {
       unique(fw.interfaces.map((i)=>i?.id),"interface ID on "+fw.id);
       const zones=new Set();
       for (const iface of fw.interfaces) {
-        const where=fw.id+" interface "+iface.id;
-        check(typeof iface.id==="string"&&/^[a-zA-Z][\w-]{0,31}$/.test(iface.id)&&typeof iface.zone==="string"&&/^[a-zA-Z][\w-]{0,31}$/.test(iface.zone),
+        const where=fw.id+" interface "+iface?.id;
+        check(iface&&typeof iface.id==="string"&&/^[a-zA-Z][\w-]{0,31}$/.test(iface.id)&&typeof iface.zone==="string"&&/^[a-zA-Z][\w-]{0,31}$/.test(iface.zone),
           "Firewall "+fw.id+": each interface needs an ID and a zone.");
         zones.add(iface.zone);
         const ip=parseGateway(iface.ip);
@@ -284,12 +284,14 @@ const TwinConfig = (() => {
         }
         check(iface.pat===undefined||typeof iface.pat==="boolean","Set pat on firewall "+where+" to true or false.");
       }
+      check(!fw.interfaces.some((i)=>i?.l3out)||fw.interfaces.some((i)=>i&&!i.epg&&!i.l3out),
+        "Firewall "+fw.id+" is an L3Out peer, so it needs an outside interface (no epg, no l3out) toward the outside networks.");
       check(Array.isArray(fw.rules)&&fw.rules.length<=64,"Firewall "+fw.id+" needs a rules list (up to 64).");
       unique(fw.rules.map((r)=>r?.seq),"rule seq on "+fw.id);
       const prefix=(v)=>v==="any"||Boolean(parsePrefix(v));
       for (const r of fw.rules) {
-        const where="Firewall "+fw.id+" rule "+r.seq;
-        check(integer(r.seq,1,65535)&&text(r.name),where+" needs a seq 1–65535 and a name.");
+        const where="Firewall "+fw.id+" rule "+r?.seq;
+        check(r&&integer(r.seq,1,65535)&&text(r.name),where+" needs a seq 1–65535 and a name.");
         check(["permit","deny"].includes(r.action),where+": action is permit or deny.");
         check(prefix(r.src)&&prefix(r.dst),where+": src and dst are \"any\" or a prefix such as 10.30.1.0/24.");
         check(["TCP","UDP","ICMP","any"].includes(r.protocol),where+": protocol is TCP, UDP, ICMP or any.");

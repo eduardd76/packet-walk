@@ -443,12 +443,12 @@ const AciLab = (() => {
           ". It is a routed hop: ASA/FTD do not decrement the TTL by default, PAN-OS and FortiGate do. The ACI legs are bridged and leave the TTL alone.":""),
         [["In",inIf.id+" · zone "+inIf.zone+" · VLAN "+inIf.vlan],["Out",outIf.id+" · zone "+outIf.zone+" · VLAN "+outIf.vlan],
           ["Decision",d.reason==="session"?"Session hit (rules not checked)":d.rule?"Rule "+d.rule.seq+" · "+d.rule.name+" · "+d.rule.action:d.reason==="no-session"?"No session (non-SYN)":"Interzone default deny"],
-          ["Session",d.permits?(d.reason==="session"?"Existing":"Created"):"None"]],d.permits?{}:{drop:true});
+          ["Session",d.permits?(d.reason==="session"?"Existing":"Created"):"None"]],d.permits?{hop:true}:{drop:true,hop:true});
       if (d.permits) {
         const dstLocal=destination.leaf===fwLeaf;
         add(fwLeaf,"ingress-2","FW port","Classify the frame from the firewall",
           L(fwLeaf)+" receives the frame on "+outIf.port+", VLAN "+outIf.vlan+", and maps it to EPG "+destination.epg.name+" in "+dstBd.name+". For the fabric it is a new frame from a host: the firewall.",
-          [["Attachment",outIf.port+" · VLAN "+outIf.vlan],["EPG",destination.epg.name],["pcTag",destination.epg.pcTag]]);
+          [["Attachment",outIf.port+" · VLAN "+outIf.vlan],["EPG",destination.epg.name],["pcTag",destination.epg.pcTag]],{hop:true});
         add(fwLeaf,"lookup-2","MAC lookup","Find "+destination.name,
           dstLocal?destination.name+" is local on "+destination.port+".":L(fwLeaf)+" finds "+destination.name+"’s MAC in "+dstBd.name+" behind "+L(destination.leaf)+"’s TEP.",
           [["Key",dstBd.name+" · "+destination.mac],[dstLocal?"Local port":"Remote TEP",dstLocal?destination.port:tepOf(destination.leaf)]]);
@@ -831,7 +831,7 @@ const AciLab = (() => {
         [["In",(inbound?fwOut:fwIn).id+" · zone "+(inbound?fwOut:fwIn).zone],["Out",(fwd.outIf??{id:"—",zone:"—"}).id+" · zone "+(fwd.outIf??{zone:"—"}).zone],
          ["Decision",fwd.reason==="session"?"Session hit (rules not checked)":fwd.rule?"Rule "+fwd.rule.seq+" · "+fwd.rule.name+" · "+fwd.rule.action:fwd.reason==="no-session"?"No session (non-SYN)":fwd.reason==="no-route"?"No route":"Interzone default deny"],
          ["NAT",unpat?"un-PAT "+unpat.ip+(unpat.port?":"+unpat.port:"")+" → "+ep.ip+(unpat.port?":"+dstPort:""):fwd.nat?"PAT "+(inbound?"":ep.ip+":"+srcPort+" → ")+fwd.nat.src+(fwd.nat.srcPort?":"+fwd.nat.srcPort:""):"None"],
-         ["Session",fwd.permits?(fwd.reason==="session"?"Existing":"Created"):"None"]],fwd.permits?{}:{drop:true});
+         ["Session",fwd.permits?(fwd.reason==="session"?"Existing":"Created"):"None"]],fwd.permits?{hop:!inbound}:{drop:true,hop:!inbound});
     };
     const vnid=vrf.vnid;
     const via=l3out?l3out.name+" ("+l3out.protocol+" from "+l3out.peer+")":"";
@@ -911,7 +911,7 @@ const AciLab = (() => {
       add(border,fwEdge?"from-firewall":"ingress",fwEdge?"From FW":"L3Out",fwEdge?"Receive from "+fwEdge.name:"Receive from the external router",
         l3out.peer+" routes a packet from "+externalIp+" to "+label(border)+" over "+l3out.name+". It arrives on "+l3out.port+
         (l3out.vlan?" tagged with VLAN "+l3out.vlan+", the border leaf’s routed sub-interface (encap vlan-"+l3out.vlan+") "+l3out.ip+".":", the border leaf’s routed interface "+l3out.ip+"."),
-        [["Interface",l3out.port+(l3out.vlan?" · VLAN "+l3out.vlan:"")],["Peer",l3out.peer+" · "+l3out.protocol],["L3Out",l3out.name]]);
+        [["Interface",l3out.port+(l3out.vlan?" · VLAN "+l3out.vlan:"")],["Peer",l3out.peer+" · "+l3out.protocol],["L3Out",l3out.name]],fwEdge?{hop:true}:{});
       classifyStep(border,"source-epg");
       add(border,"lookup","VRF lookup","Find the destination endpoint",
         label(border)+" looks up "+ep.ip+" in "+vrf.name+". "+(local?ep.name+" is attached to this leaf.":

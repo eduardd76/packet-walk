@@ -98,3 +98,15 @@ test("firewall: inbound from the partner is routed to the inside (the L3Out) wit
   const d = decide("fw-edge", "outside", {src: "198.19.20.15", dst: "198.51.100.10", dstPort: 443});
   assert.deepEqual([d.permits, d.outIf.id, d.nat], [true, "inside", null]);
 });
+
+// ---- Code review fixes ----
+const TwinPacks = require("./packs.js");
+test("review: the mapping form's empty gateway on an L2-only BD is not stored", () => {
+  const lab = TwinPacks.applyValues(demo, [{type: "bds", id: "zone-a", key: "gateway", raw: ""}, {type: "bds", id: "zone-b", key: "gateway", raw: ""}]);
+  assert.doesNotThrow(() => TwinConfig.validate(lab));
+});
+test("review: a firewall on an L3Out needs an outside interface; empty entries get friendly errors", () => {
+  rejects((c) => { const f = fw(c, "fw-edge"); f.interfaces = f.interfaces.filter((i) => i.l3out); f.rules = []; }, /outside interface/);
+  rejects((c) => { fw(c, "fw-int").interfaces.push(null); }, /needs an ID and a zone/);
+  rejects((c) => { fw(c, "fw-int").rules.push(null); }, /seq/);
+});

@@ -12,7 +12,7 @@ const TwinPacks = (() => {
       {key:"mac",label:"MAC (xxxx.xxxx.xxxx)",type:"text"},{key:"port",label:"Interface",type:"text"},{key:"vlan",label:"Access VLAN",type:"int"}],
     epgs:[{key:"name",label:"Name",type:"text"},{key:"pcTag",label:"pcTag",type:"int"},{key:"isolated",label:"Intra-EPG isolation",type:"bool"},
       {key:"preferredGroup",label:"Preferred-group member",type:"bool",optional:true}],
-    bds:[{key:"name",label:"Name",type:"text"},{key:"gateway",label:"Gateway / prefix",type:"text"},{key:"vnid",label:"BD VNID",type:"int"},
+    bds:[{key:"name",label:"Name",type:"text"},{key:"gateway",label:"Gateway / prefix (empty when the BD is L2 only)",type:"text",optional:true},{key:"vnid",label:"BD VNID",type:"int"},
       {key:"unknownUnicast",label:"L2 unknown unicast",type:"enum",options:["proxy","flood"],optional:true},
       {key:"arpFlooding",label:"ARP flooding",type:"bool",optional:true},
       {key:"gipo",label:"GIPo (multicast group)",type:"text",optional:true}],

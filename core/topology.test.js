@@ -144,8 +144,9 @@ for (const tech of PacketWalk.techs()) {
     for (const useCase of tech.useCases.packs) for (const preset of useCase.presets) {
       if (!tech.useCases.available(preset, cfg)) continue;
       const run = tech.trace(cfg, index, tech.useCases.resolveFlow(preset, cfg));
-      // Open leaves: a firewall is drawn open too, but it is not a leaf.
-      const open = Object.entries(run.nodes).filter(([, n]) => n.pipeline && n.type !== "Firewall").map(([id]) => id);
+      // Open leaves only: other devices (e.g. a firewall) may be drawn open too.
+      const leaves = new Set(cfg.leaves.map((l) => l.id));
+      const open = Object.entries(run.nodes).filter(([id, n]) => n.pipeline && leaves.has(id)).map(([id]) => id);
       assert.ok(open.length >= 1 && open.length <= 3, preset.id + ": 1–3 open leaves, got " + open.length);
       for (const s of run.steps) assert.ok(!run.nodes[s.at].compact, preset.id + ": step " + s.id + " is on a compact leaf");
       for (const [a, b] of run.links) assert.ok(run.nodes[a] && run.nodes[b], preset.id + ": link " + a + "-" + b);
