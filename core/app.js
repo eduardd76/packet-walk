@@ -136,8 +136,8 @@ function paintXray(i,animate) {
     const only=states.size===1?[...states][0]:null;
     const wrap=el("div","xr-group");
     const label=only==="added"?"+ "+g.name+" · added on "+at:only==="removed"?"− "+g.name+" · removed on "+at:g.name;
-    const sealed=encAt>=0&&g.rows.some(([,k])=>k>encAt);
-    const bracket=el("div","xr-bracket",label+(sealed?" · encrypted: the transport sees only the outer headers":""));
+    const sealed=encAt>=0&&g.rows.every(([,k])=>k>encAt);
+    const bracket=el("div","xr-bracket",label+(sealed?" · encrypted on the wire":""));
     if (only==="added"||only==="removed") bracket.dataset.state=only;
     const layers=el("div","xr-layers");
     const quiet=narrow&&only==="same"&&g.rows.length>1&&rows.some((r)=>r.state!=="same");
