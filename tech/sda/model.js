@@ -20,7 +20,7 @@ const SdaLab = (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const {ipNumber,parsePrefix,inPrefix,ipString}=Core.net;
   const ORIG="Original packet", FAB="VXLAN-GPO · SD-Access fabric";
-  const edgeStandby=["LISP lookup","VXLAN-GPO","SGACL"], borderStandby=["Map-Server","PETR decap","VRF lookup"];
+  const edgeStandby=["Lookup","GPO","SGACL"], borderStandby=["MS/MR","Decap","VRF"];
   const overlaps=(p,q)=>inPrefix(p,q.network)||inPrefix(q,p.network);
   const hex4=(n)=>"0x"+n.toString(16).padStart(4,"0");
 
@@ -162,6 +162,8 @@ const SdaLab = (() => {
     const arrival=c.inbound?[ipL(c.externalIp,c.dstIp),l4(c.protocol,c.srcPort,c.dstPort)]:[eth(c.src.mac,c.bridged?c.dstEp.mac:c.srcPool.gatewayMac),ipL(c.src.ip,c.dstIp),l4(c.protocol,c.srcPort,c.dstPort)];
     const hop=(a,b)=>({id:"outer-eth",name:"Outer Ethernet",group:FAB,fields:[["src",a+" MAC"],["dst",b+" MAC"]],desc:["src","dst"]});
     const routed=()=>eth(c.dstPool.gatewayMac,c.dstEp.mac);
+    // The SGT is not a header field of the original packet: a description in the slot, shown where the edge holds it.
+    const sgt=(stack,how)=>stack.map((l)=>l.id==="ip"?{...l,fields:[...l.fields,["SGT",c.srcGroup.sgt+" ("+how+")"]],desc:["SGT"]}:l);
     const policyReads={l4:c.decision?.checked?.some((a)=>a.protocol!=="ip")?["ports","type"]:[]};
     return Xray.walk(steps,arrival,(s,stack)=>({
       lookup:()=>c.bridged?{read:{eth:["dst"]}}:c.local?{stack:swap(stack,"eth",routed()),read:{ip:["dst"]}}:{read:{ip:["dst"]}},
@@ -171,11 +173,13 @@ const SdaLab = (() => {
         {id:"outer-ip",name:"Outer IP",group:FAB,fields:[["src",c.srcEdge.rloc],["dst",c.target.rloc]]},
         {id:"outer-udp",name:"UDP",group:FAB,fields:[["src port",entropy(c)],["dst port","4789"]],approx:["src port"]},
         {id:"vxlan",name:"VXLAN-GPO",group:FAB,fields:[["flags","G=1 I=1"],["Group Policy ID",c.srcGroup.sgt+" ("+hex4(c.srcGroup.sgt)+")"],["VNI",String(c.vn.instanceId)]]},
-        ...swap(stack,"eth",{...eth(c.srcPool.gatewayMac,"fixed placeholder MAC, ignored by the egress edge",["dst"]),approx:["dst"]})]}),
+        ...swap(stack,"eth",{...eth(c.srcPool.gatewayMac,"placeholder",["dst"]),approx:["dst"]})]}),
       transit:()=>({stack:swap(stack,"outer-eth",hop(c.inter.name,c.target.name)),read:{"outer-ip":["dst"]}}),
-      decap:()=>({stack:stack.filter((l)=>l.group!==FAB)}),
+      decap:()=>({stack:c.toBorder?stack.filter((l)=>l.group!==FAB):sgt(stack.filter((l)=>l.group!==FAB),"from the GPO header, at decap")}),
       "egress-lookup":()=>({stack:swap(stack,"eth",routed()),read:{ip:["dst"]}}),
-      policy:()=>({read:policyReads}),
+      // The decision used the source SGT: from the decapsulated GPO header, or the edge's own binding for local traffic.
+      policy:()=>({stack:c.local?sgt(stack,"local binding"):stack,read:{...policyReads,ip:["SGT"]}}),
+      deliver:()=>({stack:swap(stack,"ip",ipL(c.src.ip,c.dstIp))}),
       "border-route":()=>c.route?{stack:[eth(c.border.name+" Vlan"+c.handoff.vlan+" MAC",c.fusion.name+" MAC",["src","dst"]),
         {id:"dot1q",name:"802.1Q",group:ORIG,fields:[["VLAN",String(c.handoff.vlan)]]},...stack.filter((l)=>l.id!=="eth")],read:{ip:["dst"]}}:{read:{ip:["dst"]}},
     })[s.id]?.());
@@ -259,18 +263,18 @@ const SdaLab = (() => {
 
     // Traffic from outside the fabric (in through the border) is not modelled in v1.
     if (inbound) {
-      add(border.id,"stop","Not modelled","Inbound from outside is not modelled",
+      add(border.id,"stop","Scope","Inbound from outside is not modelled",
         "Traffic from outside the fabric enters "+border.name+" on the "+fusion.name+" hand-off and would be looked up in LISP there (the border acts as an ITR). The twin models traffic that starts on a fabric edge: pick a fabric host as the source.",
         [fact("Hand-off",fusionPort)]);
       return result({outcome:"unsupported",stopText:"Inbound from outside is not modelled"});
     }
 
     if (flow.source===flow.destination) {
-      inStep("stop","Not a flow","Source and destination are the same host",src.name+" cannot send a packet across the fabric to itself: pick two different hosts.",[fact("Host",src.name)]);
+      inStep("stop","Same","Source and destination are the same host",src.name+" cannot send a packet across the fabric to itself: pick two different hosts.",[fact("Host",src.name)]);
       stopCtx={self:true};
       return result({outcome:"unsupported",stopText:"Source and destination are the same host"});
     }
-    inStep("ingress","Classify","Classify: pool "+srcPool.name+", VN "+vn.name+", SGT "+srcGroup.sgt,
+    inStep("ingress","Ingress","Classify: pool "+srcPool.name+", VN "+vn.name+", SGT "+srcGroup.sgt,
       src.name+" ("+src.ip+", "+src.mac+") sends a packet to "+dstIp+". It arrives untagged on "+srcEdge.name+" "+src.port+", an access port in VLAN "+srcPool.vlan+": pool "+srcPool.name+" ("+srcPool.prefix+") in VN "+vn.name+
       ". A VN is a VRF on the edge and a LISP L3 instance-id ("+vn.instanceId+") in the overlay. "+
       (src.assignedBy==="static"?"Its SGT "+sgtText(srcGroup)+" comes from a static binding on the edge.":"ISE authorized the session (802.1X or MAB) and returned SGT "+sgtText(srcGroup)+", so the edge binds "+src.ip+" to it.")+
@@ -280,7 +284,7 @@ const SdaLab = (() => {
         fact("Assigned by",src.assignedBy==="static"?"Static binding":"ISE (802.1X/MAB)"),fact("Gateway",srcPool.gateway+" · "+srcPool.gatewayMac+" (anycast)")]);
 
     if (l2) {
-      inStep("stop","Not modelled","Same subnet across edges is not modelled",
+      inStep("stop","Scope","Same subnet across edges is not modelled",
         (dstEp?dstEp.name+" is in the same pool ("+srcPool.prefix+") on "+index.edges.get(dstEp.edge).name+".":dstIp+" is in the source's own subnet ("+srcPool.prefix+") and no edge registered it: the host ARPs for it directly.")+" Bridging between edges uses the pool's L2 instance-id "+srcPool.l2InstanceId+
         " (L2 VNI, ARP resolved through the control plane), which the twin does not model. Traffic between different pools, or within one edge, is modelled.",
         [fact("L2 instance-id",srcPool.l2InstanceId)]);
@@ -312,7 +316,7 @@ const SdaLab = (() => {
     };
 
     if (local) {
-      inStep("lookup",bridged?"Bridge":"Local EID",bridged?"Same VLAN: bridge to "+dstEp.name:"Local EID: route to "+dstEp.name,
+      inStep("lookup",bridged?"Bridge":"EID",bridged?"Same VLAN: bridge to "+dstEp.name:"Local EID: route to "+dstEp.name,
         dstIp+" is a local EID: "+srcEdge.name+" registered it itself (it is in this edge's LISP database), on "+dstEp.port+". "+
         (bridged?"Same pool and VLAN, so the edge bridges the frame in VLAN "+srcPool.vlan+".":"The edge routes it in VRF "+vn.name+" from pool "+srcPool.name+" to pool "+dstPool.name+": the inner Ethernet header is rewritten to the "+dstPool.name+" anycast gateway MAC → "+dstEp.name+"'s MAC.")+
         " The packet never enters the overlay: no map-cache, no VXLAN.",
@@ -333,16 +337,16 @@ const SdaLab = (() => {
         negative:"No fabric EID covers "+dstIp+". The map-cache holds the negative entry "+res.prefix+" from an earlier negative Map-Reply, action forward-native: with use-petr the edge encapsulates such traffic to the proxy ETR, "+border.name+" ("+border.rloc+").",
         unregistered:dstIp+" is inside pool "+res.pool?.name+" ("+res.pool?.prefix+"), but no edge registered a host there. The map-cache holds the negative entry "+res.prefix+
           " (the unregistered hole inside the pool, TTL 1 minute) from an earlier negative Map-Reply: forward-native, so with use-petr the edge encapsulates it to "+border.name+" ("+border.rloc+")."}[res.kind];
-      inStep("lookup","LISP lookup","Map-cache: "+(neg?"negative, use PETR":res.prefix),
+      inStep("lookup","Lookup","Map-cache: "+(neg?"negative, use PETR":res.prefix),
         srcEdge.name+" looks up "+dstIp+" in instance-id "+vn.instanceId+" (VRF "+vn.name+"). "+what+" The overlay has no routing protocol carrying host routes: LISP resolves destinations on demand.",
         [fact("Instance-id",vn.instanceId),fact("Destination",dstIp),fact("Map-cache",kindText),fact("Action",neg?"forward-native → use-petr":"encapsulate")]);
     } else {
-      inStep("lookup","LISP lookup","Map-cache miss for "+dstIp,
+      inStep("lookup","Lookup","Map-cache miss for "+dstIp,
         srcEdge.name+" looks up "+dstIp+" in instance-id "+vn.instanceId+" (VRF "+vn.name+"): no positive entry covers it, only 0.0.0.0/0 (static-send-map-request) and a send-map-request entry per fabric pool prefix. "+
         "It sends a Map-Request to the Map-Resolver, "+border.name+" ("+border.rloc+"). The control plane is collocated with the border in this fabric.",
         [fact("Instance-id",vn.instanceId),fact("Destination",dstIp),fact("Map-cache","Miss → send-map-request"),fact("Map-Resolver",border.name+" · "+border.rloc)]);
       if (borderDown) {
-        inStep("stop","No resolver","No answer: "+border.name+" is unavailable",
+        inStep("stop","No MR","No answer: "+border.name+" is unavailable",
           "The Map-Request gets no answer: "+border.name+", the only control-plane node, is down. Nothing can resolve "+dstIp+", and the use-petr path points at the same node, so the packet is dropped. A real fabric runs two control-plane nodes for this reason.",
           [fact("Map-Resolver",border.name+" · down"),fact("Result","No Map-Reply → drop")]);
         stopCtx={cpDown:true};
@@ -353,26 +357,26 @@ const SdaLab = (() => {
         negative:"No registered EID-prefix in instance-id "+vn.instanceId+" covers "+dstIp+", so the answer is a negative Map-Reply for "+res.prefix+": the largest prefix around "+dstIp+" that overlaps no fabric pool or registered prefix. Its action is forward-native, which does not mean drop: an edge with use-petr sends that traffic to the border.",
         unregistered:dstIp+" is inside pool "+res.pool?.name+" ("+res.pool?.prefix+"), a configured EID-prefix, but no edge registered it. The answer is a negative Map-Reply for the unregistered hole "+res.prefix+
           " with a TTL of 1 minute, so a host that appears later is found quickly. Its action is forward-native: an edge with use-petr sends that traffic to the border."}[res.kind];
-      add(border.id,"map-request","Map-Request","Map-Server: "+(neg?"no registration":res.prefix),
+      add(border.id,"map-request","Request","Map-Server: "+(neg?"no registration":res.prefix),
         "The Map-Request (LISP control, UDP 4342) reaches the Map-Server/Map-Resolver on "+border.name+". "+answer+" The Map-Server function never forwards data; this node forwards data only in its border/PETR role.",
         [fact("Request","EID "+dstIp+" · instance-id "+vn.instanceId),fact("From",srcEdge.name+" · ITR "+srcEdge.rloc),
           fact("Registration",res.kind==="eid"?dstIp+"/32 → "+target.rloc+" ("+target.name+") · proxy-reply":res.kind==="internal"?res.prefix+" → "+border.rloc+" (internal border)":"None covers "+dstIp),
           fact("Answer",neg?"Negative Map-Reply "+res.prefix+" · forward-native"+(unregistered?" · TTL 1 min":""):"Map-Reply "+res.prefix+" → "+res.rloc)],{hop:true});
-      inStep("map-reply","Map-Reply","Map-Reply: "+resultLabel,
+      inStep("map-reply","Reply","Map-Reply: "+resultLabel,
         srcEdge.name+" installs "+(neg?"the negative entry "+res.prefix+" (forward-native, so use-petr: encapsulate to "+border.rloc+")":res.prefix+" → RLOC "+res.rloc)+" in its map-cache. "+
         "While the request was out, the packet that caused the miss was not held: on a real edge it is sent to the proxy ETR (with use-petr) or dropped. The twin walks it after the reply, as the next packets of the flow go.",
         [fact("Map-cache",kindText),fact("TTL",res.kind==="negative"?"15 min (negative reply, typical)":unregistered?"1 min (unregistered space inside a pool)":"24 h (default)"),
           fact("First packet","Real edge: to the PETR (use-petr) or dropped while resolving")],{hop:true,badge:{text:resultLabel,tone:neg?"rewrite":"permit"}});
     }
     if (toBorder&&borderDown) {
-      inStep("stop","PETR down","Dropped: "+border.name+" is unavailable",
+      inStep("stop","No PETR","Dropped: "+border.name+" is unavailable",
         "The map-cache sends this traffic to "+border.name+" ("+border.rloc+"), but its Loopback0 has left the IS-IS underlay: there is no route to that RLOC, so the edge cannot encapsulate and drops the packet. A real fabric runs two borders for this reason.",
         [fact("RLOC",border.rloc+" · not in IS-IS"),fact("Result","No underlay route → drop")]);
       stopCtx={petrDown:true};
       return result({outcome:"unreachable",stopText:border.name+" is unavailable"});
     }
     if (!inter) {
-      inStep("stop","No underlay","Unreachable: no IS-IS path to "+target.name,
+      inStep("stop","No path","Unreachable: no IS-IS path to "+target.name,
         "No intermediate node that is up links "+srcEdge.name+" and "+target.name+", so the underlay has no route to RLOC "+target.rloc+".",
         [fact("RLOC",target.rloc),fact("Result","No underlay path → drop")]);
       stopCtx={noUnderlay:true};
@@ -380,19 +384,19 @@ const SdaLab = (() => {
     }
 
     // ---- VXLAN-GPO across the IS-IS underlay ----
-    inStep("encap","VXLAN-GPO","Encapsulate to RLOC "+target.rloc,
+    inStep("encap","GPO","Encapsulate to RLOC "+target.rloc,
       srcEdge.name+" encapsulates the packet in VXLAN-GPO: outer IP "+srcEdge.rloc+" → "+target.rloc+" (Loopback0 RLOCs), UDP destination port 4789, VXLAN flags G=1 and I=1, VNI "+vn.instanceId+
       " (the instance-id of VN "+vn.name+") and Group Policy ID "+srcGroup.sgt+": the source SGT travels in the header, the destination's does not. "+
       "The edge has routed the packet (TTL decremented): the inner Ethernet header now carries its SVI MAC ("+srcPool.gatewayMac+") as source and a fixed placeholder destination that the egress edge ignores. "+
       "The underlay route to "+target.rloc+"/32 is IS-IS, "+(ecmp.length>1?"equal cost through "+ecmp.map((i)=>i.name).join(" and ")+"; the twin shows "+inter.name+".":"through "+inter.name+"."),
       [fact("Outer IP",srcEdge.rloc+" → "+target.rloc),fact("UDP","dst 4789 · src from a hash of the inner flow"),fact("VNI",vn.instanceId+" (L3 instance-id)"),
         fact("Group Policy ID",srcGroup.sgt+" ("+srcGroup.name+")"),fact("Underlay",ecmp.map((i)=>i.name).join(", ")+(ecmp.length>1?" (ECMP)":""))]);
-    add(inter.id,"transit","Underlay","Route on the outer header via "+inter.name,
+    add(inter.id,"transit","IS-IS","Route on the outer header via "+inter.name,
       inter.name+" is an intermediate node: a plain IP router in the IS-IS underlay. It forwards on the outer destination "+target.rloc+" and never looks inside: no LISP, no VNs, no SGTs.",
       [fact("Outer",srcEdge.rloc+" → "+target.rloc+" · UDP 4789"),fact("Routing","IS-IS")]);
 
     if (toBorder) {
-      add(border.id,"decap","PETR decap","Decapsulate VNI "+vn.instanceId+" into VRF "+vn.name,
+      add(border.id,"decap","Decap","Decapsulate VNI "+vn.instanceId+" into VRF "+vn.name,
         border.name+" owns RLOC "+border.rloc+". As "+(res.kind==="internal"?"the internal border for "+res.prefix:"the proxy ETR (PETR)")+" it strips VXLAN-GPO, and VNI "+vn.instanceId+" selects VRF "+vn.name+". "+
         "The Group Policy ID "+srcGroup.sgt+" is dropped with the header: a plain VRF-lite hand-off carries no SGT.",
         [fact("Decap",srcEdge.rloc+" → "+border.rloc),fact("VNI → VRF",vn.instanceId+" → "+vn.name),fact("SGT after hand-off","Not carried (VRF-lite)")]);
@@ -403,23 +407,23 @@ const SdaLab = (() => {
           [fact("Pool",res.pool.name+" · "+res.pool.prefix),fact("Result","No registration → drop on the border")]);
         return result({outcome:"unreachable",stopText:"No host at "+dstIp});
       }
-      add(border.id,"border-route","VRF lookup",route?"Route: "+route.prefix+" via "+fusion.name:"No route in VRF "+vn.name,
+      add(border.id,"border-route","VRF",route?"Route: "+route.prefix+" via "+fusion.name:"No route in VRF "+vn.name,
         "Lookup of "+dstIp+" in VRF "+vn.name+" on "+border.name+". "+(route?"The best match is "+route.prefix+", learned over eBGP from "+fusion.name+" on the VLAN "+handoff.vlan+" hand-off ("+border.handoff.interface+"): the packet leaves tagged 802.1Q "+handoff.vlan+".":
           "No route covers it: "+fusion.name+" advertises only "+(cfg.fusion.routes.filter((r)=>r.vn===vn.id).map((r)=>r.prefix).join(", ")||"nothing")+" into VRF "+vn.name+". Each VN is its own routing table end to end; without a route (or route leaking on the fusion device) traffic cannot leave or cross VNs."),
         [fact("VRF",vn.name),fact("Destination",dstIp),fact("Route",route?route.prefix+" · eBGP from "+fusion.name:"None"),fact("Hand-off",route?border.handoff.interface+" · VLAN "+handoff.vlan:"—")]);
       if (!route) {
-        add(border.id,"stop","No route","Dropped: no route in VN "+vn.name,
+        add(border.id,"stop","Drop","Dropped: no route in VN "+vn.name,
           border.name+" drops the packet: VRF "+vn.name+" has no route for "+dstIp+". That is VN isolation: "+vn.name+" reaches only what "+fusion.name+" advertises into it.",
           [fact("VN",vnText),fact("Result","No route → drop")]);
         return result({outcome:"unreachable",stopText:"No route in VN "+vn.name});
       }
       if (crossVn) {
-        add(border.id,"stop","Not modelled","Leaves VN "+vn.name+" toward "+fusion.name,
+        add(border.id,"stop","Scope","Leaves VN "+vn.name+" toward "+fusion.name,
           dstEp.name+" is in VN "+index.vns.get(dstPool.vn).name+", not "+vn.name+". "+border.name+" sends the packet to "+fusion.name+" in VRF "+vn.name+"; reaching another VN takes route leaking (or a firewall) on the fusion device, which the twin does not model.",
           [fact("Destination VN",index.vns.get(dstPool.vn).name),fact("Result","Hand-off in VRF "+vn.name+" · fusion leaking not modelled")]);
         return result({outcome:"unsupported",stopText:"Crossing VNs needs the fusion device (not modelled)",host:fusion.name});
       }
-      add(border.id,"deliver","Hand-off","Hand off to "+fusion.name,
+      add(border.id,"deliver","Handoff","Hand off to "+fusion.name,
         border.name+" sends the packet out of "+border.handoff.interface+" in VLAN "+handoff.vlan+" (VRF "+vn.name+") to "+fusion.name+(outside&&!dstEp?", toward "+dstIp+".":"."),
         [fact("Interface",fusionPort),fact("Next hop",fusion.name+" (eBGP, VRF "+vn.name+")")]);
       return result({host:fusion.name,deliverText:"Handed off to "+fusion.name+" toward "+dstIp});
@@ -429,7 +433,7 @@ const SdaLab = (() => {
     add(dstEdge.id,"decap","Decap","Decapsulate: VNI "+vn.instanceId+", SGT "+srcGroup.sgt,
       dstEdge.name+" owns RLOC "+dstEdge.rloc+" and strips VXLAN-GPO. VNI "+vn.instanceId+" selects VRF "+vn.name+", and the Group Policy ID "+srcGroup.sgt+" is kept as the packet's source SGT for the policy check.",
       [fact("Decap",srcEdge.rloc+" → "+dstEdge.rloc),fact("VNI → VRF",vn.instanceId+" → "+vn.name),fact("Source SGT",sgtText(srcGroup)+" (from the header)")]);
-    add(dstEdge.id,"egress-lookup","Local EID","Local EID: "+dstEp.name+" on "+dstEp.port,
+    add(dstEdge.id,"egress-lookup","EID","Local EID: "+dstEp.name+" on "+dstEp.port,
       dstIp+" is a local host of "+dstEdge.name+" (device tracking: "+dstEp.mac+" on "+dstEp.port+", VLAN "+dstPool.vlan+"). The edge routes it into pool "+dstPool.name+": the inner Ethernet header becomes the "+dstPool.name+" anycast gateway MAC → "+dstEp.name+"'s MAC.",
       [fact("Destination",dstIp+" · local EID"),fact("Interface",port(dstEp)),fact("Pool",dstPool.name+" · "+dstPool.prefix)]);
     if (!enforce(dstEdge.id,dstEdge.name)) return result({outcome:"deny"});
