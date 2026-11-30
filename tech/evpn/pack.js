@@ -44,8 +44,9 @@
         ...(cfg.vpcPairs??[]).flatMap((p)=>p.leaves.map((id)=>[id,(cfg.leaves.find((l)=>l.id===id)?.name??id)+" (vPC member)"]))]},
       options:[{key:"learned",label:"Destination learned (EVPN route received)",default:true,
         title:"When off, no leaf has advertised the destination yet: bridged traffic is flooded as unknown unicast, and routed traffic triggers a glean ARP."}],
-      flowFacts:(run)=>[...[["Source",run.source],["Destination",run.destination]].map(([k,e])=>[k,e.ip+(e.id==="ext"?" · outside":" · VNI "+e.vni.vni)]),
-        run.traffic==="arp"?["Packet","ARP request · who has "+run.arpTarget+"?"]:["Protocol",run.protocol+" "+run.srcPort+" → "+run.dstPort]],
+      // Context the headers do not carry (addresses and ports are in the packet x-ray).
+      flowFacts:(run)=>[...[["Source",run.source],["Destination",run.destination]].map(([k,e])=>[k,e.name+(e.id==="ext"?" · outside":" · VNI "+e.vni.vni)]),
+        ...(run.traffic==="arp"?[["Packet","ARP request · who has "+run.arpTarget+"?"]]:[])],
       choices:(of,cfg)=>(cfg[of]??[]).map(({id,name})=>[id,name]),
       mapperIntro:"Replace the sample values with your own: host names, addresses, VLANs, VNIs, VTEP addresses and router MACs. "+
         "Only the objects this use case uses are listed. Their IDs stay the same, so the traces keep working.",

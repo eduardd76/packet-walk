@@ -28,8 +28,8 @@
       // A transport (every TLOC of that color is down) or a whole edge.
       failable:{label:"Unavailable transport or edge",choices:(cfg)=>[...cfg.transports.map(({id,name,color})=>[id,name+" ("+color+")"]),
         ...cfg.edges.map(({id,name})=>[id,name+" (edge)"])]},
-      flowFacts:(run)=>[["Source",run.source.ip+" · VPN "+run.vpn],["Destination",run.destination.ip],
-        ["Protocol",run.protocol+(run.protocol==="ICMP"?"":" "+run.srcPort+" → "+run.dstPort)]],
+      // Context the headers do not carry (addresses and ports are in the packet x-ray).
+      flowFacts:(run)=>[["Source",run.source.name+" · VPN "+run.vpn],["Destination",run.host]],
       choices:(of,cfg)=>(cfg[of]??[]).map(({id,name})=>[id,name??id]),
       mapperIntro:"Replace the sample values with your own: host addresses, service-side prefixes, VPN numbers, system IPs and TLOC addresses. "+
         "Only the objects this use case uses are listed. Their IDs stay the same, so the traces keep working.",

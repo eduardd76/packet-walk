@@ -320,3 +320,57 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 .tech-tabs a:active{transform:scale(.97)}
 .tech-picker select{display:none}
 @media(max-width:900px){.tech-tabs{display:none}.tech-picker select{display:block;color:var(--tech);border-color:var(--tech-line);background:#120f22;font-weight:600}}
+/* ---- Packet x-ray: the header stack at the current step. Wide: docked inside the bottom of the diagram. Narrow: a strip under it. ---- */
+:root{--xr-add:var(--mint);--xr-chg:var(--warn);--xr-rem:#ff9b92;--xr-seg:#0d1a1e;--xr-line:#2a3b41}
+.viewtop .view-id{display:flex;align-items:center;gap:0}.viewtop .orbit-hint{margin-left:12px;color:var(--muted);letter-spacing:.04em;text-transform:none}
+.xray{position:absolute;left:12px;right:12px;bottom:12px;z-index:2;display:flex;flex-direction:column;gap:7px;padding:9px 12px 11px;border:1px solid #2b4148;border-radius:10px;
+  background:rgba(8,18,22,.84);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);font:11px/1.45 var(--mono);color:var(--ink);font-variant-numeric:tabular-nums}
+.xray[hidden]{display:none}
+@media(min-width:1100px){.viewport:has(>.xray:not([hidden])){min-height:560px}}
+.xr-head{display:flex;align-items:center;gap:8px;font-size:10px;letter-spacing:.09em;color:var(--sub)}
+.xr-cap{flex:none;width:12px;height:9px;border-radius:2px;background:#ff1a3c;box-shadow:0 0 10px #ff1a3caa;outline:1px solid #ffffffd9;outline-offset:-1px}
+.xr-groups{display:flex;gap:12px;align-items:stretch;overflow-x:auto;scrollbar-width:thin;padding-bottom:1px}
+.xr-group{display:flex;flex-direction:column;gap:5px;min-width:max-content}.xr-group:last-child{margin-left:auto}
+.xr-bracket{font-size:9.5px;letter-spacing:.06em;color:var(--sub);border-top:1px solid var(--line);padding-top:3px;white-space:nowrap}
+.xr-bracket[data-state=added]{color:var(--xr-add);border-top-color:#3f8f76}.xr-bracket[data-state=removed]{color:var(--xr-rem);border-top:1px dashed #a3605a}
+.xr-layers{display:flex;gap:5px}
+.xr-layer{position:relative;padding:5px 9px 6px;border:1px solid var(--xr-line);border-radius:6px;background:var(--xr-seg);min-width:max-content}
+.xr-layer[data-state=added]{border-color:#3f8f76;background:#0f2620;box-shadow:inset 2px 0 0 var(--xr-add)}
+.xr-layer[data-state=changed]{box-shadow:inset 2px 0 0 var(--xr-chg)}
+.xr-layer[data-state=removed]{border-style:dashed;border-color:#7a4a45;opacity:.5}.xr-layer[data-state=removed] .xr-now{text-decoration:line-through}
+.xr-layer[data-sealed]{background-image:repeating-linear-gradient(135deg,#b5a8fb14 0 4px,transparent 4px 8px)}
+.xr-name{display:flex;align-items:center;gap:5px;margin-bottom:3px;font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--sub)}
+.xr-glyph{font-weight:700}.xr-layer[data-state=added] .xr-glyph,.xr-layer[data-state=added] .xr-tag{color:var(--xr-add)}
+.xr-layer[data-state=changed] .xr-glyph,.xr-layer[data-state=changed] .xr-tag{color:var(--xr-chg)}.xr-layer[data-state=removed] .xr-glyph,.xr-layer[data-state=removed] .xr-tag{color:var(--xr-rem)}
+.xr-tag{font-size:8.5px;letter-spacing:.06em;padding:0 4px;border:1px solid currentColor;border-radius:3px}
+.xr-lock{font-size:10px;letter-spacing:0}
+.xr-field{display:flex;gap:7px;white-space:nowrap}.xr-key{color:var(--muted);min-width:3.2em}
+.xr-layer[data-state=same] .xr-field:not([data-read]):not([data-state=changed]) .xr-now{color:#a9bfbf}
+.xr-field[data-read] .xr-now{text-decoration:underline 1.5px var(--xr-add);text-underline-offset:3px}.xr-read{color:var(--xr-add);margin-right:4px}
+.xr-field[data-desc] .xr-now{font:italic 11px system-ui,-apple-system,sans-serif;color:#c3d3d1}
+.xr-field[data-state=changed] .xr-now,.xr-layer:not([data-state=added]) .xr-field[data-state=added] .xr-now{color:var(--xr-chg)}.xr-layer[data-state=added] .xr-now{color:var(--ink)}.xr-old{color:var(--muted)}.xr-arrow{color:var(--muted)}
+.xr-approx{margin-left:3px;color:var(--warn);cursor:help}
+.xr-drop{align-self:flex-start;padding:2px 8px;border:1px solid var(--xr-rem);border-radius:6px;color:var(--xr-rem);font-size:10.5px}
+.xr-fold summary{cursor:pointer;color:var(--sub);font-size:10.5px;padding:3px 0}.xr-fold[open] summary{margin-bottom:4px}
+/* Motion: only when the walk moves forward by one step; transform and opacity only, under 300 ms. */
+@keyframes xr-in{from{opacity:0;transform:translateX(-6px)}}@keyframes xr-rise{from{opacity:0;transform:translateY(3px)}}@keyframes xr-ghost{from{opacity:1}}
+.xray[data-animate=true] .xr-layer[data-state=added]{animation:xr-in .2s var(--ease-out) both;animation-delay:var(--xr-delay,0ms)}
+.xray[data-animate=true] .xr-field[data-state=changed] .xr-now{display:inline-block;animation:xr-rise .18s var(--ease-out) both}
+.xray[data-animate=true] .xr-layer[data-state=removed]{animation:xr-ghost .14s var(--ease-out) both}
+@media(prefers-reduced-motion:reduce){.xray *{animation:none!important}}
+/* Narrow: a vertical strip under the diagram, outermost layer on top (Wireshark order). */
+@media(max-width:1099px){
+  .xray{position:static;margin-top:8px;background:var(--surface);border-color:var(--line);-webkit-backdrop-filter:none;backdrop-filter:none}
+  .xr-groups{flex-direction:column;gap:8px;overflow:visible}.xr-group{min-width:0}.xr-group:last-child{margin-left:0}
+  .xr-layers{flex-direction:column}.xr-layer{min-width:0}.xr-bracket{white-space:normal}
+  .xr-field{white-space:normal;flex-wrap:wrap;column-gap:7px}.xr-val{overflow-wrap:anywhere;min-width:0}
+}
+/* Timeline: header depth per step and what the step did (+ added, − removed, Δ changed). */
+.stages button{display:flex;flex-direction:column;gap:3px}
+.st-depth{display:flex;align-items:flex-end;gap:4px;height:20px}
+.st-depth::before{content:"";width:12px;height:calc(var(--d,0)*3px);max-height:20px;border-radius:2px 2px 0 0;background:#2c4d46}
+.stages button[aria-current=step] .st-depth::before{background:var(--mint)}.stages button.done .st-depth::before{background:#3d7466}
+.st-depth[data-marks]::after{content:attr(data-marks);font:10px var(--mono);color:var(--sub);letter-spacing:.04em}
+@media(max-width:900px){.viewtop .orbit-hint{display:none}}
+.xr-layers:has(>.xr-fold){display:block}.xr-fold>.xr-layer+.xr-layer{margin-top:5px}
+.xray .xr-fold{margin:0;padding:0;border:0;background:none}

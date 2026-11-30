@@ -47,8 +47,9 @@
         title:"When off, the ingress leaf has not learned the remote destination yet: the packet goes through the spine proxy and the egress leaf applies policy."}],
       checkFlow:(flow)=>flow.traffic==="arp"&&(flow.source==="ext"||flow.destination==="ext")?
         "ARP stays inside one subnet. Choose IP unicast for traffic through an L3Out.":"",
-      flowFacts:(run)=>[["Source",run.source.ip+" · "+run.source.epg.name],["Destination",run.destination.ip+" · "+run.destination.epg.name],
-        run.traffic==="arp"?["Packet","ARP request · who has "+run.arpTarget+"?"]:["Protocol",run.protocol+" "+run.srcPort+" → "+run.dstPort]],
+      // Context the headers do not carry (addresses and ports are in the packet x-ray).
+      flowFacts:(run)=>[["Source",run.source.name+" · EPG "+run.source.epg.name],["Destination",run.destination.name+" · EPG "+run.destination.epg.name],
+        ["VRF",(run.source.vrf??run.destination.vrf)?.name??"—"],...(run.traffic==="arp"?[["Packet","ARP request · who has "+run.arpTarget+"?"]]:[])],
       // Choices for mapping-form fields of type "ref".
       choices:(of,cfg)=>(cfg[of]??[]).map(({id,name})=>[id,name]),
       mapperIntro:"Replace the sample values with your own: names, addresses, VLANs, VNIDs, pcTags and contract ports. "+

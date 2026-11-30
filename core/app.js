@@ -81,6 +81,103 @@ function paintInspector() {
   });
 }
 
+// ---- Packet x-ray: the header stack at the committed step, docked in the diagram (wide) or under it (narrow) ----
+// Index -1 is the packet as it arrives. While playing, a step's stack lands when the dot reaches its block.
+const xrayWide=matchMedia("(min-width:1100px)");
+let xrayShown=null, xrayRun=-1;
+const el=(tag,cls,text)=>{ const e=document.createElement(tag); if (cls) e.className=cls; if (text!==undefined) e.textContent=text; return e; };
+const stackAt=(i)=>i<0?run.packet:run.steps[i]?.packet;
+const glyph={added:"+",removed:"−",changed:"Δ",same:""};
+function xrayLayer(row,sealed,fold) {
+  const seg=el("div","xr-layer");
+  seg.dataset.state=row.state;
+  if (row.enc&&row.state!=="removed") seg.dataset.enc="true";
+  if (sealed) seg.dataset.sealed="true";
+  const head=el("div","xr-name");
+  if (glyph[row.state]) head.append(el("span","xr-glyph",glyph[row.state]));
+  head.append(el("span","",row.name));
+  if (row.enc&&row.state!=="removed") head.append(el("span","xr-lock","🔒"));
+  if (row.state!=="same") head.append(el("span","xr-tag",row.state));
+  seg.append(head);
+  for (const f of row.fields) {
+    const line=el("div","xr-field");
+    line.dataset.state=f.state;
+    if (f.read) line.dataset.read="true";
+    if (f.desc) line.dataset.desc="true";
+    line.append(el("span","xr-key",f.key));
+    const val=el("span","xr-val");
+    if (f.old!==undefined) val.append(el("s","xr-old",f.old),el("span","xr-arrow"," → "));
+    val.append(el("span","xr-now",f.value));
+    if (f.approx) { const a=el("span","xr-approx","≈"); a.title="Illustrative value"; val.append(a); }
+    if (f.read) { const r=el("span","xr-read","◉"); r.title="Read by this step"; val.prepend(r); }
+    line.append(val);
+    seg.append(line);
+  }
+  if (fold) seg.dataset.fold="true";
+  return seg;
+}
+function paintXray(i,animate) {
+  const box=$("xray"), stack=stackAt(i);
+  box.hidden=!stack;
+  if (!stack) { scene.inset(0); return; }
+  const rows=PacketXray.diff(i<0?undefined:stackAt(i-1),stack);
+  const active=run.steps[i], at=active?run.nodes[active.at].label:run.nodes.web.label;
+  box.dataset.animate=String(animate);
+  // Everything inside an encrypting layer is sealed on the wire.
+  const encAt=rows.findIndex((r)=>r.enc&&r.state!=="removed");
+  const groups=[];
+  rows.forEach((row,k)=>{
+    const last=groups.at(-1);
+    if (last?.name===row.group) last.rows.push([row,k]); else groups.push({name:row.group,rows:[[row,k]]});
+  });
+  const narrow=!xrayWide.matches;
+  const parts=groups.map((g)=>{
+    const states=new Set(g.rows.map(([r])=>r.state));
+    const only=states.size===1?[...states][0]:null;
+    const wrap=el("div","xr-group");
+    const label=only==="added"?"+ "+g.name+" · added on "+at:only==="removed"?"− "+g.name+" · removed on "+at:g.name;
+    const sealed=encAt>=0&&g.rows.some(([,k])=>k>encAt);
+    const bracket=el("div","xr-bracket",label+(sealed?" · encrypted: the transport sees only the outer headers":""));
+    if (only==="added"||only==="removed") bracket.dataset.state=only;
+    const layers=el("div","xr-layers");
+    const quiet=narrow&&only==="same"&&g.rows.length>1&&rows.some((r)=>r.state!=="same");
+    const segs=g.rows.map(([r,k])=>xrayLayer(r,encAt>=0&&k>encAt));
+    if (quiet) {
+      const fold=el("details","xr-fold"), sum=el("summary","",g.rows.length+" inner layers unchanged");
+      fold.append(sum,...segs);
+      layers.append(fold);
+    } else layers.append(...segs);
+    wrap.append(bracket,layers);
+    return wrap;
+  });
+  const head=el("div","xr-head");
+  head.append(el("span","xr-cap"),el("span","xr-title",i<0?"PACKET · as sent by "+at:"PACKET · after "+(active.label??active.id)+" on "+at));
+  const out=[head,el("div","xr-groups")];
+  out[1].append(...parts);
+  const dropped=active&&i===run.steps.length-1&&(active.id==="stop"||run.outcome==="deny"&&active.id==="policy");
+  if (dropped) out.push(el("div","xr-drop","✕ dropped on "+at));
+  box.replaceChildren(...out);
+  // Headers are added inside out (the real encapsulation order): the innermost new layer appears first.
+  [...box.querySelectorAll(".xr-layer[data-state=added]")].reverse().forEach((seg,k)=>seg.style.setProperty("--xr-delay",k*40+"ms"));
+  $("xray-live").textContent=PacketXray.summary(rows);
+  placeXray();
+}
+function placeXray() {
+  const box=$("xray"), view=$("scene").closest(".viewport");
+  if (xrayWide.matches) { if (box.parentElement!==view) view.append(box); }
+  else if (box.previousElementSibling!==view) view.after(box);
+  scene.inset(xrayWide.matches&&!box.hidden?box.offsetHeight+10:0);
+}
+function syncXray() {
+  if (!run) return;
+  const target=!playing||reducedMotion.matches?step:phase>=.6?step:step-1;
+  if (target===xrayShown&&run.revision===xrayRun) return;
+  const animate=run.revision===xrayRun&&xrayShown!==null&&target===xrayShown+1&&!reducedMotion.matches;
+  xrayShown=target; xrayRun=run.revision;
+  paintXray(target,animate);
+}
+xrayWide.addEventListener("change",()=>{ xrayShown=null; syncXray(); });
+
 function jump(value) {
   step=Math.max(0,Math.min(run.steps.length-1,value));
   phase=0;
@@ -114,7 +211,15 @@ function selectFlow(flow, example=null) {
     const button=document.createElement("button");
     button.type="button";
     button.dataset.step=i;
-    button.textContent=stage.label;
+    button.append(el("span","st-label",stage.label));
+    // Header depth at this step, and what the step does to the packet: the encap/decap profile of the walk.
+    const rows=PacketXray.diff(i?run.steps[i-1].packet:run.packet,stage.packet??[]);
+    const marks=["added","removed","changed"].filter((st)=>rows.some((r)=>r.state===st)).map((st)=>glyph[st]).join("");
+    const depth=el("span","st-depth");
+    depth.style.setProperty("--d",String(PacketXray.depth(stage.packet)));
+    depth.setAttribute("aria-hidden","true");
+    if (marks) depth.dataset.marks=marks;
+    button.append(depth);
     button.title=run.nodes[stage.at].label+" · "+stage.title;
     button.setAttribute("aria-label",button.title);
     button.addEventListener("click",()=>jump(i));
@@ -669,6 +774,7 @@ function draw(now) {
     }
   }
   lastTime=now;
+  syncXray();
   scene.draw(run,step,reducedMotion.matches||(!playing&&phase===0)?.65:phase);
 }
 
