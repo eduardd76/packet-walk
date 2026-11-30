@@ -7,20 +7,27 @@ const TwinConfig = (() => {
     leaves:[{id:"l101",name:"Leaf 101",tep:"192.0.2.101"},{id:"l102",name:"Leaf 102",tep:"192.0.2.102"}],
     spines:[{id:"s201",name:"Spine 201"},{id:"s202",name:"Spine 202"}],
     links,
-    vrfs:[{id:"prod",name:"Prod",vnid:2600010,pcTag:49153,enforced:true,preferredGroup:true}],
-    apps:[{id:"store",name:"Storefront"},{id:"orders",name:"Orders API"},{id:"reports",name:"Reporting"},{id:"billing",name:"Legacy Billing"}],
+    vrfs:[{id:"prod",name:"Prod",vnid:2600010,pcTag:49153,enforced:true,preferredGroup:true},
+      // Network-centric zones: L2-only BDs whose gateway is a firewall; the VRF is unenforced, as usual for this design.
+      {id:"zones",name:"Zones",vnid:2600020,pcTag:49154,enforced:false}],
+    apps:[{id:"store",name:"Storefront"},{id:"orders",name:"Orders API"},{id:"reports",name:"Reporting"},{id:"billing",name:"Legacy Billing"},{id:"campus",name:"Campus Zones"}],
     bds:[
       {id:"web",name:"BD-Web",vrf:"prod",vnid:1600110,gateway:"198.51.100.1/24",unknownUnicast:"proxy",arpFlooding:false,gipo:"225.0.0.16"},
       {id:"api",name:"BD-API",vrf:"prod",vnid:1600120,gateway:"203.0.113.1/25",unknownUnicast:"proxy",arpFlooding:false,gipo:"225.0.0.32"},
       {id:"data",name:"BD-Reports",vrf:"prod",vnid:1600130,gateway:"203.0.113.129/25",unknownUnicast:"proxy",arpFlooding:false,gipo:"225.0.0.48"},
-      {id:"legacy",name:"BD-Legacy",vrf:"prod",vnid:1600140,gateway:"198.18.10.1/24",unknownUnicast:"flood",arpFlooding:true,gipo:"225.0.0.64"}
+      {id:"legacy",name:"BD-Legacy",vrf:"prod",vnid:1600140,gateway:"198.18.10.1/24",unknownUnicast:"flood",arpFlooding:true,gipo:"225.0.0.64"},
+      // L2 only (unicast routing off): no gateway in ACI, the subnet's gateway is the firewall interface.
+      {id:"zone-a",name:"BD-Zone-A",vrf:"zones",vnid:1600301,unicastRouting:false,unknownUnicast:"flood",arpFlooding:true,gipo:"225.0.1.1"},
+      {id:"zone-b",name:"BD-Zone-B",vrf:"zones",vnid:1600302,unicastRouting:false,unknownUnicast:"flood",arpFlooding:true,gipo:"225.0.1.2"}
     ],
     epgs:[
       {id:"web",name:"Web",app:"store",bd:"web",pcTag:16385,isolated:false},
       {id:"api",name:"API",app:"orders",bd:"api",pcTag:16386,isolated:false},
       {id:"reports",name:"Reports",app:"reports",bd:"data",pcTag:16387,isolated:false},
       {id:"web-admin",name:"Web-Admin",app:"store",bd:"web",pcTag:16388,isolated:false,preferredGroup:true},
-      {id:"billing",name:"Billing",app:"billing",bd:"legacy",pcTag:16389,isolated:false,preferredGroup:true}
+      {id:"billing",name:"Billing",app:"billing",bd:"legacy",pcTag:16389,isolated:false,preferredGroup:true},
+      {id:"zone-a",name:"Zone-A",app:"campus",bd:"zone-a",pcTag:16401,isolated:false},
+      {id:"zone-b",name:"Zone-B",app:"campus",bd:"zone-b",pcTag:16402,isolated:false}
     ],
     endpoints:[
       {id:"web01",name:"Web-01",epg:"web",leaf:"l101",ip:"198.51.100.10",mac:"0200.0000.0010",port:"Eth1/10",vlan:110},
@@ -31,7 +38,11 @@ const TwinConfig = (() => {
       {id:"adm01",name:"Admin-01",epg:"web-admin",leaf:"l101",ip:"198.51.100.40",mac:"0200.0000.0040",port:"Eth1/40",vlan:140},
       {id:"bil01",name:"Billing-01",epg:"billing",leaf:"l101",ip:"198.18.10.40",mac:"0200.0000.0050",port:"Eth1/50",vlan:150},
       {id:"bil02",name:"Billing-02",epg:"billing",leaf:"l102",ip:"198.18.10.41",mac:"0200.0000.0051",port:"Eth1/51",vlan:150},
-      {id:"bil03",name:"Billing-03",epg:"billing",leaf:"l101",ip:"198.18.10.42",mac:"0200.0000.0052",port:"Eth1/52",vlan:150}
+      {id:"bil03",name:"Billing-03",epg:"billing",leaf:"l101",ip:"198.18.10.42",mac:"0200.0000.0052",port:"Eth1/52",vlan:150},
+      {id:"za1",name:"ZoneA-01",epg:"zone-a",leaf:"l101",ip:"10.30.1.11",mac:"0200.0000.0a11",port:"Eth1/60",vlan:301},
+      {id:"za2",name:"ZoneA-02",epg:"zone-a",leaf:"l101",ip:"10.30.1.12",mac:"0200.0000.0a12",port:"Eth1/61",vlan:301},
+      {id:"zb1",name:"ZoneB-01",epg:"zone-b",leaf:"l101",ip:"10.30.2.11",mac:"0200.0000.0b11",port:"Eth1/62",vlan:302},
+      {id:"zb2",name:"ZoneB-02",epg:"zone-b",leaf:"l102",ip:"10.30.2.12",mac:"0200.0000.0b12",port:"Eth1/62",vlan:302}
     ],
     contracts:[
       {id:"web-orders",name:"Web-to-Orders",consumer:"web",provider:"api",protocol:"TCP",ports:[8443]},
@@ -48,6 +59,27 @@ const TwinConfig = (() => {
     externalEpgs:[
       {id:"internet",name:"Internet",l3out:"wan",pcTag:16390,subnets:["0.0.0.0/0"]},
       {id:"partner",name:"Partner",l3out:"wan",pcTag:16391,subnets:["198.19.20.0/24"]}
+    ],
+    // Stateful firewalls. Rules: first match by seq, then the implicit interzone deny. mac: the physical port's MAC,
+    // shared by its sub-interfaces. An interface is a zone gateway (epg/vlan on a leaf port), the L3Out peer, or
+    // outside the fabric (pat: interface PAT for traffic leaving through it).
+    firewalls:[
+      {id:"fw-int",name:"FW-Int",mac:"0050.56aa.0001",
+        interfaces:[
+          {id:"in-a",zone:"zone-a",epg:"zone-a",leaf:"l102",port:"Eth1/30",vlan:301,ip:"10.30.1.1/24"},
+          {id:"in-b",zone:"zone-b",epg:"zone-b",leaf:"l102",port:"Eth1/30",vlan:302,ip:"10.30.2.1/24"}],
+        rules:[
+          {seq:10,name:"a-to-b-https",from:"zone-a",to:"zone-b",src:"10.30.1.0/24",dst:"10.30.2.0/24",protocol:"TCP",ports:[443],action:"permit"},
+          {seq:20,name:"a-to-b-rest",from:"zone-a",to:"zone-b",src:"any",dst:"any",protocol:"any",action:"deny"}]},
+      {id:"fw-edge",name:"FW-Edge",mac:"0050.56aa.0002",
+        interfaces:[
+          {id:"inside",zone:"inside",l3out:"wan",ip:"198.19.255.2/30"},
+          {id:"outside",zone:"outside",ip:"198.19.200.2/29",pat:true}],
+        rules:[
+          {seq:5,name:"block-bad-range",from:"inside",to:"outside",src:"any",dst:"198.19.66.0/24",protocol:"any",action:"deny"},
+          {seq:10,name:"web-to-internet",from:"inside",to:"outside",src:"198.51.100.0/24",dst:"any",protocol:"TCP",ports:[443],action:"permit"},
+          {seq:20,name:"partner-to-web",from:"outside",to:"inside",src:"198.19.20.0/24",dst:"198.51.100.0/24",protocol:"TCP",ports:[443],action:"permit"},
+          {seq:30,name:"partner-to-orders",from:"outside",to:"inside",src:"198.19.20.0/24",dst:"203.0.113.0/24",protocol:"TCP",ports:[8443],action:"permit"}]}
     ]
   };
   const integer=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
@@ -100,12 +132,35 @@ const TwinConfig = (() => {
       check(vrf.enforced===undefined||typeof vrf.enforced==="boolean","Set enforced on VRF "+vrf.id+" to true or false.");
       check(vrf.preferredGroup===undefined||typeof vrf.preferredGroup==="boolean","Set preferredGroup on VRF "+vrf.id+" to true or false.");
     }
+    // Firewalls first: an L2-only BD's subnet is the firewall interface that is its gateway.
+    const firewalls=cfg.firewalls??[];
+    check(Array.isArray(firewalls)&&firewalls.length<=4,"Use up to 4 firewalls.");
+    const fwGatewayOf=new Map();
+    for (const fw of firewalls) {
+      check(fw&&typeof fw.id==="string"&&/^[a-zA-Z][\w-]{0,31}$/.test(fw.id)&&text(fw.name),"Each firewall needs an ID and name.");
+      check(Array.isArray(fw.interfaces)&&fw.interfaces.length>=1&&fw.interfaces.length<=16,"Firewall "+fw.id+" needs 1–16 interfaces.");
+      for (const iface of fw.interfaces) if (iface?.epg!==undefined) {
+        const epg=index.epgs.get(iface.epg);
+        check(epg,"Firewall "+fw.id+" interface "+iface.id+" uses an unknown EPG.");
+        check(index.bds.get(epg.bd)?.unicastRouting===false,
+          "Firewall "+fw.id+" interface "+iface.id+" is a gateway, so its EPG must be in an L2-only BD (unicast routing off).");
+        fwGatewayOf.set(epg.bd,{fw,iface});
+      }
+    }
+    const routed=(bd)=>bd.unicastRouting!==false;
+    const subnetOf=(bd)=>parseGateway(routed(bd)?bd.gateway:fwGatewayOf.get(bd.id)?.iface.ip);
     const vnids=[...cfg.vrfs,...cfg.bds].map(({vnid})=>vnid);
     check(vnids.every((v)=>integer(v,1,16777215)),"VNIDs must be integers between 1 and 16777215.");
     unique(vnids,"VNID");
     for (const bd of cfg.bds) {
       check(index.vrfs.has(bd.vrf),"Unknown VRF on "+bd.id+".");
-      const gateway=parseGateway(bd.gateway);
+      check(bd.unicastRouting===undefined||typeof bd.unicastRouting==="boolean","Set unicastRouting on "+bd.id+" to true or false.");
+      if (!routed(bd)) {
+        check(bd.gateway===undefined,bd.id+" has unicast routing off, so it has no gateway in ACI: the firewall interface is the gateway.");
+        check(bd.arpFlooding===true,bd.id+" is L2 only: ACI learns no IPs there, so ARP flooding must be on.");
+        check(fwGatewayOf.has(bd.id),bd.id+" is L2 only and needs a firewall gateway interface in one of its EPGs.");
+      }
+      const gateway=subnetOf(bd);
       check(gateway && gateway.ip%gateway.size>0 && gateway.ip%gateway.size<gateway.size-1,
         "Use a host IPv4 gateway with prefix (for example 198.51.100.1/24) on "+bd.id+".");
       // Optional flooding settings. Omitted means the APIC defaults: hardware proxy, no ARP flooding.
@@ -120,9 +175,9 @@ const TwinConfig = (() => {
     }
     unique(cfg.bds.filter((bd)=>bd.gipo!==undefined).map((bd)=>bd.gipo),"BD GIPo");
     for (const [i,bd] of cfg.bds.entries()) {
-      const a=parseGateway(bd.gateway);
+      const a=subnetOf(bd);
       for (const peer of cfg.bds.slice(0,i).filter((item)=>item.vrf===bd.vrf)) {
-        const b=parseGateway(peer.gateway), block=Math.max(a.size,b.size);
+        const b=subnetOf(peer), block=Math.max(a.size,b.size);
         check(Math.floor(a.ip/block)!==Math.floor(b.ip/block),"Overlapping BD subnets in VRF "+bd.vrf+".");
       }
     }
@@ -137,7 +192,7 @@ const TwinConfig = (() => {
     for (const ep of cfg.endpoints) {
       const epg=index.epgs.get(ep.epg);
       check(epg && index.leaves.has(ep.leaf),"Unknown EPG or leaf on "+ep.id+".");
-      const bd=index.bds.get(epg.bd), gateway=parseGateway(bd.gateway), ip=ipNumber(ep.ip);
+      const bd=index.bds.get(epg.bd), gateway=subnetOf(bd), ip=ipNumber(ep.ip);
       check(ip!==null&&Math.floor(ip/gateway.size)===Math.floor(gateway.ip/gateway.size)&&ip!==gateway.ip&&ip%gateway.size>0&&ip%gateway.size<gateway.size-1,
         "Endpoint "+ep.id+" needs an unused host IP inside "+bd.name+".");
       check(typeof ep.mac==="string"&&/^[0-9a-f]{4}(\.[0-9a-f]{4}){2}$/i.test(ep.mac),"Use xxxx.xxxx.xxxx MAC format on "+ep.id+".");
@@ -197,6 +252,52 @@ const TwinConfig = (() => {
       check(rule.reverseFilterPorts===undefined||typeof rule.reverseFilterPorts==="boolean",
         "Set reverseFilterPorts on "+rule.id+" to true or false.");
     }
+    // Firewalls: interfaces (zone gateway on a leaf port, the L3Out peer, or outside the fabric) and stateful rules.
+    index.firewalls=new Map(firewalls.map((fw)=>[fw.id,fw]));
+    index.fwIfOf=new Map();
+    unique(firewalls.map(({id})=>id),"firewall ID");
+    const isMac=(v)=>typeof v==="string"&&/^[0-9a-f]{4}(\.[0-9a-f]{4}){2}$/i.test(v);
+    for (const fw of firewalls) {
+      check(isMac(fw.mac),"Use xxxx.xxxx.xxxx MAC format on firewall "+fw.id+".");
+      unique(fw.interfaces.map((i)=>i?.id),"interface ID on "+fw.id);
+      const zones=new Set();
+      for (const iface of fw.interfaces) {
+        const where=fw.id+" interface "+iface.id;
+        check(typeof iface.id==="string"&&/^[a-zA-Z][\w-]{0,31}$/.test(iface.id)&&typeof iface.zone==="string"&&/^[a-zA-Z][\w-]{0,31}$/.test(iface.zone),
+          "Firewall "+fw.id+": each interface needs an ID and a zone.");
+        zones.add(iface.zone);
+        const ip=parseGateway(iface.ip);
+        check(ip&&ip.ip%ip.size>0&&ip.ip%ip.size<ip.size-1,"Firewall "+where+" needs a host IP with prefix, for example 10.30.1.1/24.");
+        if (iface.epg!==undefined) {
+          const epg=index.epgs.get(iface.epg), bd=index.bds.get(epg.bd);
+          check(!routed(bd),"Firewall "+where+" is a gateway, so its EPG must be in an L2-only BD (unicast routing off).");
+          check(index.leaves.has(iface.leaf)&&text(iface.port)&&integer(iface.vlan,1,4094),"Firewall "+where+" needs a leaf, a port and a VLAN 1–4094.");
+          const attachment=iface.leaf+"/"+iface.port.toLowerCase()+"/"+iface.vlan;
+          check(!attachments.has(attachment)||attachments.get(attachment)===iface.epg,"Conflicting EPGs on "+attachment+".");
+          attachments.set(attachment,iface.epg);
+          addresses.push(bd.vrf+"/"+ip.ip);
+          index.fwIfOf.set(iface.epg,{fw,iface});
+        } else if (iface.l3out!==undefined) {
+          const out=index.l3outs.get(iface.l3out);
+          check(out,"Firewall "+where+" uses an unknown L3Out.");
+          check(ipNumber(out.peer)===ip.ip,"Firewall "+where+" must use the L3Out "+out.id+" peer address "+out.peer+".");
+        }
+        check(iface.pat===undefined||typeof iface.pat==="boolean","Set pat on firewall "+where+" to true or false.");
+      }
+      check(Array.isArray(fw.rules)&&fw.rules.length<=64,"Firewall "+fw.id+" needs a rules list (up to 64).");
+      unique(fw.rules.map((r)=>r?.seq),"rule seq on "+fw.id);
+      const prefix=(v)=>v==="any"||Boolean(parsePrefix(v));
+      for (const r of fw.rules) {
+        const where="Firewall "+fw.id+" rule "+r.seq;
+        check(integer(r.seq,1,65535)&&text(r.name),where+" needs a seq 1–65535 and a name.");
+        check(["permit","deny"].includes(r.action),where+": action is permit or deny.");
+        check(prefix(r.src)&&prefix(r.dst),where+": src and dst are \"any\" or a prefix such as 10.30.1.0/24.");
+        check(["TCP","UDP","ICMP","any"].includes(r.protocol),where+": protocol is TCP, UDP, ICMP or any.");
+        check(r.ports===undefined||Array.isArray(r.ports)&&r.ports.length>0&&r.ports.every((p)=>integer(p,1,65535)),where+": ports are 1–65535.");
+        check([r.from,r.to].every((z)=>z===undefined||z==="any"||zones.has(z)),where+" names a zone that is not on this firewall.");
+      }
+    }
+    unique(addresses,"endpoint or firewall IP in a VRF");
     return index;
   }
   return {demo,validate,ipNumber,parsePrefix,inPrefix};

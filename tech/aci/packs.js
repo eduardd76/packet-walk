@@ -119,8 +119,12 @@ const TwinPacks = (() => {
   function outsideAddress(cfg,extId) {
     const ext=find(cfg,"externalEpgs",extId), out=ext&&find(cfg,"l3outs",ext.l3out);
     if (!out) return null;
+    // An L2-only BD's subnet is its firewall gateway interface.
+    const subnetOf=(bd)=>bd.gateway??(cfg.firewalls??[]).flatMap((f)=>f.interfaces)
+      .find((i)=>i.epg&&find(cfg,"epgs",i.epg)?.bd===bd.id)?.ip;
     const inFabric=(ip)=>cfg.bds.some((bd)=>{
-      const [net,len]=bd.gateway.split("/"), size=2**(32-Number(len));
+      if (!subnetOf(bd)) return false;
+      const [net,len]=subnetOf(bd).split("/"), size=2**(32-Number(len));
       return Math.floor(Config.ipNumber(ip)/size)===Math.floor(Config.ipNumber(net)/size);
     });
     const fits=(ip)=>!inFabric(ip)&&Lab.classifyExternal(cfg,out.vrf,ip)?.ext.id===extId;

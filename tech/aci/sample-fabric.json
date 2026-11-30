@@ -49,6 +49,13 @@
       "pcTag": 49153,
       "enforced": true,
       "preferredGroup": true
+    },
+    {
+      "id": "zones",
+      "name": "Zones",
+      "vnid": 2600020,
+      "pcTag": 49154,
+      "enforced": false
     }
   ],
   "apps": [
@@ -67,6 +74,10 @@
     {
       "id": "billing",
       "name": "Legacy Billing"
+    },
+    {
+      "id": "campus",
+      "name": "Campus Zones"
     }
   ],
   "bds": [
@@ -109,6 +120,26 @@
       "unknownUnicast": "flood",
       "arpFlooding": true,
       "gipo": "225.0.0.64"
+    },
+    {
+      "id": "zone-a",
+      "name": "BD-Zone-A",
+      "vrf": "zones",
+      "vnid": 1600301,
+      "unicastRouting": false,
+      "unknownUnicast": "flood",
+      "arpFlooding": true,
+      "gipo": "225.0.1.1"
+    },
+    {
+      "id": "zone-b",
+      "name": "BD-Zone-B",
+      "vrf": "zones",
+      "vnid": 1600302,
+      "unicastRouting": false,
+      "unknownUnicast": "flood",
+      "arpFlooding": true,
+      "gipo": "225.0.1.2"
     }
   ],
   "epgs": [
@@ -153,6 +184,22 @@
       "pcTag": 16389,
       "isolated": false,
       "preferredGroup": true
+    },
+    {
+      "id": "zone-a",
+      "name": "Zone-A",
+      "app": "campus",
+      "bd": "zone-a",
+      "pcTag": 16401,
+      "isolated": false
+    },
+    {
+      "id": "zone-b",
+      "name": "Zone-B",
+      "app": "campus",
+      "bd": "zone-b",
+      "pcTag": 16402,
+      "isolated": false
     }
   ],
   "endpoints": [
@@ -245,6 +292,46 @@
       "mac": "0200.0000.0052",
       "port": "Eth1/52",
       "vlan": 150
+    },
+    {
+      "id": "za1",
+      "name": "ZoneA-01",
+      "epg": "zone-a",
+      "leaf": "l101",
+      "ip": "10.30.1.11",
+      "mac": "0200.0000.0a11",
+      "port": "Eth1/60",
+      "vlan": 301
+    },
+    {
+      "id": "za2",
+      "name": "ZoneA-02",
+      "epg": "zone-a",
+      "leaf": "l101",
+      "ip": "10.30.1.12",
+      "mac": "0200.0000.0a12",
+      "port": "Eth1/61",
+      "vlan": 301
+    },
+    {
+      "id": "zb1",
+      "name": "ZoneB-01",
+      "epg": "zone-b",
+      "leaf": "l101",
+      "ip": "10.30.2.11",
+      "mac": "0200.0000.0b11",
+      "port": "Eth1/62",
+      "vlan": 302
+    },
+    {
+      "id": "zb2",
+      "name": "ZoneB-02",
+      "epg": "zone-b",
+      "leaf": "l102",
+      "ip": "10.30.2.12",
+      "mac": "0200.0000.0b12",
+      "port": "Eth1/62",
+      "vlan": 302
     }
   ],
   "contracts": [
@@ -344,6 +431,128 @@
       "pcTag": 16391,
       "subnets": [
         "198.19.20.0/24"
+      ]
+    }
+  ],
+  "firewalls": [
+    {
+      "id": "fw-int",
+      "name": "FW-Int",
+      "mac": "0050.56aa.0001",
+      "interfaces": [
+        {
+          "id": "in-a",
+          "zone": "zone-a",
+          "epg": "zone-a",
+          "leaf": "l102",
+          "port": "Eth1/30",
+          "vlan": 301,
+          "ip": "10.30.1.1/24"
+        },
+        {
+          "id": "in-b",
+          "zone": "zone-b",
+          "epg": "zone-b",
+          "leaf": "l102",
+          "port": "Eth1/30",
+          "vlan": 302,
+          "ip": "10.30.2.1/24"
+        }
+      ],
+      "rules": [
+        {
+          "seq": 10,
+          "name": "a-to-b-https",
+          "from": "zone-a",
+          "to": "zone-b",
+          "src": "10.30.1.0/24",
+          "dst": "10.30.2.0/24",
+          "protocol": "TCP",
+          "ports": [
+            443
+          ],
+          "action": "permit"
+        },
+        {
+          "seq": 20,
+          "name": "a-to-b-rest",
+          "from": "zone-a",
+          "to": "zone-b",
+          "src": "any",
+          "dst": "any",
+          "protocol": "any",
+          "action": "deny"
+        }
+      ]
+    },
+    {
+      "id": "fw-edge",
+      "name": "FW-Edge",
+      "mac": "0050.56aa.0002",
+      "interfaces": [
+        {
+          "id": "inside",
+          "zone": "inside",
+          "l3out": "wan",
+          "ip": "198.19.255.2/30"
+        },
+        {
+          "id": "outside",
+          "zone": "outside",
+          "ip": "198.19.200.2/29",
+          "pat": true
+        }
+      ],
+      "rules": [
+        {
+          "seq": 5,
+          "name": "block-bad-range",
+          "from": "inside",
+          "to": "outside",
+          "src": "any",
+          "dst": "198.19.66.0/24",
+          "protocol": "any",
+          "action": "deny"
+        },
+        {
+          "seq": 10,
+          "name": "web-to-internet",
+          "from": "inside",
+          "to": "outside",
+          "src": "198.51.100.0/24",
+          "dst": "any",
+          "protocol": "TCP",
+          "ports": [
+            443
+          ],
+          "action": "permit"
+        },
+        {
+          "seq": 20,
+          "name": "partner-to-web",
+          "from": "outside",
+          "to": "inside",
+          "src": "198.19.20.0/24",
+          "dst": "198.51.100.0/24",
+          "protocol": "TCP",
+          "ports": [
+            443
+          ],
+          "action": "permit"
+        },
+        {
+          "seq": 30,
+          "name": "partner-to-orders",
+          "from": "outside",
+          "to": "inside",
+          "src": "198.19.20.0/24",
+          "dst": "203.0.113.0/24",
+          "protocol": "TCP",
+          "ports": [
+            8443
+          ],
+          "action": "permit"
+        }
       ]
     }
   ]
