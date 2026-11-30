@@ -52,9 +52,12 @@ test("an overlapping prefix in another VPN is a different network", () => {
   const cfg = clone();
   cfg.lans.push({id: "b2-pos", edge: "br2", vpn: "pos", prefix: "10.100.10.0/24", interface: "Gi0/0/3"});
   const run = traceOn(cfg, {source: "pos1", destination: "app1"});
-  assert.equal(run.outcome, "deliver", "VPN 20 now has its own 10.100.10.0/24, on Branch-2");
+  assert.equal(run.outcome, "unreachable", "VPN 20 now has its own 10.100.10.0/24, on Branch-2, but no host at .10");
   assert.equal(step(run, "decap").at, "br2");
   assert.match(run.nodes.app.label, /no host/);
+  assert.equal(run.steps.at(-1).id, "stop");
+  assert.equal(run.steps.at(-1).at, "br2");
+  assert.equal(run.steps.at(-1).check.cmd, "show ip arp vrf 20 10.100.10.10");
 });
 
 test("with six edges, every step is on an open node", () => {
@@ -167,4 +170,28 @@ test("every step of every flow has a command on a known edge", () => {
 
 test("the lookup command names the VPN and prefix", () => {
   assert.equal(step(trace({source: "pc1", destination: "app1"}), "lookup").check.cmd, "show sdwan omp routes vpn 10 10.100.10.0/24");
+});
+
+// ---- Review fixes ----
+test("a destination edge that is down withdraws its routes: no route, no policy verdict", () => {
+  const run = trace({source: "pc1", destination: "app1", dstPort: 22, unavailableSpine: "dc1"});
+  assert.equal(run.outcome, "unreachable");
+  assert.deepEqual(ids(run), ["ingress", "lookup", "stop"]);
+  assert.match(fact(step(run, "lookup"), "Route"), /withdrawn/);
+  assert.equal(run.steps.at(-1).check.cmd, "show sdwan omp routes vpn 10 10.100.10.0/24");
+});
+
+test("the policy drop names its counter", () => {
+  const s = step(trace({source: "pc1", destination: "app1", dstPort: 22}), "policy");
+  assert.equal(fact(s, "Counter"), "ssh-drop");
+  assert.match(s.check.why, /ssh-drop/);
+});
+
+test("the ingress command matches IOS XE output", () => {
+  assert.equal(step(trace({source: "pc1", destination: "app1"}), "ingress").check.cmd, "show running-config interface Gi0/0/2");
+});
+
+test("next hops mark TLOCs on a transport that is down", () => {
+  const hops = fact(step(trace({source: "pc1", destination: "app1", unavailableSpine: "mpls"}), "lookup"), "Next hops");
+  assert.match(hops, /mpls · ipsec · pref 100 \(down\)/);
 });

@@ -48,7 +48,7 @@ const SdwanConfig = (() => {
     // Centralized data policy: apply-policy site-list <sites> data-policy <name> from-service, for the listed
     // VPNs. Matches name lans (a data-prefix-list built from the lan's prefix), so mapped prefixes keep working.
     dataPolicy:{name:"DP-BRANCH",sites:["br1","br2","br3"],vpns:["corp"],defaultAction:"accept",
-      sequences:[{seq:10,name:"block-ssh-to-dc",match:{dstLan:"dc-corp",protocol:"TCP",dstPort:22},action:"drop"}]}
+      sequences:[{seq:10,name:"block-ssh-to-dc",match:{dstLan:"dc-corp",protocol:"TCP",dstPort:22},action:"drop",count:"ssh-drop"}]}
   };
 
   function validate(cfg) {
@@ -121,6 +121,7 @@ const SdwanConfig = (() => {
         check(m.protocol===undefined||["TCP","UDP","ICMP","any"].includes(m.protocol),"Sequence "+s.seq+": protocol is TCP, UDP, ICMP or any.");
         check(m.dstPort===undefined||integer(m.dstPort,1,65535),"Sequence "+s.seq+": dstPort is 1–65535.");
         check(action(s.action),"Sequence "+s.seq+": action is accept or drop.");
+        check(s.count===undefined||/^[\w-]{1,32}$/.test(s.count),"Sequence "+s.seq+": count is a counter name (letters, digits, - and _).");
       }
     }
     return index;

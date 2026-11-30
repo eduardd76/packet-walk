@@ -40,7 +40,7 @@ const SdwanPacks = (() => {
         {id:"ssh",label:"Deny SSH to the DC",flow:{source:"pc1",destination:"app1",protocol:"TCP",dstPort:22}},
         {id:"https",label:"HTTPS is accepted",flow:{source:"pc1",destination:"app1",protocol:"TCP",dstPort:443}}],
       verify:["show sdwan policy from-vsmart  ({edges.br1.name}: the data policy for VPN {vpns.corp.vpn}, sequence 10 drop)",
-        "show sdwan policy data-policy-filter  ({edges.br1.name}: the counter of sequence 10 goes up)",
+        "show sdwan policy data-policy-filter  ({edges.br1.name}: counter ssh-drop, from the count action of sequence 10, goes up)",
         "show sdwan policy from-vsmart  ({edges.dc1.name}: no data policy, the DC is not in the site list)"]},
     {id:"transports",group:"Transports",title:"Transports and color restrict",
       summary:"Which tunnel a packet takes depends on the TLOCs at both ends. MPLS wins on TLOC preference; when it fails, traffic moves to biz-internet. The mpls color is restrict, so an MPLS-only branch cannot build a tunnel to an Internet-only branch.",

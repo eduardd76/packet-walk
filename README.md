@@ -144,7 +144,7 @@ There is no policy step: plain VXLAN carries only the VNI, with no group tag lik
 
 ## Cisco SD-WAN
 
-Pick **Cisco SD-WAN** in the header (or open `?tech=sdwan`). The sample is overlay ACME-WAN: DC-Edge-1 (system IP 1.1.100.1) and Branch-1 with TLOCs on both transports, Branch-2 on MPLS only and Branch-3 on the Internet only. Transport MPLS uses color `mpls` with `restrict`; Internet uses `biz-internet`. MPLS TLOCs have preference 100, Internet TLOCs 0. VPN 10 (Corporate) exists at every site and VPN 20 (POS) at the DC and Branch-1. Data policy DP-BRANCH is applied from-service to the three branches for VPN 10: sequence 10 drops TCP/22 to the DC's corporate LAN, and the default action is accept.
+Pick **Cisco SD-WAN** in the header (or open `?tech=sdwan`). The sample is overlay ACME-WAN: DC-Edge-1 (system IP 1.1.100.1) and Branch-1 with TLOCs on both transports, Branch-2 on MPLS only and Branch-3 on the Internet only. Transport MPLS uses color `mpls` with `restrict`; Internet uses `biz-internet`. MPLS TLOCs have preference 100, Internet TLOCs 0. VPN 10 (Corporate) exists at every site and VPN 20 (POS) at the DC and Branch-1. Data policy DP-BRANCH is applied from-service to the three branches for VPN 10: sequence 10 drops TCP/22 to the DC's corporate LAN and counts it as ssh-drop, and the default action is accept.
 
 | Source → destination | Input | Expected result in the sample |
 | --- | --- | --- |
