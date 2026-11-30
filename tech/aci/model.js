@@ -22,6 +22,43 @@ const AciLab = (() => {
   const covers=(prefix,ip)=>Math.floor(ip/prefix.size)===Math.floor(prefix.ip/prefix.size);
   // Longest-prefix match of an address against every external EPG subnet in a VRF. The VRF has one
   // classification table, so external EPGs of different L3Outs in the same VRF compete here.
+  // ---- Stateful firewall (vendor-neutral) ----
+  // Order on a real firewall: session lookup → route lookup (egress interface) → rule check, first match by seq,
+  // then the implicit interzone deny → session created → ARP for the next hop → L2 rewrite.
+  // flow = {src, dst, protocol, srcPort, dstPort, reply?}; opposite() answers whether the original flow (the
+  // other direction) was permitted end to end, i.e. whether a session exists for this reply.
+  function firewallDecide(cfg,index,fw,inIfId,flow,opposite=()=>false) {
+    const inIf=fw.interfaces.find((i)=>i.id===inIfId), dst=ip4(flow.dst), src=ip4(flow.src);
+    // covers() compares subnet numbers, so an interface address with its length (10.30.1.1/24) names its subnet.
+    const connected=fw.interfaces.find((i)=>covers(prefixOf(i.ip),dst));
+    // Routes beyond the connected subnets: the fabric's subnets through the L3Out peer, everything else via outside.
+    const viaL3out=fw.interfaces.find((i)=>i.l3out&&(cfg.bds??[]).some((bd)=>bd.gateway&&bd.vrf===index.l3outs.get(i.l3out)?.vrf&&
+      covers(prefixOf(bd.gateway),dst)));
+    const outside=fw.interfaces.find((i)=>!i.epg&&!i.l3out);
+    const outIf=connected??viaL3out??outside;
+    const tcp=flow.protocol==="TCP", ports=flow.protocol==="ICMP"?"":" "+flow.srcPort+" → "+flow.dstPort;
+    const what=flow.protocol+" "+flow.src+" → "+flow.dst+ports;
+    const nat=(ok)=>ok&&outIf?.pat&&!flow.reply?{src:outIf.ip.split("/")[0],srcPort:flow.protocol==="ICMP"?null:String(20000+flow.srcPort%10000)}:null;
+    const result=(permits,reason,rule,text)=>({permits,reason,rule,inIf,outIf:outIf??null,nat:nat(permits),text});
+    if (flow.reply) {
+      if (opposite()) return result(true,"session",null,"Session hit: "+what+" is the reply of a permitted connection, so "+fw.name+
+        " forwards it from its session table without checking the rules"+(tcp?".":flow.protocol==="UDP"?" (a UDP pseudo-session, kept until its idle timeout).":
+        " (ICMP echo-reply: stateful on most firewalls; on ASA only with inspect icmp)."));
+      if (tcp) return result(false,"no-session",null,"No session: "+what+" looks like a reply, but no permitted connection created a session for it. "+
+        "A TCP packet that is not a SYN and has no session is dropped, even if a rule would match.");
+    }
+    if (!outIf) return result(false,"no-route",null,fw.name+" has no route to "+flow.dst+", so the packet is dropped before any rule is checked.");
+    const inPrefix=(rule,ip)=>rule==="any"||covers(prefixOf(rule),ip);
+    const zone=(r,which,iface)=>r[which]===undefined||r[which]==="any"||r[which]===iface.zone;
+    const rule=[...fw.rules].sort((a,b)=>a.seq-b.seq).find((r)=>zone(r,"from",inIf)&&zone(r,"to",outIf)&&inPrefix(r.src,src)&&inPrefix(r.dst,dst)&&
+      (r.protocol==="any"||r.protocol===flow.protocol)&&(r.ports===undefined||flow.protocol==="ICMP"||r.ports.includes(flow.dstPort)));
+    const path="from "+inIf.zone+" ("+inIf.id+") to "+outIf.zone+" ("+outIf.id+")";
+    if (!rule) return result(false,"default",null,"No rule matches "+what+" "+path+": the interzone default deny drops it (silently).");
+    const permits=rule.action==="permit";
+    return result(permits,"rule",rule,"Rule "+rule.seq+" ("+rule.name+") matches "+what+" "+path+": "+
+      (permits?"permit. The firewall creates a session, so the reply will be allowed by state.":"deny. The packet is dropped silently."));
+  }
+
   function classifyExternal(cfg,vrfId,address,role="destination") {
     const ip=ip4(address), outs=new Map((cfg.l3outs??[]).filter((o)=>o.vrf===vrfId).map((o)=>[o.id,o]));
     const matches=(cfg.externalEpgs??[]).filter((e)=>outs.has(e.l3out))
@@ -640,7 +677,7 @@ const AciLab = (() => {
     return result();
   }
 
-  return {trace,classifyExternal,routeExternal};
+  return {trace,classifyExternal,routeExternal,firewallDecide};
 })();
 
 if(typeof module!=="undefined") module.exports=AciLab;
