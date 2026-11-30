@@ -785,8 +785,9 @@ const AciLab = (() => {
       "Zones reach other networks only through the firewall's routes, which are not modelled (VRF sandwich).");
     const outs=(cfg.l3outs??[]).filter((o)=>o.vrf===vrf.id);
     const route=inbound?null:routeExternal(cfg,vrf.id,externalIp);
-    const l3out=inbound?outs[0]:route?.out;
     const match=classifyExternal(cfg,vrf.id,externalIp,inbound?"source":"destination");
+    // Inbound: the L3Out the flow names, else the one whose external EPG classifies the source, else the VRF's first.
+    const l3out=inbound?outs.find((o)=>o.id===flow.l3out)??outs.find((o)=>o.id===match?.ext.l3out)??outs[0]:route?.out;
     const outside={id:"ext",name:"External "+externalIp,ip:externalIp,epg:{id:match?.ext.id,name:match?match.ext.name:"Unclassified",pcTag:match?.pcTag}};
     const source=inbound?outside:endpoint, destination=inbound?endpoint:outside;
     const decision=decide(cfg,vrf,source.epg,destination.epg,{protocol,dstPort,srcPort});

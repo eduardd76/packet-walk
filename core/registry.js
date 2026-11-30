@@ -18,7 +18,7 @@ const PacketWalk = (() => {
 
   // ---- Layout helpers a pack can use to place devices in the 3D scene ----
   // Two-tier Clos (leaf/spine). Up to 4 leaves: one row of open chassis in front, spines behind and above
-  // (the 2x2 sample keeps the exact coordinates it always had). More leaves: the leaves the packet uses
+  // (a 2-leaf, 2-spine fabric keeps the exact coordinates it always had). More leaves: the leaves the packet uses
   // ("focus", at most a few) stay open in the front row, in config order; every other leaf is drawn compact
   // (closed, name only) in rows behind them, and the spines move back above those rows. The scene scales the
   // whole view to fit. Without a focus list every leaf stays open in one row, as before.

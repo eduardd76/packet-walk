@@ -93,7 +93,7 @@ test("preset ports follow the contract, so permit and deny stay true after remap
 test("every preset's named outcome holds on the sample", () => {
   const expect = {permit: "deliver", deny: "deny", reports: "deliver", alternate: "deliver", proxy: "deliver", "egress-deny": "deny",
     "local-bd": "deliver", "local-routed": "deliver", "local-epg": "deliver", bridge: "deliver",
-    "l3out-out": "deliver", "l3out-partner": "deliver", "l3out-blocked": "deny", "l3out-border": "deliver",
+    "l3out-out": "deliver", "l3out-partner": "deliver", "l3out-blocked": "deny",
     reply: "deliver", "provider-opens": "deny", "no-reverse": "deny", vzany: "deliver", preferred: "deliver", "preferred-out": "deny"};
   for (const p of TwinPacks.packs) for (const preset of p.presets) if (expect[preset.id]) {
     assert.equal(AciLab.trace(demo, index, TwinPacks.resolveFlow(preset, demo)).outcome, expect[preset.id], preset.id);
@@ -181,7 +181,7 @@ test("policy commands follow the zoning rule that decided the flow", () => {
 });
 
 test("firewall use cases: every preset is available and has the outcome it names", () => {
-  const expect = {"fw-hairpin": "deliver", "fw-drop": "deny", "fw-same-subnet": "deliver", "fw-reply": "deliver", "fw-no-session": "deny", "fw-dest-leaf": "deliver",
+  const expect = {"fw-hairpin": "deliver", "fw-drop": "deny", "fw-same-subnet": "deliver", "fw-reply": "deliver", "fw-no-session": "deny", "fw-three-leaves": "deliver",
     "edge-out": "deliver", "edge-fw-drop": "deny", "edge-contract-drop": "deny", "edge-partner-in": "deliver", "edge-contract-in": "deny"};
   const fwPacks = TwinPacks.packs.filter((p) => p.id === "fw-gateway" || p.id === "fw-perimeter");
   assert.deepEqual(fwPacks.map((p) => p.id), ["fw-gateway", "fw-perimeter"]);
@@ -198,4 +198,10 @@ test("firewall use cases: the map-to-your-lab form lists the firewall", () => {
   assert.deepEqual(gw, ["fw-int"]);
   const edge = TwinPacks.entitiesFor(pack("fw-perimeter"), demo).filter((e) => e.type === "firewalls").map((e) => e.id);
   assert.deepEqual(edge, ["fw-edge"]);
+});
+
+test("a pack's form lists only the leaves its objects sit on (the service leaf only where it is used)", () => {
+  const leaves = (id) => TwinPacks.entitiesFor(pack(id), demo).filter((e) => e.type === "leaves").map((e) => e.id);
+  for (const id of ["l3out", "fw-gateway", "fw-perimeter"]) assert.ok(leaves(id).includes("l103"), id);
+  for (const id of ["routing", "bridging", "contracts"]) assert.ok(!leaves(id).includes("l103"), id);
 });

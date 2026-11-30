@@ -10,7 +10,7 @@ It complements emulators such as EVE-NG, GNS3, and containerlab rather than repl
 
 **Technologies** (pick one in the header, or open `?tech=aci` / `?tech=evpn` / `?tech=sdwan`):
 
-- **Cisco ACI.** A leaf-spine pod (two leaves and two spines in the sample, up to 24 leaves and 8 spines) with routing, bridging, endpoint learning and the spine proxy, ARP and BUM flooding, L3Out, and contract direction (vzAny, preferred group, reverse filter ports).
+- **Cisco ACI.** A leaf-spine pod (three leaves and two spines in the sample, Leaf 103 being the border and service leaf; up to 24 leaves and 8 spines) with routing, bridging, endpoint learning and the spine proxy, ARP and BUM flooding, L3Out, and contract direction (vzAny, preferred group, reverse filter ports).
 - **VXLAN BGP EVPN** (NX-OS style). L2VNI bridging with Type-2 MAC routes, symmetric IRB through the L3VNI, the distributed anycast gateway, ARP suppression, BUM by ingress replication or multicast, glean for silent hosts, a border leaf with Type-5 prefix routes, and vPC with an anycast VTEP (VIP next hop, peer-link to orphans, member failure). See [VXLAN EVPN](#vxlan-evpn) below.
 - **Cisco SD-WAN** (Catalyst SD-WAN, IOS XE WAN Edges). Service VPNs as separate routing tables, OMP routes whose next hops are TLOCs, a centralized data policy applied from-service to a site list, tunnel choice by color, restrict and TLOC preference, IPsec between TLOCs, and transport or edge failure. vSmart is drawn with control links only: it never forwards data. See [Cisco SD-WAN](#cisco-sd-wan) below.
 
@@ -40,7 +40,7 @@ Open http://127.0.0.1:8000/. Python only serves static files. Press Ctrl+C in th
 **Quick way: one use case at a time.**
 
 1. Pick a use case from the **Use cases** list in the right column, for example *Routing between leaves* or *ARP*. Each trace in it shows its expected outcome (delivered, dropped, no path) before you run it.
-2. Click **Map to your lab…**. The form lists only the objects that use case needs: its endpoints, EPGs, BDs, VRF, contracts, and the two leaves. Replace the sample names, IPs, MACs, interfaces, VLANs, VNIDs, pcTags, and contract ports with your own.
+2. Click **Map to your lab…**. The form lists only the objects that use case needs: its endpoints, EPGs, BDs, VRF, contracts, and the leaves they sit on. Replace the sample names, IPs, MACs, interfaces, VLANs, VNIDs, pcTags, and contract ports with your own.
 3. Click **Validate and trace**. The traces for the use case run on your values. Their ports follow your contracts: *Permit* uses the contract's first port, and *Deny* picks a port the contract does not allow.
 4. Open **Verify on your switches** for leaf CLI and APIC commands, filled in with your addresses and VNIDs.
 
@@ -50,7 +50,7 @@ The mapping is saved in this browser, and each use case you map adds to the same
 
 Click **Switches** next to *Edit configuration*. You can:
 
-- **Add, rename and remove** leaves (up to 24) and spines (up to 8). A new switch gets the next free ID and name (`l103` / *Leaf 103* after *Leaf 102*) and, for a leaf, the next free TEP in the same subnet (EVPN: the next VTEP and router MAC). A new leaf is linked to every spine, and a new spine to every leaf.
+- **Add, rename and remove** leaves (up to 24) and spines (up to 8). A new switch gets the next free ID and name (`l104` / *Leaf 104* after *Leaf 103*) and, for a leaf, the next free TEP in the same subnet (EVPN: the next VTEP and router MAC). A new leaf is linked to every spine, and a new spine to every leaf.
 - **Choose the links** in the leaf × spine grid. A leaf with no uplinks is flagged; traces to it show *no path*.
 - **Import from your environment.** ACI: paste the JSON of `moquery -c topSystem -o json` (or `/api/class/topSystem.json`), optionally followed by `moquery -c fabricLink -o json`. Leaves (with their TEPs), spines and links are built from it; controllers are ignored; without fabricLink every leaf is linked to every spine. Node IDs become `l<id>` and `s<id>`, so a fabric with nodes 101, 102, 201 and 202 keeps the sample use cases. EVPN: paste `show nve peers` from one or more leaves; every peer VTEP that is not a leaf yet is added with its router MAC.
 - **Keep your tenants.** EPGs, endpoints and policy are not touched. If a leaf you remove (or that an import does not contain) still has endpoints or an L3Out, the dialog lists them and asks where to move them, or lets you keep the leaf. Nothing is applied until every one has a home and the pack's validation passes.
@@ -89,7 +89,7 @@ The editor checks references, subnet membership, duplicate IDs, and inconsistent
 | Web-01 → Orders-01 | ARP request | Off-subnet, so Web-01 ARPs for its gateway and Leaf 101 answers |
 | Billing-01 → Billing-02 | TCP/8443, destination not learned | BD-Legacy floods unknown unicast via GIPo instead of using the spine proxy |
 
-| Web-01 → 198.19.99.10 | TCP/443 | Routed by 0.0.0.0/0 to the border leaf (Leaf 102); classified as Internet (pcTag 15); permitted on Leaf 101 by Web-to-Internet; FW-Edge (the L3Out peer) permits it and translates the source to 198.19.200.2 (PAT) |
+| Web-01 → 198.19.99.10 | TCP/443 | Routed by 0.0.0.0/0 to the border leaf (Leaf 103, also the service leaf); classified as Internet (pcTag 15); permitted on Leaf 101 by Web-to-Internet; FW-Edge (the L3Out peer) permits it and translates the source to 198.19.200.2 (PAT) |
 | 198.19.20.15 → Web-01 | TCP/443 | FW-Edge permits it (partner-to-web, no NAT); Partner's 198.19.20.0/24 beats 0.0.0.0/0; permitted on Leaf 101 by Partner-to-Web |
 | 198.19.99.10 → Web-01 | TCP/443 | Dropped by FW-Edge before the fabric: no rule lets the internet in (without FW-Edge it would cross the fabric and be dropped on Leaf 101: no contract into Web) |
 | Web-01 → 198.19.66.10 | TCP/443 | Permitted by the ACI contract, dropped by FW-Edge (block-bad-range) |
@@ -106,7 +106,7 @@ The four "inside" rows never leave the leaf: they have no VXLAN encapsulation, s
 
 **Where policy is applied between leaves.** By default the ingress leaf has already learned the remote destination, so it knows the destination pcTag and applies the contract before the packet uses the fabric. Clear **Destination learned on ingress leaf** to trace the first packet instead. The ingress leaf does not know where the destination is, so it sends the packet to the spine-proxy anycast TEP. The spine resolves the destination leaf from its COOP database, and the egress leaf applies the contract using the source pcTag carried in the iVXLAN header. This uses the spine proxy unless the BD floods unknown unicast.
 
-**L3Out.** `l3outs` puts an L3Out on a border leaf: its interface, optional sub-interface VLAN, interface IP, peer router, routing protocol, and the routes learned from the peer. `externalEpgs` classify outside addresses: each has a pcTag and subnets, and the longest matching subnet across all external EPGs in the VRF wins. A 0.0.0.0/0 subnet is programmed with the reserved pcTag 15. Contracts can use external EPG IDs as consumer or provider. Routes and external EPG subnets are separate: a route sends the packet, and a subnet only classifies it. To trace one, choose **Outside the fabric (via L3Out)…** as source or destination and enter an address. With the default ingress enforcement, policy runs on the leaf with the endpoint in both directions, never on the border leaf. Shared L3Outs between VRFs, transit routing, and route advertisement of BD subnets are not modeled.
+**L3Out.** `l3outs` puts an L3Out on a border leaf: its interface, optional sub-interface VLAN, interface IP, peer router, routing protocol, and the routes learned from the peer. `externalEpgs` classify outside addresses: each has a pcTag and subnets, and the longest matching subnet across all external EPGs in the VRF wins. A 0.0.0.0/0 subnet is programmed with the reserved pcTag 15. Contracts can use external EPG IDs as consumer or provider. Routes and external EPG subnets are separate: a route sends the packet, and a subnet only classifies it. To trace one, choose **Outside the fabric (via L3Out)…** as source or destination and enter an address. With the default ingress enforcement, policy runs on the leaf with the endpoint in both directions, never on the border leaf. The twin assumes inbound traffic enters on the L3Out whose external EPG classifies its source (in a real fabric, outside routing decides where it enters; classification is VRF-wide). In the sample the L3Out and both firewalls sit on Leaf 103, the border and service leaf (`"role": "service"`, optional). Shared L3Outs between VRFs, transit routing, and route advertisement of BD subnets are not modeled.
 
 **Contracts and replies.** Every policy step shows the zoning rule that decided it, including the implicit deny, so a drop can be compared with `show zoning-rule`. Contracts can set `applyBothDirections` and `reverseFilterPorts` (both default `true`). A side of `"any"` is the VRF's vzAny. A VRF can set `enforced` (default `true`), `preferredGroup`, and its `pcTag`, which classifies inbound traffic that matches only 0.0.0.0/0. An EPG can set `preferredGroup`. Flows carry a source port (default 51000), so replies can be traced.
 
@@ -118,7 +118,7 @@ The four "inside" rows never leave the leaf: they have no VXLAN encapsulation, s
 
 The ACI sample has the two firewall designs that dominate production fabrics:
 
-- **Firewall as gateway (network-centric).** BD-Zone-A and BD-Zone-B have unicast routing off: the leaves only bridge, and FW-Int (on Leaf 102, trunk Eth1/30) holds both gateways. Traffic between the zones is bridged to the firewall, routed and checked there, and bridged back: two fabric crossings, each with its own BD VNID. The zones' VRF is unenforced, so the firewall is the only policy.
+- **Firewall as gateway (network-centric).** BD-Zone-A and BD-Zone-B have unicast routing off: the leaves only bridge, and FW-Int (on the service leaf Leaf 103, trunk Eth1/30) holds both gateways. Traffic between the zones is bridged to the firewall, routed and checked there, and bridged back: two fabric crossings (Leaf 101 → Leaf 103 → the destination's leaf), each with its own BD VNID. The zones' VRF is unenforced, so the firewall is the only policy.
 - **Perimeter firewall.** The L3Out-WAN peer is FW-Edge's inside interface. Outbound traffic passes the ACI contract on the compute leaf and the firewall's rules, and is translated to the firewall's outside address (interface PAT); inbound traffic meets the firewall first. Either can drop.
 
 The firewall is stateful and vendor-neutral (session, route, rules first match, implicit interzone deny); a reply passes only on a session, and the commands use ASA/FTD syntax with the PAN-OS equivalent.

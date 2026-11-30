@@ -110,3 +110,33 @@ test("review: a firewall on an L3Out needs an outside interface; empty entries g
   rejects((c) => { fw(c, "fw-int").interfaces.push(null); }, /needs an ID and a zone/);
   rejects((c) => { fw(c, "fw-int").rules.push(null); }, /seq/);
 });
+
+// ---- The service leaf: Leaf 103 is the border and service leaf ----
+const legacy = () => { // a learner's saved 2-leaf lab from before the service leaf
+  const c = clone();
+  c.leaves = c.leaves.filter((l) => l.id !== "l103");
+  c.links = c.links.filter(([a]) => a !== "l103");
+  c.l3outs.forEach((o) => { o.leaf = "l102"; });
+  fw(c, "fw-int").interfaces.forEach((i) => { if (i.leaf) i.leaf = "l102"; });
+  return c;
+};
+test("config: Leaf 103 is the service leaf with FW-Int, FW-Edge and the L3Out, and no hosts", () => {
+  const ix = TwinConfig.validate(demo);
+  assert.equal(ix.leaves.get("l103").role, "service");
+  assert.equal(demo.l3outs.find((o) => o.id === "wan").leaf, "l103");
+  assert.ok(fw(demo, "fw-int").interfaces.every((i) => i.leaf === "l103"));
+  assert.ok(!demo.endpoints.some((e) => e.leaf === "l103"));
+});
+test("config: a leaf's role is \"service\" when present", () => {
+  rejects((c) => { c.leaves.find((l) => l.id === "l103").role = "border"; }, /role/);
+});
+test("config: a saved 2-leaf lab without Leaf 103 still validates and traces", () => {
+  const c = legacy(), ix = TwinConfig.validate(c);
+  const p = TwinPacks.packs.flatMap((k) => k.presets).find((x) => x.id === "fw-hairpin");
+  assert.equal(AciLab.trace(c, ix, TwinPacks.resolveFlow(p, c)).outcome, "deliver");
+});
+test("use cases: \"Three leaves\" is unavailable on a saved 2-leaf lab, where its title would be false", () => {
+  const p = TwinPacks.packs.flatMap((k) => k.presets).find((x) => x.id === "fw-three-leaves");
+  assert.equal(TwinPacks.available(p, demo), true);
+  assert.equal(TwinPacks.available(p, legacy()), false);
+});
