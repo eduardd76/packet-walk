@@ -7,3 +7,4 @@ CLAUDE.md
 !docs/**/*.png
 .DS_Store
 node_modules/
+.claude/worktrees/

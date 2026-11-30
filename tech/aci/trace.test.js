@@ -751,3 +751,10 @@ test("inbound: a flow that names its L3Out enters there", () => {
   assert.equal(step(run, "firewall"), undefined, "L3Out-B2B has no firewall peer");
   assert.equal(step(run, "ingress").at, "l101");
 });
+
+test("scene: a leaf the trace does not use shows no placeholder blocks, and the service leaf carries its role as a tag", () => {
+  const run = trace({source: "web01", destination: "api01", dstPort: 8443});
+  assert.equal(run.nodes.l103.standby, undefined, "Leaf 103 is not on this path");
+  assert.ok(run.nodes.l101.standby && run.nodes.l102.standby);
+  assert.equal(run.nodes.l103.tag, "service");
+});

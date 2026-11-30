@@ -4,7 +4,7 @@
 //   node.pipeline → open chassis with one block per step (node.standby labels before traffic arrives)
 //   node.compact → closed, dimmed device with its name only (a leaf the current packet does not use);
 //   node.type==="Endpoint" → small host box (node.shape "cloud" → a cloud); anything else → device box.
-// Optional hints: node.size "slim" (tray sized to its blocks), node.accent "ember" (warm palette, brick wall),
+// Optional hints: node.size "slim" (tray sized to its blocks), node.accent "ember" (warm palette, brick wall) or "steel" (cool blue-grey),
 // step.leg + run.legs (one colour and one band of blocks per leg), step.badge {text, tone} (a verdict pill).
 // Step IDs with roles: ingress (enters from the "web" node), transit (via run.spine),
 // deliver (exits to the "app" node), policy (red when run.outcome is "deny").
@@ -30,6 +30,13 @@ function createScene(canvas, onSelect) {
     emberChassis:["#3a2a24","#4a3529","#2c201b"],
     emberRail:["#4a3128","#6e4a37","#3a2620"],
     emberStud:["#4d3428","#6a4a3a","#3a281f"]
+  };
+  // node.accent: a palette for the tray, its rails and studs, its edge, its label, and its peer links (line, faint line, label).
+  const accents = {
+    ember:{chassis:palettes.emberChassis,rail:palettes.emberRail,stud:palettes.emberStud,edge:"#a06a4a",studEdge:"#b07c5a",label:"#ffd9bf",
+      link:"#c9784a",faint:"rgba(201,120,74,.35)",linkLabel:"#f0b48c",wall:"brick"},
+    steel:{chassis:["#243446","#2f4459","#1b2938"],rail:["#2c3f55","#4a6684","#223244"],stud:["#30465c","#4a6684","#223244"],edge:"#6f8fb3",studEdge:"#8aa8c8",
+      label:"#dbe8f7",link:"#7f9fc4",faint:"rgba(127,159,196,.35)",linkLabel:"#c3d6ee"}
   };
   let previous = "";
   let pointer = null;
@@ -181,11 +188,12 @@ function createScene(canvas, onSelect) {
         continue;
       }
       // Steps of more than one leg (step.leg): one band per leg, front to back, rows of up to 4 read left to right,
-      // sized so every block stays inside the tray.
+      // in a wider tray so every block keeps room for its label.
       const groups=legs.map((l)=>stages.filter((s)=>(s.leg??0)===l));
       const rows=groups.flatMap((g,gi)=>Array.from({length:Math.ceil(g.length/4)},(_,r)=>({leg:legs[gi],items:g.slice(r*4,r*4+4)})));
       const gap=Math.min(1.16,2.3/rows.length), hd=Math.min(.42,gap*.4), rowZ=(r)=>z+gap*(rows.length-1)/2-r*gap;
-      layout[id]=rows.flatMap((row,r)=>row.items.map((stage,c)=>place(stage,[x+(c-1.5)*1.18,y+.19,rowZ(r)],.55,hd)));
+      sizes[id]={hw:3.3,hd:1.35};
+      layout[id]=rows.flatMap((row,r)=>row.items.map((stage,c)=>place(stage,[x+(c-1.5)*1.5,y+.19,rowZ(r)],.68,hd)));
       bands[id]=groups.map((g,gi)=>{
         const mine=rows.map((row,r)=>row.leg===legs[gi]?rowZ(r):null).filter((v)=>v!==null);
         return {leg:legs[gi],z:(Math.max(...mine)+Math.min(...mine))/2,hd:(Math.max(...mine)-Math.min(...mine))/2+gap*.48};
@@ -394,14 +402,14 @@ function createScene(canvas, onSelect) {
         // controller never looks like part of the data path (SD-WAN: the edges' sessions to vSmart).
         if (style?.kind==="control") { line(xyz(a),xyz(b),faint?"rgba(124,246,201,.12)":"rgba(124,246,201,.30)",1,[3,5]); continue; }
         if (style?.kind==="peer") {
-          const [ax,ay,az]=xyz(a), [bx,by,bz]=xyz(b), ember=[a,b].some((n)=>run.nodes[n]?.accent==="ember");
-          const color=down?"#805361":faint?(ember?"rgba(201,120,74,.35)":"rgba(214,168,92,.35)"):ember?"#c9784a":"#d6a85c";
+          const [ax,ay,az]=xyz(a), [bx,by,bz]=xyz(b), accent=accents[run.nodes[a]?.accent]??accents[run.nodes[b]?.accent];
+          const color=down?"#805361":faint?(accent?.faint??"rgba(214,168,92,.35)"):accent?.link??"#d6a85c";
           for (const dz of [-.09,.09]) line([ax,ay+.12,az+dz],[bx,by+.12,bz+dz],color,faint?1:1.6,down?[4,5]:[]);
           // Shown in full while the packet crosses this link (the current step and the one before sit at its two ends).
           const touches=[a,b].includes(current.at)&&[a,b].includes(run.steps[step-1]?.at)&&current.at!==run.steps[step-1]?.at;
           if (style.label&&!faint&&(!small||touches)) {
             const at=(t)=>[ax+(bx-ax)*t,ay+(by-ay)*t+.42,az+(bz-az)*t];
-            put(style.label,at(.5),down?"#c98793":ember?"#f0b48c":"#e9c88a",small?8:10,touches?4:6,
+            put(style.label,at(.5),down?"#c98793":accent?.linkLabel??"#e9c88a",small?8:10,touches?4:6,
               {alts:[at(.68),at(.32),at(.8),at(.2)],optional:!touches,maxWidth:scale*6});
           }
           continue;
@@ -439,15 +447,15 @@ function createScene(canvas, onSelect) {
       const [x,y,z]=node.xyz;
       const active=current.at===id, down=id===run.unavailableSpine;
       if (node.pipeline) {
-        const {hw,hd}=sizes[id], ember=node.accent==="ember", rim=ember?"#a06a4a":"#56737b";
-        box([x,y-.20,z],hw,hd,.35,ember?palettes.emberChassis:palettes.chassis,active?mint:ember?"#a06a4a":"#53737b");
-        box([x-hw+.10,y+.32,z],.08,hd,.52,ember?palettes.emberRail:palettes.rail,rim);
-        box([x+hw-.10,y+.32,z],.08,hd,.52,ember?palettes.emberRail:palettes.rail,rim);
-        box([x,y+.32,z-hd+.08],hw-.19,.08,.52,ember?palettes.emberRail:palettes.rail,rim);
-        if (ember) brick(x,y,z,hw,hd);
-        box([x,y-.06,z+hd-.08],hw-.19,.08,.17,ember?palettes.emberRail:palettes.rail,rim);
+        const {hw,hd}=sizes[id], accent=accents[node.accent], rim=accent?.edge??"#56737b", rail=accent?.rail??palettes.rail;
+        box([x,y-.20,z],hw,hd,.35,accent?.chassis??palettes.chassis,active?mint:accent?.edge??"#53737b");
+        box([x-hw+.10,y+.32,z],.08,hd,.52,rail,rim);
+        box([x+hw-.10,y+.32,z],.08,hd,.52,rail,rim);
+        box([x,y+.32,z-hd+.08],hw-.19,.08,.52,rail,rim);
+        if (accent?.wall==="brick") brick(x,y,z,hw,hd);
+        box([x,y-.06,z+hd-.08],hw-.19,.08,.17,rail,rim);
         for (const offset of [-1.95,-1.75,-1.55,-1.35,1.35,1.55,1.75,1.95]) {
-          box([x+offset*hw/2.62,y-.048,z+hd+.01],.061,.035,.055,ember?palettes.emberStud:palettes.node,ember?"#b07c5a":"#719299");
+          box([x+offset*hw/2.62,y-.048,z+hd+.01],.061,.035,.055,accent?.stud??palettes.node,accent?.studEdge??"#719299");
         }
         // One band of rows per leg: a thin tab in the leg's colour on the tray's left edge.
         for (const band of bands[id]??[]) {
@@ -494,7 +502,9 @@ function createScene(canvas, onSelect) {
       const [x,y,z]=node.xyz;
       if (node.pipeline) {
         const {hw,hd}=sizes[id];
-        put(node.label,[x,y+.02,z+hd+.16],current.at===id?mint:node.accent==="ember"?"#ffd9bf":"#e3faf4",tagSize,current.at===id?1:2,{maxWidth:scale*hw*1.87});
+        // node.tag: a short role under the name (e.g. "service").
+        if (node.tag) put(node.tag.toUpperCase(),[x,y-.22,z+hd+.42],"#8fb7c9",small?7:9,3,{optional:true,maxWidth:scale*hw*1.6});
+        put(node.label,[x,y+.02,z+hd+.16],current.at===id?mint:accents[node.accent]?.label??"#e3faf4",tagSize,current.at===id?1:2,{maxWidth:scale*hw*1.87});
         // step.badge {text, tone: permit|deny|rewrite}: a verdict pinned above the device once the packet has reached that step.
         const tones={permit:mint,deny:red,rewrite:"#f0b48c"};
         layout[id].filter(({stage,index})=>stage.badge&&index>=0&&(index<step||(index===step&&position>=.6)))

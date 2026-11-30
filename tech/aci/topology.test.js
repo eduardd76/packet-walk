@@ -64,3 +64,10 @@ test("APIC import explains bad input", () => {
   assert.throws(() => Topo.parseApic(JSON.stringify(many), Config.demo), /25 leaves; Packet Walk draws up to 24/);
   assert.throws(() => Topo.parseApic("x".repeat(524289), Config.demo), /512 KB/);
 });
+
+test("APIC import keeps the role of a leaf it matches (Leaf 103 stays the service leaf)", () => {
+  const only = {imdata: [sys(101, "Leaf 101", "leaf", "192.0.2.101"), sys(103, "Leaf 103", "leaf", "192.0.2.103"), sys(201, "spine-201", "spine", "10.0.72.96")]};
+  const r = Topo.parseApic(JSON.stringify(only), Config.demo);
+  assert.equal(r.leaves.find((l) => l.id === "l103").role, "service");
+  assert.equal(r.leaves.find((l) => l.id === "l101").role, undefined);
+});

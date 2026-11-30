@@ -114,6 +114,7 @@ test("review: a firewall on an L3Out needs an outside interface; empty entries g
 // ---- The service leaf: Leaf 103 is the border and service leaf ----
 const legacy = () => { // a learner's saved 2-leaf lab from before the service leaf
   const c = clone();
+  delete c.adcs; delete c.virtualServers; delete c.pools; // saved before the load balancer existed
   c.leaves = c.leaves.filter((l) => l.id !== "l103");
   c.links = c.links.filter(([a]) => a !== "l103");
   c.l3outs.forEach((o) => { o.leaf = "l102"; });

@@ -95,6 +95,13 @@ The editor checks references, subnet membership, duplicate IDs, and inconsistent
 | Web-01 → 198.19.66.10 | TCP/443 | Permitted by the ACI contract, dropped by FW-Edge (block-bad-range) |
 | 198.19.20.15 → Orders-01 | TCP/8443 | FW-Edge permits it, the ACI contract on Leaf 102 drops it: both policies must allow it |
 
+| Reports-01 → VIP 10.9.0.100 | TCP/443 | Permitted on Leaf 101 by Reports-to-VIP; BIG-IP-01 on Leaf 103 picks Web-02 and translates (DNAT to 198.51.100.11, SNAT to 10.9.0.5); permitted on Leaf 103 by LB-to-Web; delivered on Leaf 102 |
+| Web-02 → 10.9.0.5 (reply) | TCP 443 → 51000 | The BIG-IP's connection translates it back: 10.9.0.100 → Reports-01 |
+| Reports-01 → VIP, Web-02 down | TCP/443 | The monitor skips Web-02; Web-01 gets it |
+| Orders-01 → VIP | TCP/443 | Dropped on Leaf 102: no contract from API to the VIP |
+| Reports-01 → VIP 10.9.0.100 | TCP/8443, SNAT off | Delivered to Web-02 with the client's own address (Leaf 103 does not learn it: Limit IP learning to subnet) |
+| Web-02 → Reports-01 (reply) | TCP 443 → 51000, SNAT off | Bypasses the BIG-IP and is dropped on Leaf 102 (no Web-to-Reports contract); with one, Reports-01 resets the SYN-ACK from an address it never contacted |
+
 | Orders-01 → Web-01 | TCP 8443 → 51000 (reply) | Permitted by Web-to-Orders' return rule, which matches source port 8443 |
 | Orders-01 → Web-01 | TCP 51000 → 8443 | Dropped: a provider cannot open sessions to its consumer |
 | Orders-01 → Reports-01 | TCP 5432 → 51000 (reply) | Dropped: Reports-to-Orders has reverse filter ports off |
@@ -119,6 +126,7 @@ The four "inside" rows never leave the leaf: they have no VXLAN encapsulation, s
 The ACI sample has the two firewall designs that dominate production fabrics:
 
 - **Firewall as gateway (network-centric).** BD-Zone-A and BD-Zone-B have unicast routing off: the leaves only bridge, and FW-Int (on the service leaf Leaf 103, trunk Eth1/30) holds both gateways. Traffic between the zones is bridged to the firewall, routed and checked there, and bridged back: two fabric crossings (Leaf 101 → Leaf 103 → the destination's leaf), each with its own BD VNID. The zones' VRF is unenforced, so the firewall is the only policy.
+- **Load balancer one-arm (F5 BIG-IP).** BIG-IP-01 hangs off the service leaf (Eth1/31, VLAN 400) in EPG LB-OneArm of BD-LB (10.9.0.0/24). Clients reach the VIP 10.9.0.100 across the fabric; the BIG-IP picks a pool member (round robin, a monitor can mark one down), translates the destination and, with SNAT automap, the source to its self IP 10.9.0.5, and sends it back into the fabric: two legs, one ACI contract each (Reports-to-VIP, LB-to-Web). Without SNAT the server replies to the client directly, around the BIG-IP, and the connection breaks. SNAT has trade-offs: the server no longer sees the client's IP (usually restored with X-Forwarded-For on an HTTP profile), and at scale a SNAT pool replaces automap to avoid running out of ports. The monitor's probes come from the self IP 10.9.0.5, so LB-to-Web must allow them too, or every member goes down. The twin draws one translated packet, as a FastL4 virtual server forwards it; a Standard virtual server is a full proxy with two TCP connections. Configure it with `adcs`, `virtualServers` and `pools`; trace a VIP by choosing it as the destination.
 - **Perimeter firewall.** The L3Out-WAN peer is FW-Edge's inside interface. Outbound traffic passes the ACI contract on the compute leaf and the firewall's rules, and is translated to the firewall's outside address (interface PAT); inbound traffic meets the firewall first. Either can drop.
 
 The firewall is stateful and vendor-neutral (session, route, rules first match, implicit interzone deny); a reply passes only on a session, and the commands use ASA/FTD syntax with the PAN-OS equivalent.
