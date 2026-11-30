@@ -31,7 +31,7 @@ const SdwanPacks = (() => {
       presets:[
         {id:"cross",label:"POS-1 → App-1 (VPN 20 → 10)",flow:{source:"pos1",destination:"app1",protocol:"TCP",dstPort:443}},
         {id:"inside",label:"POS-1 → Pay-1 (VPN 20)",flow:{source:"pos1",destination:"pay1",protocol:"TCP",dstPort:443}}],
-      verify:["show ip route vrf {vpns.pos.vpn} {endpoints.app1.ip}  ({edges.br1.name}: % Subnet not in table)",
+      verify:["show ip route vrf {vpns.pos.vpn} {endpoints.app1.ip}  ({edges.br1.name}: % Network not in table, or % Subnet not in table)",
         "show sdwan omp routes vpn {vpns.pos.vpn}  ({edges.br1.name}: only VPN {vpns.pos.vpn} prefixes, such as {lans.dc-pos.prefix})",
         "show vrf brief  ({edges.br1.name}: VRFs {vpns.corp.vpn} and {vpns.pos.vpn}, each with its own interfaces, plus Mgmt-intf (VPN 512) and an internal SD-WAN VRF 65528)"]},
     {id:"policy",group:"Policy",title:"Centralized data policy",

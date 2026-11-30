@@ -115,7 +115,7 @@ test("Spine 201 down: the fabric uses Spine 202; the WAN does not change", () =>
 test("Web-01 → POS-1: VPN 20 is not handed off, so 0.0.0.0/0 leaves via L3Out-WAN and the walk stops there", () => {
   const r = run("segmentation", "pos");
   assert.equal(r.outcome, "unreachable");
-  assert.equal(r.stopText, "Left via L3Out-WAN, not the SD-WAN hand-off");
+  assert.equal(r.stopText, "Left via L3Out-WAN (to FW-Edge), not the SD-WAN hand-off");
   assert.deepEqual(ids(r).slice(-2), ["egress-lookup", "stop"]);
   assert.equal(step(r, "stop").at, border);
   assert.equal(fact(step(r, "egress-lookup"), "Route"), "0.0.0.0/0");
@@ -164,6 +164,9 @@ for (const [pack, id] of allPresets) {
     assert.deepEqual(sub.packet.map((l) => l.id), hand.packet.map((l) => l.id), "the frame on the hand-off link, L2 included");
     assert.deepEqual(layer(hand.packet, "dot1q").fields, [["VLAN", "2047"]]);
     assert.ok(!layer(r.steps[next.from + (next.domain === "aci" ? 1 : 0)].packet, "dot1q"), "the receiving side strips the sub-interface tag");
+    const macs = (r) => r.steps.flatMap((s) => s.packet).filter((l) => l.id === "eth").flatMap((l) => l.fields.map(([, v]) => v));
+    assert.ok(!macs(r).some((v) => /^(router MAC|BGP peer MAC|L3Out interface MAC|Gi0\/0\/4\.2047 MAC)$/.test(v)), "hand-off MACs are named by device");
+    assert.ok(macs(r).includes("DC-Edge-1 Gi0/0/4.2047 MAC") && macs(r).includes("Leaf 103 L3Out MAC (Eth1/47)"));
   });
 
   test(pack + " / " + id + ": each segment's steps keep the standalone pack's facts, commands and headers", () => {
@@ -171,11 +174,12 @@ for (const [pack, id] of allPresets) {
     for (const seg of r.segments) {
       const sub = seg.domain === "aci" ? AciLab.trace(index.expanded.aci, index.aci, {...seg.flow, unavailableSpine: E2eLab.unavailable(preset(pack, id).flow.unavailableSpine).aci}) :
         SdwanLab.trace(index.expanded.sdwan, index.sdwan, {...seg.flow, unavailableSpine: E2eLab.unavailable(preset(pack, id).flow.unavailableSpine).wan});
+      const names = E2eLab.macNames(index);
       r.steps.slice(seg.from, seg.to).forEach((s, k) => {
         if (s.id === "stop" && sub.steps[k]?.id !== "stop") return; // the e2e's own stop where the fabric routed it elsewhere
         assert.deepEqual(s.facts, sub.steps[k].facts, s.id + " facts");
         assert.deepEqual(s.check, sub.steps[k].check, s.id + " check");
-        assert.deepEqual(s.packet, sub.steps[k].packet, s.id + " packet");
+        assert.deepEqual(s.packet, names(sub.steps[k].packet), s.id + " packet (one name per device MAC)");
         assert.equal(s.at, sub.steps[k].at, s.id + " node");
       });
     }
@@ -203,8 +207,9 @@ test("scene: data centre left, DC edge beside the fabric, transports raised in t
   assert.ok(x("dc1") - x(border) > 2 * 2.62 + 2, "a clear gap between the border leaf and the DC edge");
   assert.ok(r.nodes.mpls.xyz[1] > r.nodes.dc1.xyz[1] && r.nodes.vsmart1.xyz[1] > r.nodes.mpls.xyz[1]);
   assert.ok(Math.abs(Math.min(...Object.values(r.nodes).map((n) => n.xyz[0])) + Math.max(...Object.values(r.nodes).map((n) => n.xyz[0]))) < 0.01, "centred on x = 0");
-  assert.equal(r.nodes.app.xyz[0], x("l101"));
-  assert.equal(r.nodes.web.xyz[0], x("br1"));
+  // Hosts stand in front of and beside their device, so their labels clear the device's name.
+  assert.ok(r.nodes.app.xyz[0] < x("l101") && r.nodes.app.xyz[2] > 4, "the DC host left of and in front of its leaf");
+  assert.ok(r.nodes.web.xyz[0] > x("br1") && r.nodes.web.xyz[2] > 4, "the branch host right of and in front of its edge");
   assert.ok(r.links.some(([a, b, s]) => a === "br1" && b === "vsmart1" && s?.kind === "control"));
   assert.ok(!r.links.some(([a, , s]) => a === "br2" && s?.kind === "control"), "compact edges have no control link drawn");
 });
@@ -259,6 +264,10 @@ test("validation: references, one hand-off, eBGP, advertise, no firewall peer, n
   bad((c) => { c.sdwan.lans.find((l) => l.id === "b2-corp").prefix = "198.51.100.0/25"; c.sdwan.endpoints.find((e) => e.id === "pc3").ip = "198.51.100.11"; }, /overlaps BD-Web/);
   bad((c) => { c.aci.l3outs[1].ip = "10.201.20.1/30"; c.aci.l3outs[1].peer = "10.201.20.2"; }, /hand-off subnet 10\.201\.20\.0\/30 overlaps LAN b1-pos/);
   bad((c) => { c.sdwan.endpoints[0].id = "web01"; }, /used in both aci and sdwan/);
+  bad((c) => { c.sdwan.tlocs.find((t) => t.id === "br1-inet").ip = "198.19.20.7"; }, /TLOC br1-inet \(198\.19\.20\.7\) is inside external EPG Partner/);
+  bad((c) => { c.sdwan.tlocs.find((t) => t.id === "br1-inet").ip = "198.19.255.1"; }, /TLOC br1-inet \(198\.19\.255\.1\) is inside L3Out-WAN/);
+  bad((c) => { c.sdwan.tlocs.find((t) => t.id === "br1-inet").ip = "10.30.2.9"; }, /TLOC br1-inet \(10\.30\.2\.9\) is inside FW-Int in-b/);
+  bad((c) => { c.sdwan.tlocs.find((t) => t.id === "br1-inet").ip = "10.9.0.77"; }, /TLOC br1-inet \(10\.9\.0\.77\) is inside BD-LB/);
   bad((c) => { c.sdwan.vpns[0].vpn = 512; }, /^Error: SD-WAN: /);
   bad((c) => { delete c.sdwan; }, /aci section/);
 });

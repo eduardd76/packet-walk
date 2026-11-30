@@ -1119,7 +1119,7 @@ const AciLab = (() => {
       classifyStep(border,"source-epg");
       add(border,"lookup","VRF lookup","Find the destination endpoint",
         label(border)+" looks up "+ep.ip+" in "+vrf.name+". "+(local?ep.name+" is attached to this leaf.":
-          learned?ep.name+" is a known endpoint behind "+label(compute)+", so the border leaf sends the packet straight there.":
+          learned?ep.name+" is a known endpoint behind "+label(compute)+", so the border leaf sends the packet straight there (if remote EP learning on border leaves is disabled, it uses the spine proxy).":
           "The border leaf has not learned "+ep.name+" (fabrics with the “Disable Remote EP Learning” setting do not learn remote endpoints on border leaves), so it routes to the spine proxy.")+
         (local?"":" It does not apply policy: the destination’s leaf will."),
         [["Key",vrf.name+" · "+ep.ip],[local?"Local leaf":"Remote TEP",local?label(compute):learned?nodes[compute].tep:"Unknown → spine proxy"]]);

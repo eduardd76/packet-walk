@@ -16,6 +16,13 @@ const E2eLab = (() => {
   // flow.unavailableSpine is namespaced, one select for both domains: "aci:<spine>" or "wan:<transport or edge>".
   const unavailable=(value)=>{const m=/^(aci|wan):(.+)$/.exec(value??"");return {aci:m?.[1]==="aci"?m[2]:undefined,wan:m?.[1]==="wan"?m[2]:undefined};};
 
+  // One name per device MAC on the hand-off link, in both directions (the packs name them from their own side).
+  function macNames(index) {
+    const out=index.l3out, nb=index.neighbor, subIf=nb.interface+(nb.vlan?"."+nb.vlan:"");
+    const edgeMac=index.sdwan.edges.get(index.handoff.edge).name+" "+subIf+" MAC", leafMac=index.aci.leaves.get(out.leaf).name+" L3Out MAC ("+out.port+")";
+    const map={"router MAC":edgeMac,[subIf+" MAC"]:edgeMac,"BGP peer MAC":leafMac,"L3Out interface MAC":leafMac};
+    return (stack)=>stack?.map((l)=>l.id==="eth"?{...l,fields:l.fields.map(([k,v])=>[k,map[v]??v])}:l);
+  }
   function trace(cfg,index,flow) {
     const {aci,sdwan}=index.expanded, out=index.l3out, nb=index.neighbor, h=index.handoff;
     const down=unavailable(flow.unavailableSpine);
@@ -49,16 +56,17 @@ const E2eLab = (() => {
     if (cut>=0) {
       const at=first.steps[cut], route=at.facts.find(([k])=>k==="Route")?.[1], wanEp=dstEp, lan=index.sdwan.lans.get(wanEp.lan);
       const vpnNo=index.sdwan.vpns.get(lan.vpn).vpn, leafName=index.aci.leaves.get(other.leaf).name;
-      stopText="Left via "+other.name+", not the SD-WAN hand-off";
+      const peerFw=[...index.aci.firewalls.values()].find((f)=>f.interfaces.some((i)=>i.l3out===other.id));
+      stopText="Left via "+other.name+(peerFw?" (to "+peerFw.name+")":"")+", not the SD-WAN hand-off";
       const dcName=index.sdwan.edges.get(h.edge).name;
       const why=lan.vpn!==index.vpn.id?dstEp.name+" ("+dstEp.ip+") is in VPN "+vpnNo+" behind "+index.sdwan.edges.get(lan.edge).name+", but the hand-off carries only VRF "+index.vrf.name+" ↔ VPN "+index.vpn.vpn+
           ": "+out.name+" learns only VPN "+index.vpn.vpn+"'s prefixes from "+dcName+". ":
-        dstEp.name+" ("+dstEp.ip+") is on "+dcName+"'s own LAN "+lan.prefix+": "+dcName+" advertises to "+out.name+" only what it learns from OMP (the other edges' prefixes in VPN "+vpnNo+"), not its connected LANs. ";
+        dstEp.name+" ("+dstEp.ip+") is on "+dcName+"'s own LAN "+lan.prefix+": "+dcName+" advertises to "+out.name+" only what it learns from OMP (redistribute omp in the BGP VRF address family: the other edges' prefixes in VPN "+vpnNo+"), not its connected LANs. ";
       first.steps=[...first.steps.slice(0,cut+1),{id:"stop",label:"Not handed off",title:stopText,at:at.at,
         detail:why+"In "+index.vrf.name+" the longest match for "+dstEp.ip+" is "+route+" via "+other.name+
           ", so "+leafName+" sends the packet to "+other.peer+" and it never reaches the SD-WAN. The walk stops where it leaves the fabric (the ACI pack shows that L3Out's own path). "+
           (lan.vpn!==index.vpn.id?"To reach VPN "+vpnNo+" you would hand off a second VRF ↔ VPN pair, or leak routes between VPNs.":
-            "To reach it, "+dcName+" would also redistribute its connected LANs into BGP toward the fabric."),
+            "To reach it, "+dcName+" would also redistribute connected into BGP toward the fabric."),
         facts:[["Destination",dstEp.ip+" · "+dstEp.name+" · VPN "+vpnNo],["Matched route",route+" · "+other.name],["Hand-off",out.name+" ↔ VPN "+index.vpn.vpn+" only"]],
         check:{on:leafName,cmd:"show ip route vrf "+aci.tenant+":"+index.vrf.name+" "+dstEp.ip,
           why:"The best route is "+route+" with next hop "+other.peer+" ("+other.name+"). No route via "+out.peer+" ("+out.name+") covers "+dstEp.ip+".",approx:false},
@@ -69,12 +77,12 @@ const E2eLab = (() => {
     const aciIds=new Set([...index.aci.leaves.keys(),...index.aci.spines.keys()]);
     // SD-WAN node IDs are namespaced only where they collide with an ACI device (or the web/app endpoint keys).
     const wid=(id)=>aciIds.has(id)||id==="web"||id==="app"?"wan-"+id:id;
-    const steps=[];
+    const steps=[], names=macNames(index);
     segs.forEach((seg,i)=>{
       const isFirst=i===0, isLast=i===segs.length-1, wan=seg.domain==="wan";
       seg.from=steps.length;
       seg.steps.forEach((s,k)=>{
-        const st={...s,leg:i+1};
+        const st={...s,leg:i+1,packet:names(s.packet)};
         if (wan) { st.at=wid(s.at); if (s.id==="transit") st.via=wid(seg.run.spine); }
         if (!isLast&&k===seg.steps.length-1) st.id="handoff";
         else if (wan&&!(isFirst&&k===0)&&!(isLast&&k===seg.steps.length-1)) st.id="wan-"+s.id;
@@ -123,8 +131,9 @@ const E2eLab = (() => {
     const ctl=sdwan.controllers[0];
     nodes[wid(ctl.id)]={type:"Controller",label:ctl.name,xyz:[tX+(tn-1)*2.2,4.7,-5.3]};
     const aciPort=aciEp.port+" · VLAN "+aciEp.vlan, wanPort=wanLan.interface+" · VPN "+index.sdwan.vpns.get(wanLan.vpn).vpn;
-    const host=(e,port,x)=>({type:"Endpoint",label:e.name,port,xyz:[x,0,3.5]});
-    const aciHost=host(aciEp,aciPort,plan.xyz[aciEp.leaf][0]), wanHost=host(wanEp,wanPort,edgeX.get(wanLan.edge));
+    // Hosts stand in front of their device and a little outward, so their labels clear the device's name.
+    const host=(e,port,x)=>({type:"Endpoint",label:e.name,port,xyz:[x,0,4.6]});
+    const aciHost=host(aciEp,aciPort,plan.xyz[aciEp.leaf][0]-1.8), wanHost=host(wanEp,wanPort,edgeX.get(wanLan.edge)+1.8);
     nodes.web=from==="aci"?aciHost:wanHost; nodes.app=from==="aci"?wanHost:aciHost;
     // Centre the whole walk on x = 0.
     const xs=Object.values(nodes).map((n)=>n.xyz[0]), shift=(Math.min(...xs)+Math.max(...xs))/2;
@@ -138,11 +147,11 @@ const E2eLab = (() => {
     return {nodes,links,steps,outcome,spine:steps.some((s)=>s.id==="transit")?aciSeg.run.spine:undefined,
       unavailableSpine:down.aci??(down.wan&&wid(down.wan)),local:false,learned:true,traffic:"unicast",flooded:false,
       protocol:base.protocol,dstPort:base.dstPort,srcPort:base.srcPort,source:srcEp,destination:dstEp,host:dstEp.name,
-      legs:segs.map((s)=>LEGS[s.domain]),packet:segs[0].run.packet,handoff:{text:handText,l3out:out.id,edge:h.edge,vrf:index.vrf.name,vpn:index.vpn.vpn},
+      legs:segs.map((s)=>LEGS[s.domain]),packet:names(segs[0].run.packet),handoff:{text:handText,l3out:out.id,edge:h.edge,vrf:index.vrf.name,vpn:index.vpn.vpn},
       segments:segs.map(({domain:d,flow:f,from:a,to:b,run})=>({domain:d,flow:f,from:a,to:b,outcome:run.outcome})),
       ...(stopText?{stopText}:{}),...(outcome==="deliver"&&lastSeg.run.deliverText?{deliverText:lastSeg.run.deliverText}:{})};
   }
-  return {trace,unavailable};
+  return {trace,unavailable,macNames};
 })();
 
 if (typeof module!=="undefined") module.exports=E2eLab;

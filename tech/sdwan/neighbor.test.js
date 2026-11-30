@@ -23,7 +23,7 @@ test("a branch reaches an address behind the DC edge's BGP neighbor: OMP to the 
   assert.equal(fact(step(run, "lookup"), "Route"), "198.51.100.0/24");
   assert.match(step(run, "lookup").detail, /learned it over BGP from 198\.19\.254\.1/);
   assert.equal(step(run, "lookup").check.cmd, "show sdwan omp routes vpn 10 198.51.100.0/24");
-  assert.match(step(run, "lookup").check.why, /advertise bgp in VPN 10/);
+  assert.match(step(run, "lookup").check.why, /advertise bgp under OMP/);
   assert.equal(step(run, "decap").at, "dc1");
   assert.equal(fact(step(run, "egress-lookup"), "Next hop"), "198.19.254.1");
   assert.equal(fact(step(run, "egress-lookup"), "Route"), "198.51.100.0/24 · BGP");
@@ -42,7 +42,9 @@ test("an outside source arrives from the neighbor: the edge strips its L2 header
   assert.equal(step(run, "ingress").at, "dc1");
   assert.equal(fact(step(run, "ingress"), "Neighbor"), "198.19.254.1 · BGP");
   assert.equal(fact(step(run, "ingress"), "Interface"), "Gi0/0/4.2047 · VPN 10");
-  assert.equal(step(run, "ingress").check.cmd, "show bgp vrf 10 ipv4 unicast summary");
+  assert.equal(step(run, "ingress").check.cmd, "show ip bgp vpnv4 vrf 10 summary");
+  assert.match(step(run, "ingress").check.why, /show bgp vpnv4 unicast vrf 10 summary/);
+  assert.doesNotMatch(step(run, "ingress").check.why, /Older releases/);
   assert.equal(fact(step(run, "policy"), "Data policy"), "None on DC-Edge-1 (not in the site-list)");
   assert.equal(step(run, "deliver").at, "br1");
   assert.deepEqual(layers(run.packet), ["eth", "dot1q", "ip", "l4"]);
@@ -93,6 +95,14 @@ test("the neighbor's edge down: its routes are withdrawn with its OMP paths", ()
   assert.equal(run.stopText, "DC-Edge-1 is down");
   const mpls = traceOn(withPeer(), {source: "pc1", destination: "ext", externalIp: "198.51.100.10", unavailableSpine: "mpls"});
   assert.equal(fact(step(mpls, "encap"), "Tunnel"), "biz-internet → biz-internet");
+  // BFD does not change the OMP best path: the entry stays, the data plane skips the tunnel whose BFD session is down.
+  assert.match(step(mpls, "lookup").check.why, /OMP entry is unchanged.*mpls path still shows C,I,R.*show sdwan bfd sessions shows mpls down.*remote color biz-internet/);
+  assert.equal(step(mpls, "lookup").check.approx, true);
+  assert.match(fact(step(mpls, "encap"), "Encapsulation"), /12366, 12386/);
+  const up = traceOn(withPeer(), {source: "pc1", destination: "ext", externalIp: "198.51.100.10"});
+  assert.match(step(up, "egress-lookup").check.why, /Known via "bgp <AS>", distance 20, metric 0 \(eBGP\)/);
+  assert.doesNotMatch(step(up, "lookup").check.why, /OMP entry is unchanged/);
+  assert.match(step(traceOn(withPeer(), {source: "pos1", destination: "ext", externalIp: "198.51.100.10"}), "lookup").check.why, /% Network not in table \(or % Subnet not in table\)/);
 });
 
 test("neighbors are validated", () => {

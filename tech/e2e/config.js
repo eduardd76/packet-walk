@@ -23,7 +23,7 @@ const E2eConfig = (() => {
     aci.contracts.push({id:"branches-web",name:"Branches-to-Web",consumer:"branches",provider:"web",protocol:"TCP",ports:[443]},
       {id:"web-branches",name:"Web-to-Branches",consumer:"web",provider:"branches",protocol:"TCP",ports:[443]});
     // The SD-WAN sample's Internet TLOCs sit in ACI's documentation ranges (203.0.113.100 is inside BD-API,
-    // 198.51.100.201/.203 inside BD-Web): move them to 198.18.0.0/15 here, so no address means two things.
+    // 198.51.100.201/.203 inside BD-Web): move them to 198.18.0.0/24 here, so no address means two things.
     const moved={"dc1-inet":"198.18.0.100","br1-inet":"198.18.0.201","br3-inet":"198.18.0.203"};
     for (const t of sdwan.tlocs) if (moved[t.id]) t.ip=moved[t.id];
     return {version:1,name:"DC to branch",aci,sdwan,
@@ -80,9 +80,12 @@ const E2eConfig = (() => {
     const used=[...ex.aci.bds.filter((b)=>b.gateway).map((b)=>[b.name,b.gateway]),...ex.aci.l3outs.filter((o)=>o.id!==l3out.id).map((o)=>[o.name,o.ip]),
       ...ex.sdwan.lans.map((l)=>["LAN "+l.id,l.prefix]),...ex.aci.firewalls?.flatMap((f)=>f.interfaces.map((i)=>[f.name+" "+i.id,i.ip]))??[]];
     for (const [name,net] of used) check(!overlap(link,net),"The hand-off subnet "+link+" overlaps "+name+" ("+network(net)+").");
+    // Every address the fabric owns or classifies: all BD subnets, firewall interfaces, L3Out links, external EPG subnets (not 0/0).
+    const fabric=[...ex.aci.bds.filter((b)=>b.gateway).map((b)=>[b.name,b.gateway]),...ex.aci.l3outs.map((o)=>[o.name,o.ip]),
+      ...(ex.aci.firewalls??[]).flatMap((f)=>f.interfaces.map((i)=>[f.name+" "+i.id,i.ip])),...(ex.aci.externalEpgs??[]).flatMap((e)=>e.subnets.filter((s)=>parsePrefix(s).length>0).map((s)=>["external EPG "+e.name,s]))];
     for (const t of ex.sdwan.tlocs) {
       check(!inPrefix(parsePrefix(link),ipNumber(t.ip)),"TLOC "+t.id+" ("+t.ip+") is inside the hand-off subnet "+link+".");
-      for (const [name,net] of bdNets) check(!inPrefix(parsePrefix(net),ipNumber(t.ip)),"TLOC "+t.id+" ("+t.ip+") is inside "+name+" ("+net+"): give the WAN a different address.");
+      for (const [name,net] of fabric) check(!inPrefix(parsePrefix(net),ipNumber(t.ip)),"TLOC "+t.id+" ("+t.ip+") is inside "+name+" ("+network(net)+"): give the WAN a different address.");
     }
     // Device and endpoint IDs are looked up in both configs: an endpoint ID names one host.
     const shared=ex.aci.endpoints.map(({id})=>id).filter((id)=>sdwan.endpoints.has(id));

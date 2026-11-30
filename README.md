@@ -198,7 +198,7 @@ The SD-WAN config also accepts optional service-side BGP `neighbors` (a router o
 
 Pick **End to end** in the header (or open `?tech=e2e`). One packet crosses both domains: a host in the ACI data centre, the fabric, an L3Out, Cisco SD-WAN at the DC edge, the overlay, and a branch host, or the other way round. Each segment is the ACI or SD-WAN pack's own trace, with its own facts, commands and headers; the packet x-ray is one continuous packet across the hand-off.
 
-The sample is built from the two samples above. On the ACI side, L3Out-SDWAN sits on the border leaf next to L3Out-WAN (Leaf 103, Eth1/47 vlan-2047, 198.19.254.1/30, eBGP to 198.19.254.2) and advertises BD-Web and BD-API; external EPG Branches holds the VPN 10 branch prefixes, with contracts Branches-to-Web and Web-to-Branches (TCP/443). On the SD-WAN side, DC-Edge-1's Gi0/0/4.2047 in VPN 10 is the other end: it learns the two BD subnets over eBGP and advertises them into OMP, and it advertises the other edges' VPN 10 prefixes to the fabric. One hand-off maps VRF Prod to VPN 10. The Internet TLOCs move to 198.18.0.0/15 so no address is used twice. 0.0.0.0/0 still leaves via L3Out-WAN and FW-Edge.
+The sample is built from the two samples above. On the ACI side, L3Out-SDWAN sits on the border leaf next to L3Out-WAN (Leaf 103, Eth1/47 vlan-2047, 198.19.254.1/30, eBGP to 198.19.254.2) and advertises BD-Web and BD-API; external EPG Branches holds the VPN 10 branch prefixes, with contracts Branches-to-Web and Web-to-Branches (TCP/443). On the SD-WAN side, DC-Edge-1's Gi0/0/4.2047 in VPN 10 is the other end: it learns the two BD subnets over eBGP and advertises them into OMP (`advertise bgp` under OMP), and it advertises the other edges' VPN 10 prefixes to the fabric (`redistribute omp` in the BGP VRF address family). One hand-off maps VRF Prod to VPN 10. The Internet TLOCs move to 198.18.0.0/24 so no address is used twice. 0.0.0.0/0 still leaves via L3Out-WAN and FW-Edge.
 
 | Source → destination | Input | Expected result in the sample |
 | --- | --- | --- |
@@ -206,12 +206,12 @@ The sample is built from the two samples above. On the ACI side, L3Out-SDWAN sit
 | Web-01 → PC-1 | TCP 443 → 51000 (reply) | Permitted on Leaf 101 by Branches-to-Web's return rule; 10.201.10.0/24 via L3Out-SDWAN to DC-Edge-1, then mpls → mpls to Branch-1 |
 | Web-01 → PC-4 | TCP/443 | Web-to-Branches on Leaf 101; Branch-3 has only biz-internet, so DC-Edge-1 uses biz-internet → biz-internet |
 | PC-1 → Orders-01 | TCP/22 | DP-BRANCH accepts it (sequence 10 blocks SSH only to the DC edge's own LAN); it crosses the overlay and the fabric and is dropped on Leaf 102: no Branches → API contract |
-| PC-1 → Web-01 | TCP/443, MPLS unavailable | biz-internet → biz-internet; the hand-off and the fabric are unchanged |
+| PC-1 → Web-01 | TCP/443, MPLS unavailable | The OMP entry is unchanged; BFD on mpls is down, so the data plane uses biz-internet → biz-internet; the hand-off and the fabric are unchanged |
 | Web-01 → PC-1 | TCP/443, Spine 201 unavailable | Uses Spine 202; the WAN is unchanged |
-| Web-01 → POS-1 | TCP/443 | VPN 20 is not handed off: 0.0.0.0/0 via L3Out-WAN, the walk stops on Leaf 103 ("Left via L3Out-WAN, not the SD-WAN hand-off") |
+| Web-01 → POS-1 | TCP/443 | VPN 20 is not handed off: 0.0.0.0/0 via L3Out-WAN, the walk stops on Leaf 103 ("Left via L3Out-WAN (to FW-Edge), not the SD-WAN hand-off") |
 | POS-1 → Web-01 | TCP/443 | Unreachable: Branch-1 has no route in VPN 20 for 198.51.100.10 |
 
-Not modelled in this version: a firewall between the L3Out and the DC edge, route leaking, more than one hand-off, OSPF on the hand-off, and a DC edge pair.
+TTL decrements are not shown in the x-ray. Not modelled in this version: a firewall between the L3Out and the DC edge, route leaking, more than one hand-off, OSPF on the hand-off, and a DC edge pair.
 
 ## Cisco SD-Access
 
