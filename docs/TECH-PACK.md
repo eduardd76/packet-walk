@@ -2,7 +2,7 @@
 
 A technology pack teaches one forwarding technology: Cisco ACI today, and later VXLAN EVPN, OSPF, a firewall, and so on. The core draws the 3D scene, runs the timeline, and shows the inspector and switch commands. The pack decides **what happens to the packet, and why**.
 
-`tech/evpn/` is the smallest complete pack with a Switches dialog, `tech/sdwan/` one without (its own node types and a controller), and `tech/aci/` the largest. Read one next to this page.
+`tech/evpn/` is the smallest complete pack with a Switches dialog, `tech/sdwan/` one without (its own node types and a controller), `tech/sda/` one that draws control-plane messages as `hop` steps in their own leg, and `tech/aci/` the largest. Read one next to this page.
 
 ## Files
 
