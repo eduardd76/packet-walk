@@ -15,7 +15,7 @@ const SdaConfig = (() => {
       {id:"edge1",name:"Edge-1",rloc:"192.168.255.1"},
       {id:"edge2",name:"Edge-2",rloc:"192.168.255.2"}],
     intermediates:[{id:"int1",name:"Int-1"},{id:"int2",name:"Int-2"}],
-    // One border, internal and external, with the control plane collocated. handoff: VRF-lite toward the
+    // One Anywhere border (internal and external), with the control plane collocated. handoff: VRF-lite toward the
     // fusion device, one VLAN (SVI + eBGP) per VN. internalPrefixes: what the internal border registers in LISP.
     borders:[{id:"bcp1",name:"Border/CP-1",rloc:"192.168.255.10",cp:true,
       handoff:{interface:"Gi1/0/48",vlans:[{vn:"campus",vlan:3001},{vn:"iot",vlan:3002}]},

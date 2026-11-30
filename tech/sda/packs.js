@@ -33,7 +33,7 @@ const SdaPacks = (() => {
       presets:[
         {id:"miss",label:"Emp-1 → Srv-1, map-cache empty",flow:{source:"emp1",destination:"srv1",protocol:"TCP",dstPort:443,learned:false}}],
       verify:["show lisp instance-id {vns.campus.instanceId} ipv4 server {endpoints.srv1.ip}/32  ({borders.bcp1.name}: registered by {edges.edge2.rloc}, proxy-reply)",
-        "show lisp instance-id {vns.campus.instanceId} ipv4 map-cache  ({edges.edge1.name}: before the first packet, only 0.0.0.0/0 send-map-request; after, {endpoints.srv1.ip}/32)",
+        "show lisp instance-id {vns.campus.instanceId} ipv4 map-cache  ({edges.edge1.name}: before the first packet, 0.0.0.0/0 static-send-map-request, Encapsulating to proxy ETR {borders.bcp1.rloc}, plus a send-map-request entry per fabric pool prefix; after, {endpoints.srv1.ip}/32)",
         "show lisp session  ({edges.edge1.name}: the session to the Map-Server {borders.bcp1.rloc} is Up)"]},
     {id:"policy",group:"Group-based policy",title:"Group-based policy (SGACL)",
       summary:"ISE pushes the TrustSec matrix. The egress edge reads the source SGT from the VXLAN-GPO header and the destination SGT from its own binding, then applies the cell's SGACL: Employees → Servers allows HTTPS only, Contractors → Servers is denied, and Employees ↔ Employees has no cell, so the default permits it, even on one edge.",
@@ -45,7 +45,8 @@ const SdaPacks = (() => {
         "show cts rbacl Allow_HTTPS  ({edges.edge2.name}: permit tcp dst eq 443)",
         "show cts role-based counters from {groups.contractors.sgt} to {groups.servers.sgt}  ({edges.edge2.name}: SW-Denied or HW-Denied goes up)",
         "show cts role-based sgt-map vrf {vns.campus.name} all  ({edges.edge2.name}: {endpoints.srv1.ip} → SGT {groups.servers.sgt})",
-        "ISE: Work Centers > TrustSec > TrustSec Policy > Egress Policy > Matrix (the cells and their catch-all)"]},
+        "show running-config | include cts role-based enforcement  ({edges.edge1.name}: the global command and vlan-list {pools.users.vlan}: Emp-1 → Emp-2 is bridged in that VLAN)",
+        "Catalyst Center: Policy > Group-Based Access Control (where the matrix is authored), synced to ISE: Work Centers > TrustSec > TrustSec Policy > Egress Policy > Matrix (the cells and their catch-all)"]},
     {id:"outside",group:"Leaving the fabric",title:"Leaving the fabric",
       summary:"Addresses no fabric host owns get a negative Map-Reply (forward-native); with use-petr the edge encapsulates to the border, which decapsulates into the VRF and hands off to the fusion device over VRF-lite. A prefix the internal border registered resolves like a host. A VN reaches only what the fusion advertises into it.",
       presets:[
