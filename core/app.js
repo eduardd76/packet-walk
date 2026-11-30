@@ -57,7 +57,7 @@ $("cli-copy").addEventListener("click",async()=>{
 
 function paintInspector() {
   const active=run.steps[step];
-  const leg=active.leg&&run.legs?.[active.leg-1]?.label.split(" · ")[0];
+  const leg=active.leg&&run.legs?.[active.leg-1]?.label?.split(" · ")[0];
   $("step-index").textContent="STEP "+(step+1)+" / "+run.steps.length+" · "+run.nodes[active.at].label.toUpperCase()+(leg?" · "+leg.toUpperCase():"");
   $("step-title").textContent=active.title;
   $("step-description").textContent=active.detail;

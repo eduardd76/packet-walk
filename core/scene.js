@@ -171,21 +171,25 @@ function createScene(canvas, onSelect) {
         continue;
       }
       const legs=[...new Set(stages.map((s)=>s.leg??0))];
-      if (legs.length<2&&stages.length<=6) {
-        // The standard tray: 3 columns, up to 2 rows, in a serpentine.
+      if (legs.length<2) {
+        // The standard tray: 3 columns in a serpentine, 2 rows (tighter rows above 6 steps).
+        const compact=stages.length>6;
         layout[id]=stages.map((stage,i)=>{
           const row=Math.floor(i/3), column=row%2===0?i%3:2-i%3;
-          return place(stage,[x+(column-1)*1.50,y+.19,z+.61-row*1.16],.70,.46);
+          return place(stage,[x+(column-1)*1.50,y+.19,z+(compact?.77-row*.77:.61-row*1.16)],.70,compact?.33:.46);
         });
         continue;
       }
-      // More steps, or steps of more than one leg (step.leg): rows of 3 read left to right, one band of rows
-      // per leg, front to back, sized so every block stays inside the tray.
-      const groups=legs.length>1?legs.map((l)=>stages.filter((s)=>(s.leg??0)===l)):[stages];
-      const rows=groups.flatMap((g,gi)=>Array.from({length:Math.ceil(g.length/3)},(_,r)=>({leg:legs.length>1?legs[gi]:0,items:g.slice(r*3,r*3+3)})));
-      const gap=Math.min(1.16,2.3/rows.length), hd=Math.min(.46,gap*.42), rowZ=(r)=>z+gap*(rows.length-1)/2-r*gap;
-      layout[id]=rows.flatMap((row,r)=>row.items.map((stage,c)=>place(stage,[x+(c-1)*1.50,y+.19,rowZ(r)],.70,hd)));
-      if (legs.length>1) bands[id]=rows.map((row,r)=>({leg:row.leg,z:rowZ(r),hd:gap*.47}));
+      // Steps of more than one leg (step.leg): one band per leg, front to back, rows of up to 4 read left to right,
+      // sized so every block stays inside the tray.
+      const groups=legs.map((l)=>stages.filter((s)=>(s.leg??0)===l));
+      const rows=groups.flatMap((g,gi)=>Array.from({length:Math.ceil(g.length/4)},(_,r)=>({leg:legs[gi],items:g.slice(r*4,r*4+4)})));
+      const gap=Math.min(1.16,2.3/rows.length), hd=Math.min(.42,gap*.4), rowZ=(r)=>z+gap*(rows.length-1)/2-r*gap;
+      layout[id]=rows.flatMap((row,r)=>row.items.map((stage,c)=>place(stage,[x+(c-1.5)*1.18,y+.19,rowZ(r)],.55,hd)));
+      bands[id]=groups.map((g,gi)=>{
+        const mine=rows.map((row,r)=>row.leg===legs[gi]?rowZ(r):null).filter((v)=>v!==null);
+        return {leg:legs[gi],z:(Math.max(...mine)+Math.min(...mine))/2,hd:(Math.max(...mine)-Math.min(...mine))/2+gap*.48};
+      });
     }
     return {layout,steps,sizes,bands};
   }
@@ -279,7 +283,7 @@ function createScene(canvas, onSelect) {
 
     // Labels are queued and placed last, highest priority first: a label that would cover one already placed
     // tries its alternative points and a nudge up or down; optional ones are skipped when nothing fits.
-    // Text that is too wide is cut with an ellipsis, never squeezed.
+    // Text that is too wide shrinks, then narrows a little, and only then is cut with an ellipsis.
     const queue=[];
     const put=(text,point,color,size,prio,options={})=>{ if (text) queue.push({text:String(text),point,color,size,prio,...options}); };
     // Too wide: first a slightly smaller font (down to 80%), then glyphs down to 62% width (fillText's maxWidth),
@@ -295,8 +299,8 @@ function createScene(canvas, onSelect) {
       while (cut.length>1&&ctx.measureText(cut+"…").width>max*1.6) cut=cut.slice(0,-1);
       return cut+"…";
     }
-    function flush() {
-      const placed=[];
+    function flush(reserved=[]) {
+      const placed=[...reserved];
       const overlaps=(r)=>placed.some((q)=>r.x<q.x+q.w&&q.x<r.x+r.w&&r.y<q.y+q.h&&q.y<r.y+r.h);
       ctx.textAlign="center";
       ctx.textBaseline="middle";
@@ -322,6 +326,8 @@ function createScene(canvas, onSelect) {
         // Never past the canvas edge.
         const shift=Math.max(2-spot.r.x,Math.min(0,w-2-(spot.r.x+tw)));
         spot.x+=shift; spot.r.x+=shift;
+        const lift=Math.max(2-spot.r.y,Math.min(0,h-bottomInset-2-(spot.r.y+th)));
+        spot.y+=lift; spot.r.y+=lift;
         placed.push(spot.r);
         ctx.globalAlpha=item.alpha??1;
         if (item.pill) {
@@ -359,13 +365,13 @@ function createScene(canvas, onSelect) {
         if (stage.id==="transit") return [stagePoint(prior),xyz(run.spine),stagePoint(run.steps[index+1])];
         // step.via: the packet crosses that node (e.g. a second spine) between the previous step and the next.
         if (stage.via&&prior) return [stagePoint(prior),xyz(stage.via),stagePoint(run.steps[index+1]??stage)];
-        if (stage.id==="ingress") return [xyz("web"),[...destination.slice(0,2),xyz(stage.at)[2]+sizes[stage.at].hd+.02],destination];
-        if (stage.id==="deliver") return [stagePoint(prior),destination,[destination[0],destination[1],xyz(stage.at)[2]+sizes[stage.at].hd+.02],xyz("app")];
+        if (stage.id==="ingress") return [xyz("web"),[...destination.slice(0,2),xyz(stage.at)[2]+(sizes[stage.at]?.hd??1.35)+.02],destination];
+        if (stage.id==="deliver") return [stagePoint(prior),destination,[destination[0],destination[1],xyz(stage.at)[2]+(sizes[stage.at]?.hd??1.35)+.02],xyz("app")];
         if (prior?.at===stage.at) return [stagePoint(prior),destination];
         return [destination];
       })();
       // A later leg that crosses the same device again bends a little aside there, so both crossings stay visible.
-      return stage.leg>1&&path.length>2?path.map((p,i)=>i&&i<path.length-1?[p[0]+.22*(stage.leg-1),p[1],p[2]+.22*(stage.leg-1)]:p):path;
+      return stage.leg>1&&(stage.id==="transit"||stage.via)&&path.length>2?path.map((p,i)=>i&&i<path.length-1?[p[0]+.22*(stage.leg-1),p[1],p[2]+.22*(stage.leg-1)]:p):path;
     });
 
     // Floor grid: the sample's 16x10 grid, grown to cover larger fabrics.
@@ -396,7 +402,7 @@ function createScene(canvas, onSelect) {
           if (style.label&&!faint&&(!small||touches)) {
             const at=(t)=>[ax+(bx-ax)*t,ay+(by-ay)*t+.42,az+(bz-az)*t];
             put(style.label,at(.5),down?"#c98793":ember?"#f0b48c":"#e9c88a",small?8:10,touches?4:6,
-              {alts:[at(.68),at(.32)],optional:!touches,maxWidth:scale*4.2});
+              {alts:[at(.68),at(.32),at(.8),at(.2)],optional:!touches,maxWidth:scale*6});
           }
           continue;
         }
@@ -414,7 +420,7 @@ function createScene(canvas, onSelect) {
     }
     // node.shape "cloud": a flat cloud of lobes (e.g. the internet); strokes first, then fills, so only the outline shows.
     function cloud([x,y,z],active) {
-      const lobes=[[-.62,.05,.42],[-.2,-.2,.52],[.32,-.12,.5],[.7,.1,.38],[.05,.24,.45]].map((l)=>l.map((v)=>v*1.3));
+      const lobes=[[-.62,.05,.42],[-.2,-.2,.52],[.32,-.12,.5],[.7,.1,.38],[.05,.24,.45]].map((l)=>l.map((v)=>v*1.6));
       for (const [yy,fill,edge] of [[y-.32,"#10242b","#45707a"],[y,"#1d3a44",active?mint:"#6f9aa3"]]) {
         const rings=lobes.map(([dx,dz,r])=>Array.from({length:28},(_,i)=>{
           const a=i/28*Math.PI*2;
@@ -444,7 +450,11 @@ function createScene(canvas, onSelect) {
           box([x+offset*hw/2.62,y-.048,z+hd+.01],.061,.035,.055,ember?palettes.emberStud:palettes.node,ember?"#b07c5a":"#719299");
         }
         // One band of rows per leg: a thin tab in the leg's colour on the tray's left edge.
-        for (const band of bands[id]??[]) box([x-hw+.3,y-.02,band.z],.05,band.hd,.04,[legColor(band.leg),legColor(band.leg),legColor(band.leg)],legColor(band.leg));
+        for (const band of bands[id]??[]) {
+          const c=legColor(band.leg), tint=c+"2e";
+          box([x,y-.03,band.z],hw-.3,band.hd,.02,[tint,tint,tint],c+"66");
+          box([x-hw+.3,y-.01,band.z],.07,band.hd,.04,[c,c,c],c);
+        }
       } else if (node.compact) {
         box([x,y-.12,z],.98,.42,.3,palettes.compact,active?mint:"#3a5359");
       } else if (node.shape==="cloud") {
@@ -488,7 +498,7 @@ function createScene(canvas, onSelect) {
         // step.badge {text, tone: permit|deny|rewrite}: a verdict pinned above the device once the packet has reached that step.
         const tones={permit:mint,deny:red,rewrite:"#f0b48c"};
         layout[id].filter(({stage,index})=>stage.badge&&index>=0&&(index<step||(index===step&&position>=.6)))
-          .forEach(({stage,index},k)=>put(stage.badge.text,[x,y+1.05+k*.5,z-hd-.25],tones[stage.badge.tone]??"#ccdedf",small?8:10,1,
+          .forEach(({stage,index},k)=>put(stage.badge.text,[x,y+1.0+k*.48,z],tones[stage.badge.tone]??"#ccdedf",small?8:10,1,
             {pill:true,alpha:index===step?1:.8,maxWidth:small?scale*4:scale*5.2}));
       } else if (node.compact) {
         put(node.label,[x,y-.08,z+.1],"#8ca7ab",showFabric?(small?7:10):13,3,{maxWidth:scale*2.3});
@@ -498,7 +508,7 @@ function createScene(canvas, onSelect) {
         // A long "A → B" name takes two lines.
         const [first,second]=name.split(" → ");
         const lift=node.shape==="cloud"?.12:.23;
-        put(first,[x,y+lift,z-(second?.18:0)],color,tagSize,3,{maxWidth:node.type==="Endpoint"?width:scale*3.4});
+        put(first,[x,y+lift,z-(second?.18:0)],color,tagSize,3,{maxWidth:node.type==="Endpoint"?width:scale*4.4});
         if (second) put("→ "+second,[x,y+lift,z+.22],color,small?7:10,3,{maxWidth:width});
         // The leaf port and VLAN, on the access link a third of the way from the endpoint to its leaf.
         const leaf=node.port&&run.links.find(([a])=>a===id)?.[1];
@@ -506,22 +516,27 @@ function createScene(canvas, onSelect) {
           const [lx,ly,lz]=xyz(leaf), at=(t)=>[x+(lx-x)*t,y+(ly-y)*t,z+(lz-z)*t];
           const onPort=(id==="web"&&current.id==="ingress")||(id==="app"&&current.id==="deliver");
           if (!small||onPort) put(node.port,at(.36),onPort?mint:"#9fc3bd",showFabric?(small?8:10):12,onPort?2:5,
-            {alts:[at(.5),at(.22)],optional:!onPort,maxWidth:scale*3.8});
+            {alts:[at(.5),at(.22),at(.62),at(.12)],optional:small&&!onPort,maxWidth:scale*3.8});
         }
       }
     }
-    flush();
-
-    if (showFabric || current.at===camera.target) {
+    // The packet's place on its path: labels keep clear of it.
+    const showPacket=showFabric || current.at===camera.target;
+    let px=0, py=0;
+    if (showPacket) {
       const points=paths[step].map(([x,y,z])=>project([x,y+.27,z]));
       const lengths=points.slice(1).map((p,i)=>Math.hypot(p.x-points[i].x,p.y-points[i].y));
       let remaining=lengths.reduce((total,length)=>total+length,0)*position;
       let i=0;
       while (i<lengths.length-1 && remaining>lengths[i]) remaining-=lengths[i++];
       const a=points[i], b=points[i+1]??a, t=lengths[i]?remaining/lengths[i]:0;
+      px=a.x+(b.x-a.x)*t; py=a.y+(b.y-a.y)*t;
+    }
+    flush(showPacket?[{x:px-9,y:py-7,w:18,h:14}]:[]);
+
+    if (showPacket) {
       // The packet is always an intense red with a hot core; drops are still marked by the red path,
       // the red policy block, and the DROP label.
-      const px=a.x+(b.x-a.x)*t, py=a.y+(b.y-a.y)*t;
       ctx.save();
       ctx.shadowColor=packetRed;
       ctx.shadowBlur=22;

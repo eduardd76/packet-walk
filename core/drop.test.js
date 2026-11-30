@@ -29,3 +29,6 @@ test("legColor: a run's own leg colour wins, else cyan then violet; no leg, no c
   assert.equal(Core.legColor({},1),"#5cc8e6");
   assert.equal(Core.legColor({legs:[{label:"a"}]},undefined),null);
 });
+test("legColor: legs past the third still get a colour, so the strip and the scene agree", () => {
+  assert.equal(Core.legColor({},4),"#7fb8a8");
+});

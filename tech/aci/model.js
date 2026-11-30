@@ -818,7 +818,7 @@ const AciLab = (() => {
     const endpointXyz=[layout[compute][0]-(local?1.5:0)*(inbound?-1:1),0,3.5];
     const fwX=fwEdge?besideFabric(cfg,plan,routerLeaf):0;
     if (fwEdge) nodes[fwEdge.id]=fwNode(fwEdge,fwX);
-    const routerXyz=fwEdge?[fwX,0,4.5]:[layout[routerLeaf][0]+(local?1.5:0)*(inbound?-1:1),0,3.5];
+    const routerXyz=fwEdge?[fwX,0,4.9]:[layout[routerLeaf][0]+(local?1.5:0)*(inbound?-1:1),0,3.5];
     nodes.web=inbound?{type:"Endpoint",label:routerLabel+" · "+externalIp,xyz:routerXyz}:{type:"Endpoint",label:ep.name,xyz:endpointXyz};
     nodes.app=inbound?{type:"Endpoint",label:ep.name,xyz:endpointXyz}:{type:"Endpoint",label:routerLabel,xyz:routerXyz};
     if (fwEdge) nodes[inbound?"web":"app"].shape="cloud";
