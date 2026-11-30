@@ -135,3 +135,8 @@ test("config: a saved 2-leaf lab without Leaf 103 still validates and traces", (
   const p = TwinPacks.packs.flatMap((k) => k.presets).find((x) => x.id === "fw-hairpin");
   assert.equal(AciLab.trace(c, ix, TwinPacks.resolveFlow(p, c)).outcome, "deliver");
 });
+test("use cases: \"Three leaves\" is unavailable on a saved 2-leaf lab, where its title would be false", () => {
+  const p = TwinPacks.packs.flatMap((k) => k.presets).find((x) => x.id === "fw-three-leaves");
+  assert.equal(TwinPacks.available(p, demo), true);
+  assert.equal(TwinPacks.available(p, legacy()), false);
+});

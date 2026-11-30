@@ -319,8 +319,9 @@ test("A2: the egress leaf's learning only helps the reply direction", () => {
 });
 
 test("A3: L3Out policy text no longer claims 'never on the border leaf'", () => {
-  const run = ext({source: "web02", destination: "ext", externalIp: "198.19.99.10"});
-  assert.equal(fact(step(run, "policy"), "Enforced on"), "Leaf 102");
+  const c = structuredClone(cfg); c.endpoints.find((e) => e.id === "web02").leaf = "l103"; // a host on the border leaf
+  const run = AciLab.trace(c, TwinConfig.validate(c), {protocol: "TCP", dstPort: 443, source: "web02", destination: "ext", externalIp: "198.19.99.10"});
+  assert.equal(fact(step(run, "policy"), "Enforced on"), "Leaf 103");
   assert.match(step(run, "policy").detail, /unless the endpoint is on the border leaf itself/);
 });
 
@@ -740,4 +741,13 @@ test("inbound: the partner's L3Out is the one its external EPG belongs to, not t
   const run = AciLab.trace(c, TwinConfig.validate(c), {source: "ext", externalIp: "198.19.20.15", destination: "web01", protocol: "TCP", dstPort: 443});
   assert.ok(step(run, "firewall"), "enters through FW-Edge, the peer of L3Out-WAN");
   assert.equal(step(run, "from-firewall").at, c.l3outs.find((o) => o.id === "wan").leaf);
+});
+
+test("inbound: a flow that names its L3Out enters there", () => {
+  const c = structuredClone(cfg);
+  c.l3outs.push({id: "wan2", name: "L3Out-B2B", vrf: "prod", leaf: "l101", port: "Eth1/47", vlan: 2047, ip: "198.19.254.1/30",
+    peer: "198.19.254.2", protocol: "BGP", routes: ["10.99.0.0/16"]});
+  const run = AciLab.trace(c, TwinConfig.validate(c), {source: "ext", externalIp: "198.19.20.15", destination: "web01", protocol: "TCP", dstPort: 443, l3out: "wan2"});
+  assert.equal(step(run, "firewall"), undefined, "L3Out-B2B has no firewall peer");
+  assert.equal(step(run, "ingress").at, "l101");
 });

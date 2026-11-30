@@ -89,8 +89,7 @@ const TwinPacks = (() => {
       presets:[
         {id:"l3out-out",label:"Web to the internet",flow:{source:"web01",destination:"ext",externalFrom:"internet",permit:"web-internet"}},
         {id:"l3out-partner",label:"Partner into Web (/24 wins)",flow:{source:"ext",externalFrom:"partner",destination:"web01",permit:"partner-web"}},
-        {id:"l3out-blocked",label:"Internet into Web (0/0, dropped)",flow:{source:"ext",externalFrom:"internet",destination:"web01",portFrom:"partner-web"}},
-        {id:"l3out-other-leaf",label:"From another leaf (Web-02)",flow:{source:"web02",destination:"ext",externalFrom:"internet",permit:"web-internet"}}],
+        {id:"l3out-blocked",label:"Internet into Web (0/0, dropped)",flow:{source:"ext",externalFrom:"internet",destination:"web01",portFrom:"partner-web"}}],
       verify:["show ip route vrf {tenant}:{vrfs.prod.name}  (border leaf: routes from {l3outs.wan.peer})",
         "show bgp ipv4 unicast summary vrf {tenant}:{vrfs.prod.name}  (border leaf)",
         "show system internal policy-mgr prefix  (compute leaf: external EPG prefixes and pcTags)",
@@ -104,7 +103,7 @@ const TwinPacks = (() => {
         {id:"fw-same-subnet",label:"Same subnet: no firewall",flow:{source:"za1",destination:"za2",protocol:"TCP",dstPort:443}},
         {id:"fw-reply",label:"Reply in the session",flow:{source:"zb1",destination:"za1",protocol:"TCP",srcPort:443,dstPort:51000,reply:true}},
         {id:"fw-no-session",label:"Reply with no session (dropped)",flow:{source:"zb1",destination:"za1",protocol:"TCP",srcPort:22,dstPort:51000,reply:true}},
-        {id:"fw-three-leaves",label:"Three leaves: firewall on the service leaf",flow:{source:"za1",destination:"zb2",protocol:"TCP",dstPort:443}}],
+        {id:"fw-three-leaves",label:"Three leaves: firewall on the service leaf",threeLeaves:true,flow:{source:"za1",destination:"zb2",protocol:"TCP",dstPort:443}}],
       verify:["show endpoint mac {firewalls.fw-int.mac}  (firewall leaf: the same MAC in {bds.zone-a.name} and {bds.zone-b.name}, on the firewall trunk)",
         "moquery -c fvBD -f 'fv.BD.name==\"{bds.zone-a.name}\"' | egrep 'unicastRoute|unkMacUcastAct|arpFlood'  (APIC: unicastRoute no, flood, ARP flooding yes)",
         "show vlan extended  (firewall leaf: VLANs {endpoints.za1.vlan} and {endpoints.zb1.vlan} on the firewall port map to {epgs.zone-a.name} and {epgs.zone-b.name})",
@@ -183,8 +182,16 @@ const TwinPacks = (() => {
   const side = (id,preset,cfg) => id==="ext"?Boolean(preset.flow.externalIp||preset.flow.externalFrom&&outsideAddress(cfg,preset.flow.externalFrom)):Boolean(find(cfg,"endpoints",id));
   const available = (preset,cfg) => {
     const {source,destination,permit,avoid,portFrom,replyTo}=preset.flow, contract=permit??portFrom??avoid??replyTo;
-    return source!==destination&&side(source,preset,cfg)&&side(destination,preset,cfg)&&(!contract||Boolean(find(cfg,"contracts",contract)));
+    return source!==destination&&side(source,preset,cfg)&&side(destination,preset,cfg)&&(!contract||Boolean(find(cfg,"contracts",contract)))&&
+      (!preset.threeLeaves||threeLeaves(cfg,source,destination));
   };
+  // preset.threeLeaves: the source, the destination and the firewall that is the source zone's gateway sit on three
+  // different leaves (else the title would be false, e.g. on a 2-leaf lab saved before the service leaf).
+  function threeLeaves(cfg,source,destination) {
+    const [a,b]=[source,destination].map((id)=>find(cfg,"endpoints",id));
+    const gw=(cfg.firewalls??[]).flatMap((f)=>f.interfaces).find((i)=>i?.epg===a.epg)?.leaf;
+    return Boolean(gw)&&new Set([a.leaf,b.leaf,gw]).size===3;
+  }
   // The config a pack needs, derived from its presets: endpoints → EPGs → BDs → VRFs, the contracts
   // between those EPGs, and the leaves they sit on. Deriving it keeps the form right when a learner remaps things.
   function entitiesFor(pack,cfg) {
