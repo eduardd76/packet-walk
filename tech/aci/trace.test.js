@@ -524,3 +524,76 @@ test("x-ray: the gateway ARP reply gives the BD gateway MAC as the sender", () =
   const run = preset("arp-gateway");
   assert.match(field(run.steps.at(-1).packet, "arp", "sender"), /is at BD gateway MAC$/);
 });
+
+// ---- Network-centric zones: FW-Int is the gateway of L2-only BDs (hairpin through the firewall) ----
+const Core = require("../../core/registry.js");
+const zt = (flow, c = cfg) => AciLab.trace(c, TwinConfig.validate(c), {protocol: "TCP", dstPort: 443, ...flow});
+const ids = (run) => run.steps.map((s) => s.id);
+const zoneVnid = (id) => String(cfg.bds.find((b) => b.id === id).vnid);
+const allValues = (run) => run.steps.flatMap((s) => s.packet.flatMap((l) => l.fields.map(([, v]) => v)));
+
+test("zones: ZoneA-01 → ZoneB-01 hairpins through FW-Int with a bridged leg in each BD", () => {
+  const run = zt({source: "za1", destination: "zb1"});
+  assert.equal(run.outcome, "deliver");
+  assert.deepEqual(ids(run), ["ingress", "source-epg", "source-bd", "lookup", "policy", "encap", "transit", "decap", "egress-lookup", "to-firewall",
+    "firewall", "ingress-2", "lookup-2", "policy-2", "encap-2", "transit-2", "decap-2", "egress-lookup-2", "destination-epg", "deliver"]);
+  const encap = step(run, "encap").packet, encap2 = step(run, "encap-2").packet;
+  assert.equal(field(encap, "ivxlan", "VNID"), zoneVnid("zone-a"));
+  assert.equal(field(encap, "ivxlan", "sclass"), "16401");
+  assert.equal(field(encap2, "ivxlan", "VNID"), zoneVnid("zone-b"));
+  assert.equal(field(encap2, "ivxlan", "sclass"), "16402");
+  const fwStep = step(run, "firewall").packet;
+  assert.equal(field(fwStep, "eth", "src"), "0050.56aa.0001");
+  assert.equal(field(fwStep, "eth", "dst"), "0200.0000.0b11");
+  assert.equal(field(fwStep, "dot1q", "VLAN"), "302");
+  assert.equal(field(step(run, "to-firewall").packet, "dot1q", "VLAN"), "301");
+  assert.equal(field(run.packet, "eth", "dst"), "0050.56aa.0001", "the host sends to its gateway: the firewall's MAC");
+  const values = allValues(run);
+  assert.ok(!values.some((v) => /router MAC|gateway MAC/.test(v)), "bridged legs never show router or BD gateway MACs");
+  assert.ok(!values.includes("2600020"), "the VRF VNID is not the data-plane VNID on bridged legs");
+  assert.equal(step(run, "transit-2").via, run.steps.find((s) => s.id === "transit-2").at);
+});
+
+test("zones: FW-Int drops TCP/22 and the run says so on the firewall step", () => {
+  const run = zt({source: "za1", destination: "zb1", dstPort: 22});
+  assert.equal(run.outcome, "deny");
+  assert.equal(run.steps.at(-1).id, "firewall");
+  assert.equal(run.steps.at(-1).drop, true);
+  assert.equal(Core.dropIndex(run), run.steps.length - 1);
+});
+
+test("zones: with the destination on the firewall leaf the second leg stays local", () => {
+  const run = zt({source: "za1", destination: "zb2"});
+  assert.equal(run.outcome, "deliver");
+  assert.ok(!ids(run).includes("encap-2") && !ids(run).includes("transit-2"));
+});
+
+test("zones: hosts in the same subnet never reach the firewall", () => {
+  const run = zt({source: "za1", destination: "za2"});
+  assert.equal(run.outcome, "deliver");
+  assert.ok(!ids(run).includes("firewall"));
+});
+
+test("zones: a reply is allowed by the session; without a session it is dropped", () => {
+  const ok = zt({source: "zb1", destination: "za1", srcPort: 443, dstPort: 51000, reply: true});
+  assert.equal(ok.outcome, "deliver");
+  assert.match(fact(step(ok, "firewall"), "Decision"), /session/i);
+  const none = zt({source: "zb1", destination: "za1", srcPort: 22, dstPort: 51000, reply: true});
+  assert.equal(none.outcome, "deny");
+  assert.equal(none.steps.at(-1).id, "firewall");
+});
+
+test("zones: other networks and ARP for the firewall gateway are not modelled", () => {
+  const out = zt({source: "za1", destination: "web01"});
+  assert.equal(out.outcome, "unsupported");
+  assert.match(out.stopText, /firewall's routes/);
+  const arp = zt({source: "za1", destination: "zb1", traffic: "arp"});
+  assert.equal(arp.outcome, "unsupported");
+  assert.match(arp.stopText, /ARP for the firewall gateway/);
+});
+
+test("zones: a mapped firewall MAC follows into the trace", () => {
+  const c = JSON.parse(JSON.stringify(cfg));
+  c.firewalls[0].mac = "0050.56bb.0009";
+  assert.equal(field(step(zt({source: "za1", destination: "zb1"}, c), "firewall").packet, "eth", "src"), "0050.56bb.0009");
+});
