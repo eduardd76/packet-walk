@@ -257,13 +257,15 @@ function createScene(canvas, onSelect) {
     const {layout,steps}=layoutStages(run);
     const xyz=(id)=>run.nodes[id].xyz;
     const stagePoint=(stage)=>steps.get(stage.id)??xyz(stage.at);
-    const denied=run.outcome==="deny" && current.id==="policy";
+    const denied=step===PacketWalk.dropIndex(run);
     const paths=run.steps.map((stage,index) => {
       const prior=run.steps[index-1];
       const destination=stagePoint(stage);
       // step.hop: the packet moves straight from the previous step's node to this one (a direct device link).
       if (stage.hop&&prior) return [stagePoint(prior),destination];
       if (stage.id==="transit") return [stagePoint(prior),xyz(run.spine),stagePoint(run.steps[index+1])];
+      // step.via: the packet crosses that node (e.g. a second spine) between the previous step and the next.
+      if (stage.via&&prior) return [stagePoint(prior),xyz(stage.via),stagePoint(run.steps[index+1]??stage)];
       if (stage.id==="ingress") return [xyz("web"),[...destination.slice(0,2),xyz(stage.at)[2]+1.37],destination];
       if (stage.id==="deliver") return [stagePoint(prior),destination,[destination[0],destination[1],xyz(stage.at)[2]+1.37],xyz("app")];
       if (prior?.at===stage.at) return [stagePoint(prior),destination];

@@ -63,13 +63,13 @@ function paintInspector() {
   fillFacts("packet",ui.flowFacts?ui.flowFacts(run):[["Source",run.source.name],["Destination",run.destination.name]]);
   fillFacts("facts",active.facts);
   paintCheck(active.check);
-  const policy=run.steps.findIndex(({id})=>id==="policy");
+  const policy=run.steps.findIndex(({id})=>id==="policy"), dropAt=PacketWalk.dropIndex(run);
   const result=active.id==="deliver"?run.deliverText??"Delivered to "+run.host:
     active.id==="stop"?run.stopText??(run.outcome==="unsupported"?"Unsupported path":"No fabric path"):
-    run.outcome==="deny"&&step===policy?"Dropped on "+run.nodes[active.at].label:
+    step===dropAt?"Dropped on "+run.nodes[active.at].label:
     policy>=0&&step>=policy?"Permitted":"Evaluating flow";
   $("result").textContent=result;
-  $("result").style.color=active.id==="stop"||run.outcome==="deny"&&step===policy?"#ff9b92":"";
+  $("result").style.color=active.id==="stop"||step===dropAt?"#ff9b92":"";
   $("play").textContent=playing?"Ⅱ Pause":"▷ Play";
   $("previous").disabled=step===0;
   $("next").disabled=step===run.steps.length-1;

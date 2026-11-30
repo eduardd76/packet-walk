@@ -164,7 +164,14 @@ const PacketWalk = (() => {
     },
   };
 
+  // The step where the packet is dropped: a step marked drop:true, else (a denied run) its first policy step, else -1.
+  const dropIndex=(run)=>{
+    const marked=run.steps.findIndex((s)=>s.drop);
+    return marked>=0?marked:run.outcome==="deny"?run.steps.findIndex((s)=>s.id==="policy"):-1;
+  };
+
   return {
+    dropIndex,
     registerTech,
     useCaseKit,
     net,
