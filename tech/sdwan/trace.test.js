@@ -255,13 +255,17 @@ test("x-ray: IPsec outer headers are added at encap and removed at decap", () =>
   assert.deepEqual(layers(run.packet), ["ip", "l4"]);
   assert.equal(field(run.packet, "ip", "dst"), "10.100.10.10");
   const encap = step(run, "encap").packet;
-  assert.deepEqual(layers(encap), ["outer-ip", "outer-udp", "esp", "ip", "l4"]);
+  assert.deepEqual(layers(encap), ["outer-ip", "outer-udp", "esp", "label", "ip", "l4"], "the VPN label is an MPLS-style shim inside ESP, not an ESP field");
   assert.equal(field(encap, "outer-ip", "src"), "172.16.201.1");
   assert.equal(field(encap, "outer-ip", "dst"), "172.16.100.1");
   assert.equal(field(encap, "outer-udp", "dst port"), "12346");
-  const esp = encap.find((l) => l.id === "esp");
+  const esp = encap.find((l) => l.id === "esp"), label = encap.find((l) => l.id === "label");
   assert.equal(esp.enc, true);
-  assert.ok(esp.approx.includes("label"));
+  assert.ok(!esp.fields.some(([k]) => k === "label"));
+  assert.equal(field(encap, "label", "label"), "1002");
+  assert.ok(label.approx.includes("label"));
+  assert.equal(field(encap, "outer-udp", "src port"), "12346");
+  assert.ok(encap.find((l) => l.id === "outer-udp").approx.includes("dst port"), "base port: offset, port hopping or NAT can change it");
   assert.deepEqual(layers(step(run, "decap").packet), ["ip", "l4"]);
   assert.ok(step(run, "lookup").packet.find((l) => l.id === "ip").read.includes("dst"));
 });
@@ -284,4 +288,13 @@ test("x-ray: values follow a mapped lab", () => {
   cfg.tlocs.find((t) => t.id === "br1-mpls").ip = "172.31.1.1";
   const run = traceOn(cfg, {source: "pc1", destination: "app1"});
   assert.equal(field(step(run, "encap").packet, "outer-ip", "src"), "172.31.1.1");
+});
+
+test("x-ray: a policy that falls through to the default action still read the fields its sequences match", () => {
+  const run = trace({source: "pc1", destination: "app1", dstPort: 443});
+  const policy = step(run, "policy").packet;
+  assert.ok(policy.find((l) => l.id === "ip").read.includes("dst"));
+  assert.ok(policy.find((l) => l.id === "l4").read.includes("ports"));
+  const pos = trace({source: "pos1", destination: "pay1"});
+  assert.equal(step(pos, "policy").packet.some((l) => l.read), false, "VPN 20 is not in the vpn-list: nothing is evaluated");
 });

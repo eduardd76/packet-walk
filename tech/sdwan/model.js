@@ -113,13 +113,19 @@ const SdwanLab = (() => {
     const l4=c.protocol==="ICMP"?{id:"l4",name:"ICMP",group:orig,fields:[["type","echo request"]]}:
       {id:"l4",name:c.protocol,group:orig,fields:[["ports",c.srcPort+" → "+c.dstPort]]};
     const arrival=[{id:"ip",name:"IP",group:orig,fields:[["src",c.srcIp],["dst",c.dstIp]]},l4];
-    const m=c.decision.seq?.match??{};
-    const policyReads={ip:[...(m.srcLan?["src"]:[]),...(m.dstLan?["dst"]:[])],l4:m.dstPort!==undefined||m.protocol?["ports","type"]:[]};
+    // The fields the policy read: the matched sequence, or every sequence it checked before the default action.
+    const checked=c.decision.seq?[c.decision.seq]:c.decision.applies?c.dataPolicy?.sequences??[]:[];
+    const has=(f)=>checked.some(({match={}})=>f(match));
+    const policyReads={ip:[...(has((m)=>m.srcLan)?["src"]:[]),...(has((m)=>m.dstLan)?["dst"]:[])],
+      l4:has((m)=>m.dstPort!==undefined||m.protocol&&m.protocol!=="any")?["ports","type"]:[]};
     return Xray.walk(steps,arrival,(s,stack)=>({
       encap:()=>({stack:[
         {id:"outer-ip",name:"Outer IP",group:wan,fields:[["src",c.tunnel.local.ip],["dst",c.tunnel.remote.ip]]},
-        {id:"outer-udp",name:"UDP",group:wan,fields:[["dst port","12346"]]},
-        {id:"esp",name:"ESP",group:wan,fields:[["label",String(c.label)]],enc:true,approx:["label"]},...stack]}),
+        // Base port 12346 on both ends; a port offset, port hopping or NAT (learned through vBond/STUN) can change it.
+        {id:"outer-udp",name:"UDP",group:wan,fields:[["src port","12346"],["dst port","12346"]],approx:["src port","dst port"]},
+        // ESP's own header (SPI, sequence) is in clear; it encrypts what follows: the MPLS-style VPN label and the packet.
+        {id:"esp",name:"ESP",group:wan,fields:[["SPI · seq","in clear"]],desc:["SPI · seq"],enc:true},
+        {id:"label",name:"VPN label",group:wan,fields:[["label",String(c.label)]],approx:["label"]},...stack]}),
       decap:()=>({stack:stack.filter((l)=>l.group!==wan)}),
       policy:()=>({read:policyReads}),lookup:()=>({read:{ip:["dst"]}}),"egress-lookup":()=>({read:{ip:["dst"]}}),transit:()=>({read:{"outer-ip":["dst"]}}),
     })[s.id]?.());
