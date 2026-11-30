@@ -89,9 +89,11 @@ The editor checks references, subnet membership, duplicate IDs, and inconsistent
 | Web-01 → Orders-01 | ARP request | Off-subnet, so Web-01 ARPs for its gateway and Leaf 101 answers |
 | Billing-01 → Billing-02 | TCP/8443, destination not learned | BD-Legacy floods unknown unicast via GIPo instead of using the spine proxy |
 
-| Web-01 → 198.19.99.10 | TCP/443 | Routed by 0.0.0.0/0 to the border leaf (Leaf 102); classified as Internet (pcTag 15); permitted on Leaf 101 by Web-to-Internet |
-| 198.19.20.15 → Web-01 | TCP/443 | Partner's 198.19.20.0/24 beats 0.0.0.0/0; permitted on Leaf 101 by Partner-to-Web |
-| 198.19.99.10 → Web-01 | TCP/443 | Classified as Internet, which has no contract into Web; crosses the fabric and is dropped on Leaf 101 |
+| Web-01 → 198.19.99.10 | TCP/443 | Routed by 0.0.0.0/0 to the border leaf (Leaf 102); classified as Internet (pcTag 15); permitted on Leaf 101 by Web-to-Internet; FW-Edge (the L3Out peer) permits it and translates the source to 198.19.200.2 (PAT) |
+| 198.19.20.15 → Web-01 | TCP/443 | FW-Edge permits it (partner-to-web, no NAT); Partner's 198.19.20.0/24 beats 0.0.0.0/0; permitted on Leaf 101 by Partner-to-Web |
+| 198.19.99.10 → Web-01 | TCP/443 | Dropped by FW-Edge before the fabric: no rule lets the internet in (without FW-Edge it would cross the fabric and be dropped on Leaf 101: no contract into Web) |
+| Web-01 → 198.19.66.10 | TCP/443 | Permitted by the ACI contract, dropped by FW-Edge (block-bad-range) |
+| 198.19.20.15 → Orders-01 | TCP/8443 | FW-Edge permits it, the ACI contract on Leaf 102 drops it: both policies must allow it |
 
 | Orders-01 → Web-01 | TCP 8443 → 51000 (reply) | Permitted by Web-to-Orders' return rule, which matches source port 8443 |
 | Orders-01 → Web-01 | TCP 51000 → 8443 | Dropped: a provider cannot open sessions to its consumer |

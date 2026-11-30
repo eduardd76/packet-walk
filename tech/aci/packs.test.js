@@ -110,6 +110,8 @@ test("L3Out presets follow a learner's mapped subnets and keep their outcomes", 
     {type: "externalEpgs", id: "partner", key: "subnets", raw: "10.20.0.0/16"},
     {type: "l3outs", id: "wan", key: "routes", raw: "0.0.0.0/0, 10.20.0.0/16"},
   ]);
+  // The perimeter firewall's rule names the partner range too: a learner who maps the partner updates it as well.
+  lab.firewalls.find((f) => f.id === "fw-edge").rules.find((r) => r.name === "partner-to-web").src = "10.20.0.0/16";
   const labIndex = TwinConfig.validate(lab);
   const l3out = pack("l3out");
   const partner = l3out.presets.find((p) => p.id === "l3out-partner");
