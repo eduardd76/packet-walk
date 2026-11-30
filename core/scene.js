@@ -47,6 +47,7 @@ function createScene(canvas, onSelect) {
     });
   }
 
+  let bottomInset=0;
   // Zoom by factor f around (cx, cy) in canvas pixels: the point under the cursor stays put.
   function zoomAt(f, cx, cy) {
     const w=canvas.clientWidth, h=canvas.clientHeight;
@@ -199,10 +200,11 @@ function createScene(canvas, onSelect) {
     });
     const left=Math.min(...extents.map(({x})=>x)), right=Math.max(...extents.map(({x})=>x));
     const top=Math.min(...extents.map(({y})=>y)), bottom=Math.max(...extents.map(({y})=>y));
-    const scale=Math.min((w-26)/(right-left),(h-110)/(bottom-top))*camera.zoom;
+    // A docked overlay (the packet x-ray) covers the bottom: fit the fabric into the area above it.
+    const scale=Math.min((w-26)/(right-left),(h-110-bottomInset)/(bottom-top))*camera.zoom;
     function project(point) {
       const p=view(point);
-      return {x:w/2+camera.panX+(p.x-(left+right)/2)*scale,y:h/2+camera.panY+(p.y-(top+bottom)/2)*scale,d:p.d};
+      return {x:w/2+camera.panX+(p.x-(left+right)/2)*scale,y:(h-bottomInset)/2+camera.panY+(p.y-(top+bottom)/2)*scale,d:p.d};
     }
 
     function line(a,b,color,width=1,dash=[]) {
@@ -391,5 +393,7 @@ function createScene(canvas, onSelect) {
     reset:()=>{Object.assign(camera,{yaw:-.14,pitch:.65}); unzoom();},
     // Buttons zoom around the centre of the view; returns the new zoom so the caller can disable buttons at a limit.
     zoom:(f)=>{zoomAt(f,canvas.clientWidth/2,canvas.clientHeight/2); return camera.zoom;},
+    // Pixels at the bottom of the canvas hidden by a docked overlay; layout coordinates do not change.
+    inset:(px)=>{bottomInset=Math.max(0,Number(px)||0);},
     zoomLimits};
 }
