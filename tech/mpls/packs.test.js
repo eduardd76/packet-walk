@@ -56,6 +56,6 @@ test("applyValues keeps presets valid", () => {
   MplsConfig.validate(cfg);
   const r = run(cfg, "l3vpn", "a1-a2");
   assert.equal(r.outcome, "deliver");
-  assert.equal(r.steps.find((s) => s.id === "impose").badge.text, "push 16040 | 24005");
+  assert.equal(r.steps.find((s) => s.id === "impose").badge.text, "push 16040 | 24006");
   assert.equal(run(cfg, "rt", "typo").outcome, "deliver", "fixing the import RT fixes the VPN");
 });

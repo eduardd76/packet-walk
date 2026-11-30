@@ -105,7 +105,7 @@ const MplsLab = (() => {
         if (c.ldp) return ck("show mpls ldp bindings "+r.nh+"/32","Remote binding from "+c.next.name+" ("+c.next.loopback+":0): "+(c.path.length===2?(c.expNull?"ExpNull: "+c.srcPe.name+" pushes label 0 above the VPN label.":"ImpNull: "+c.srcPe.name+" pushes only the VPN label."):"label "+c.out(0)+", the label "+c.srcPe.name+" pushes.")+" Its own local binding is different: LDP labels are local to each router. IOS XE: show mpls ldp bindings "+r.nh+" 32; Junos: show ldp database.",true);
         return ck("show mpls forwarding prefix "+r.nh+"/32","Outgoing Label "+c.outText(0)+" toward "+c.next.name+(c.path.length===2?": "+r.pe.name+" is the next hop and asked for "+(c.expNull?"explicit-null":"implicit-null")+", so its SR label "+c.sidLabel+" is not used":
           ": prefix-SID index "+r.pe.sidIndex+" + SRGB base "+c.srgb.base)+". show isis segment-routing label table lists "+c.sidLabel+" for "+r.nh+"/32. IOS XE: show mpls forwarding-table "+r.nh+" 32; Junos: show route table inet.3 "+r.nh+".",c.path.length===2);
-      case "impose": return ck("show cef vrf "+vrf+" "+c.dstIp,"via "+r.nh+"/32, next hop "+c.next.name+", labels imposed {"+c.imposed.join(" ")+"}. IOS XE: show ip cef vrf "+vrf+" "+c.dstIp+" detail; Junos: show route forwarding-table vpn "+vrf+" destination "+c.dstIp+".",true);
+      case "impose": return ck("show cef vrf "+vrf+" "+c.dstIp,"via "+r.nh+"/32, next hop "+c.next.name+", labels imposed {"+(c.imposed.length===1?"ImplNull ":"")+c.imposed.join(" ")+"}. IOS XE: show ip cef vrf "+vrf+" "+c.dstIp+" detail; Junos: show route forwarding-table vpn "+vrf+" destination "+c.dstIp+".",true);
       case "unlabelled": return ck("show mpls forwarding labels "+hop.in,"Outgoing Label Unlabelled toward "+hop.nextName+": no LDP binding from it. The router removes the label stack and sends a plain IP packet.",true);
       case "vpn-label": return ck("show mpls forwarding labels "+r.label,c.perVrf?"Outgoing Label Aggregate, Prefix or ID "+vrf+": Per-VRF Aggr[V]: the label selects the VRF, then an IP lookup.":
         "Outgoing Label Unlabelled, Prefix or ID "+r.prefix+"[V], via the CE on "+r.site.interface+": the label points straight at the CE, no IP lookup.",true);
@@ -275,7 +275,7 @@ const MplsLab = (() => {
           ["VPN label",route.label+" (illustrative)"],["Learned via",viaBgp]]);
       if (nhDown) {
         inStep("stop","No next hop","Dropped: next hop "+route.nh+" unreachable",
-          srcPe.name+" drops the packet: the only path to "+route.prefix+" is via "+route.nh+", which is no longer in the IGP. "+(route.pe.id===down?"With "+route.pe.name+" down its VPNv4 routes are withdrawn; a second PE advertising the same site (multihoming) would take over.":""),
+          srcPe.name+" drops the packet: the only path to "+route.prefix+" is via "+route.nh+", which is no longer in the IGP. "+(route.pe.id===down?"With "+route.pe.name+" down its VPNv4 routes are withdrawn; a second PE advertising the same site (multihoming) would take over. ":"")+"An IGP summary or default route covering the loopbacks would keep "+route.nh+" looking reachable and black-hole the traffic instead.",
           [["Next hop",route.nh],["Result","Next hop unreachable → drop"]],{badge:{text:"next hop "+route.nh+" down",tone:"deny"}});
         return result({stopText:"Next hop "+route.nh+" unreachable"});
       }
@@ -304,14 +304,14 @@ const MplsLab = (() => {
       const why=ldp?ldpBreak===0?srcPe.name+" runs no LDP, so it holds no label bindings.":routers[1].name+" runs no LDP, so "+srcPe.name+" has no binding for "+route.nh+"/32 from its next hop: the outgoing label is Unlabelled.":
         route.pe.name+" advertises no prefix-SID for its loopback "+route.nh+", so no router has an SR label for it.";
       inStep("resolve","Resolve",
-        "No transport label for "+route.nh,spfText+why+" The twin drops the packet here. Real routers may instead send it with the VPN label only: the first P router does not know that label and drops it, a silent black hole. "+
+        "No transport label for "+route.nh,spfText+why+" Real routers typically forward with only the VPN label; the first P drops it, or misforwards it if it has bound that value locally. The twin stops at the ingress to show where the LSP is missing. "+
         (ldp?"Enable LDP on every core interface (mpls ldp, interface …).":"Give "+route.pe.name+"'s loopback a prefix-SID (router isis, interface Loopback0, address-family ipv4 unicast, prefix-sid index n), or run LDP and let SR and LDP interwork."),
         [...resolveFacts,["Transport label","None"]]);
       inStep("stop","No label","Dropped: no labelled path to "+route.pe.name,srcPe.name+" has a VPN route to "+route.prefix+" but no LSP to its next hop "+route.nh+". Without a transport label the P routers cannot carry the VPN label to "+route.pe.name+".",
         [["Next hop",route.nh],["Result","No transport label → drop"]],{badge:{text:"no label for "+route.nh,tone:"deny"}});
       return result({stopText:"No transport label for "+route.nh});
     }
-    const labelWhy=ldp?"With LDP every router binds its own local label to "+route.nh+"/32 and tells its neighbours; "+srcPe.name+" uses the label its next hop "+routers[1].name+" advertised: "+outLabel(0)+".":
+    const labelWhy=ldp?"With LDP every router binds its own local label to "+route.nh+"/32 and tells its neighbours; "+srcPe.name+" uses the label its next hop "+routers[1].name+" advertised: "+outLabel(0)+". When SR and LDP both run, IOS XR prefers the LDP label unless segment-routing mpls sr-prefer is set.":
       "With SR the label is the SRGB base "+cfg.srgb.base+" + "+route.pe.name+"'s prefix-SID index "+sid+" = "+sidLabel+", the same on every router (uniform SRGB), advertised in IS-IS.";
     inStep("resolve","Resolve","Resolve next hop "+route.nh,
       spfText+labelWhy+(k===1?" "+route.pe.name+" is the next hop itself, so "+(expNull?"it asked for explicit-null: label 0 goes on top.":"it asked for implicit-null (PHP): no transport label is pushed."):""),
@@ -325,18 +325,19 @@ const MplsLab = (() => {
       const r=index.routers.get(h.at), next=index.routers.get(path[h.i+1]);
       if (h.step==="unlabelled") {
         add(h.at,"unlabelled","Unlabelled",r.name+" has no label toward "+next.name,
-          r.name+" receives label "+h.in+", but "+next.name+" runs no LDP, so "+r.name+" has no binding from it: the outgoing label is Unlabelled. "+r.name+" removes the whole label stack, VPN label included, and sends a plain IP packet to "+next.name+".",
+          r.name+" receives label "+h.in+", but "+next.name+" runs no LDP, so "+r.name+" has no binding from it: the outgoing label is Unlabelled. On IOS (No Label) the whole stack is removed; the twin models that: "+r.name+" removes every label, VPN label included, and sends a plain IP packet to "+next.name+". Check the exact behaviour on your release.",
           [["Incoming label",String(h.in)],["Outgoing","Unlabelled → "+next.name],["VPN label","Removed"]],{hop:true,badge:{text:"unlabelled: stack removed",tone:"deny"}});
         add(next.id,"stop","Global lookup","Dropped: "+dstIp+" is not in the global table",
-          next.name+" receives an IP packet for "+dstIp+" without the VPN label, looks it up in its global table and has no route: customer routes live only in the VRF. This is why every router on an LDP path needs LDP; SR avoids the problem when every router has a prefix-SID.",
+          next.name+" gets a plain IP packet for "+dstIp+" on a core interface, without the VPN label, which it looks up in its global table → drop: customer routes live only in the VRF"+(next.role==="P"?" and a P router holds none (with a default route it would misforward instead)":"")+
+          ". This is why every router on an LDP path needs LDP. SR avoids the problem when SR is enabled on every router on the path and the egress PE's loopback has a prefix-SID; transit routers need no SID of their own.",
           [["Table","Global (no VRF)"],["Result","No route → drop"]],{hop:true,badge:{text:"no route in global table",tone:"deny"}});
         return result({stopText:"LSP broken at "+r.name});
       }
       const pen=h.step==="penultimate";
       add(h.at,h.step,pen?(h.out==="pop"?"PHP":"Explicit-null"):"Swap",pen?(h.out==="pop"?"Pop the transport label (PHP)":"Swap to explicit-null"):"Swap "+h.in+" → "+h.out,
-        r.name+" reads only the top label "+h.in+" and never looks at the VPN label or the IP header: it holds no VRFs and no customer routes. "+
+        r.name+" switches on the top label "+h.in+" and does not route on the VPN label or the IP header (it may read deeper for the ECMP hash or an ICMP time-exceeded): it holds no VRFs and no customer routes. "+
         (pen?r.name+" is the penultimate hop: "+(h.out==="pop"?route.pe.name+" advertised implicit-null, so "+r.name+" pops the transport label and sends the packet with only the VPN label (Penultimate Hop Popping). The VPN label stays.":
-          route.pe.name+" advertised explicit-null, so "+r.name+" swaps to label 0 and the stack keeps two labels: "+route.pe.name+" can read the TC bits of the transport label (pipe and short-pipe QoS models).")
+          route.pe.name+" advertised explicit-null, so "+r.name+" swaps to label 0 and the stack keeps two labels: "+route.pe.name+" can still read the TC bits of the transport label (pipe model: the egress PE queues on the core's EXP/TC marking; short-pipe queues on the customer's IP DSCP and does not need explicit-null).")
           :(ldp?"LDP: the outgoing label is the one "+next.name+" bound, so the value changes ("+h.in+" → "+h.out+").":"SR: the outgoing label equals the incoming one, because every router uses the same SRGB."))+
         " The label TTL is decremented; the IP TTL is not.",
         [["Incoming label",String(h.in)],["Outgoing label",h.outText],["Next hop",next.name]],

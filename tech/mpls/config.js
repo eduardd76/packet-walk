@@ -11,18 +11,20 @@ const MplsConfig = (() => {
     version:1, name:"SP-CORE", asn:65000,
     // Segment Routing Global Block: label = base + prefix-SID index, the same on every router (uniform SRGB).
     srgb:{base:16000,size:8000},
-    // Config order is the layout order (PEs left to right) and breaks IGP ties.
+    // Config order is the layout order (PEs left to right, Ps left to right) and breaks IGP ties.
+    // P3 runs SR but no LDP (an LDP gap mid-path); PE3 has no prefix-SID and no LDP.
     routers:[
       {id:"pe1",name:"PE1",role:"PE",loopback:"10.0.0.1",sidIndex:1,ldp:true},
       {id:"p1",name:"P1",role:"P",loopback:"10.0.0.2",sidIndex:2,ldp:true},
       {id:"p2",name:"P2",role:"P",loopback:"10.0.0.3",sidIndex:3,ldp:true},
-      {id:"pe3",name:"PE3",role:"PE",loopback:"10.0.0.5",ldp:false},
-      {id:"pe2",name:"PE2",role:"PE",loopback:"10.0.0.4",sidIndex:4,ldp:true}],
+      {id:"pe2",name:"PE2",role:"PE",loopback:"10.0.0.4",sidIndex:4,ldp:true},
+      {id:"p3",name:"P3",role:"P",loopback:"10.0.0.6",sidIndex:6,ldp:false},
+      {id:"pe3",name:"PE3",role:"PE",loopback:"10.0.0.5",ldp:false}],
     // IS-IS links with their metric (wide metrics: 1–16777215).
     links:[
       {a:"pe1",b:"p1",metric:10},{a:"p1",b:"p2",metric:10},{a:"p2",b:"pe2",metric:10},
-      {a:"p2",b:"pe3",metric:10},{a:"pe1",b:"p2",metric:30}],
-    // One VRF on one PE. RD = <loopback>:<nn> (unique per PE), route targets decide import.
+      {a:"p2",b:"p3",metric:10},{a:"p3",b:"pe3",metric:10},{a:"pe1",b:"p2",metric:30}],
+    // One VRF on one PE. RD = <loopback>:<nn> here (one VRF may also share one RD across PEs); route targets decide import.
     // CUST-C has a deliberate typo: PE1 imports 65000:30, PE2 exports 65000:300.
     vrfs:[
       {id:"a-pe1",name:"CUST-A",pe:"pe1",rd:"10.0.0.1:100",import:["65000:100"],export:["65000:100"],labelMode:"per-prefix"},
@@ -69,8 +71,8 @@ const MplsConfig = (() => {
     check(cfg&&cfg.version===1&&text(cfg.name),"Use version 1 and a network name.");
     check(integer(cfg.asn,1,4294967295),"asn is the provider's BGP AS number (1–4294967295).");
     const g=cfg.srgb;
-    check(g&&integer(g.base,16,1048575)&&integer(g.size,1,1048575)&&g.base+g.size-1<=1048575,
-      "srgb needs a base (16 or more: labels 0–15 are reserved) and a size, with base + size − 1 ≤ 1048575 (the largest MPLS label).");
+    check(g&&integer(g.base,16000,1048575)&&integer(g.size,1,1048575)&&g.base+g.size-1<=1048575,
+      "srgb needs a base and a size, with base + size − 1 ≤ 1048575 (the largest MPLS label). 16 is the MPLS minimum, but IOS XR requires an SRGB base of 16000 or more.");
     const groups={routers:[2,16],links:[1,120],vrfs:[1,64],sites:[1,128],hosts:[2,200]};
     const index={};
     for (const [key,[min,max]] of Object.entries(groups)) {
@@ -116,7 +118,12 @@ const MplsConfig = (() => {
         "VRF "+v.id+": import and export are lists of route targets such as 65000:100.");
       check(v.labelMode===undefined||v.labelMode==="per-prefix"||v.labelMode==="per-vrf","VRF "+v.id+": labelMode is per-prefix or per-vrf.");
     }
-    unique(cfg.vrfs.map(({rd})=>rd),"RD (the twin gives each VRF on each PE its own RD)");
+    // The same RD may be reused by one VRF (same name) on several PEs; two different VRFs may not share an RD.
+    const rdOwner=new Map();
+    for (const v of cfg.vrfs) {
+      check(!rdOwner.has(v.rd)||rdOwner.get(v.rd)===v.name,"RD "+v.rd+" is used by VRFs "+rdOwner.get(v.rd)+" and "+v.name+": two VRFs need different RDs.");
+      rdOwner.set(v.rd,v.name);
+    }
 
     // Prefixes and host addresses must be unique inside one customer VRF (the same name on every PE); other VRFs may reuse them.
     const sitesOf=new Map();
