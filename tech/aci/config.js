@@ -20,7 +20,9 @@ const TwinConfig = (() => {
       {id:"legacy",name:"BD-Legacy",vrf:"prod",vnid:1600140,gateway:"198.18.10.1/24",unknownUnicast:"flood",arpFlooding:true,gipo:"225.0.0.64"},
       // L2 only (unicast routing off): no gateway in ACI, the subnet's gateway is the firewall interface.
       {id:"zone-a",name:"BD-Zone-A",vrf:"zones",vnid:1600301,unicastRouting:false,unknownUnicast:"flood",arpFlooding:true,gipo:"225.0.1.1"},
-      {id:"zone-b",name:"BD-Zone-B",vrf:"zones",vnid:1600302,unicastRouting:false,unknownUnicast:"flood",arpFlooding:true,gipo:"225.0.1.2"}
+      {id:"zone-b",name:"BD-Zone-B",vrf:"zones",vnid:1600302,unicastRouting:false,unknownUnicast:"flood",arpFlooding:true,gipo:"225.0.1.2"},
+      // The load balancer's one-arm BD: the VIPs and the self IP live here.
+      {id:"lb",name:"BD-LB",vrf:"prod",vnid:1600150,gateway:"10.9.0.1/24",unknownUnicast:"proxy",arpFlooding:false,gipo:"225.0.0.80"}
     ],
     epgs:[
       {id:"web",name:"Web",app:"store",bd:"web",pcTag:16385,isolated:false},
@@ -29,7 +31,8 @@ const TwinConfig = (() => {
       {id:"web-admin",name:"Web-Admin",app:"store",bd:"web",pcTag:16388,isolated:false,preferredGroup:true},
       {id:"billing",name:"Billing",app:"billing",bd:"legacy",pcTag:16389,isolated:false,preferredGroup:true},
       {id:"zone-a",name:"Zone-A",app:"campus",bd:"zone-a",pcTag:16401,isolated:false},
-      {id:"zone-b",name:"Zone-B",app:"campus",bd:"zone-b",pcTag:16402,isolated:false}
+      {id:"zone-b",name:"Zone-B",app:"campus",bd:"zone-b",pcTag:16402,isolated:false},
+      {id:"lb",name:"LB-OneArm",app:"store",bd:"lb",pcTag:16392,isolated:false}
     ],
     endpoints:[
       {id:"web01",name:"Web-01",epg:"web",leaf:"l101",ip:"198.51.100.10",mac:"0200.0000.0010",port:"Eth1/10",vlan:110},
@@ -52,7 +55,10 @@ const TwinConfig = (() => {
       {id:"admin-web",name:"Admin-to-Web",consumer:"web-admin",provider:"web",protocol:"TCP",ports:[22]},
       {id:"web-internet",name:"Web-to-Internet",consumer:"web",provider:"internet",protocol:"TCP",ports:[443]},
       {id:"partner-web",name:"Partner-to-Web",consumer:"partner",provider:"web",protocol:"TCP",ports:[443]},
-      {id:"any-metrics",name:"Any-to-Orders-Metrics",consumer:"any",provider:"api",protocol:"TCP",ports:[9100]}
+      {id:"any-metrics",name:"Any-to-Orders-Metrics",consumer:"any",provider:"api",protocol:"TCP",ports:[9100]},
+      // One contract per leg of the load balancer: clients to the VIP, and the BIG-IP (self IP) to the pool members.
+      {id:"reports-vip",name:"Reports-to-VIP",consumer:"reports",provider:"lb",protocol:"TCP",ports:[443,8443]},
+      {id:"lb-web",name:"LB-to-Web",consumer:"lb",provider:"web",protocol:"TCP",ports:[443]}
     ],
     l3outs:[
       {id:"wan",name:"L3Out-WAN",vrf:"prod",leaf:"l103",port:"Eth1/48",vlan:2048,ip:"198.19.255.1/30",peer:"198.19.255.2",
@@ -82,7 +88,13 @@ const TwinConfig = (() => {
           {seq:10,name:"web-to-internet",from:"inside",to:"outside",src:"198.51.100.0/24",dst:"any",protocol:"TCP",ports:[443],action:"permit"},
           {seq:20,name:"partner-to-web",from:"outside",to:"inside",src:"198.19.20.0/24",dst:"198.51.100.0/24",protocol:"TCP",ports:[443],action:"permit"},
           {seq:30,name:"partner-to-orders",from:"outside",to:"inside",src:"198.19.20.0/24",dst:"203.0.113.0/24",protocol:"TCP",ports:[8443],action:"permit"}]}
-    ]
+    ],
+    // Load balancers: a BIG-IP attached one-arm to the service leaf (an EPG static path), its virtual servers and pools.
+    adcs:[{id:"f5",name:"BIG-IP-01",dialect:"tmsh",mac:"0094.a1f5.0001",leaf:"l103",port:"Eth1/31",vlan:400,epg:"lb",selfIp:"10.9.0.5/24",gateway:"10.9.0.1"}],
+    virtualServers:[
+      {id:"vs-web",name:"vs_web_443",adc:"f5",vip:"10.9.0.100",port:443,protocol:"TCP",pool:"web-pool",snat:"automap"},
+      {id:"vs-web-nosnat",name:"vs_web_8443",adc:"f5",vip:"10.9.0.100",port:8443,protocol:"TCP",pool:"web-pool",snat:"none"}],
+    pools:[{id:"web-pool",name:"pool_web",method:"round-robin",monitor:"https",members:[{endpoint:"web02",port:443},{endpoint:"web01",port:443}]}]
   };
   const integer=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
   function ipNumber(value) {
@@ -302,7 +314,55 @@ const TwinConfig = (() => {
         check([r.from,r.to].every((z)=>z===undefined||z==="any"||zones.has(z)),where+" names a zone that is not on this firewall.");
       }
     }
-    unique(addresses,"endpoint or firewall IP in a VRF");
+    // Load balancers (one-arm): attached to a leaf port in an EPG of a routed BD; virtual servers (VIPs) and pools.
+    const adcs=cfg.adcs??[], vss=cfg.virtualServers??[], pools=cfg.pools??[];
+    check([adcs,vss,pools].every(Array.isArray)&&adcs.length<=4&&vss.length<=16&&pools.length<=16,"Use up to 4 adcs, 16 virtualServers and 16 pools.");
+    for (const [key,items] of [["adcs",adcs],["virtualServers",vss],["pools",pools]]) {
+      for (const item of items) check(item&&typeof item.id==="string"&&/^[a-zA-Z][\w-]{0,31}$/.test(item.id)&&text(item.name),"Each "+key+" entry needs an ID and name.");
+      unique(items.map(({id})=>id),key+" ID");
+      index[key]=new Map(items.map((item)=>[item.id,item]));
+    }
+    const hostIn=(value,bd)=>{
+      const g=subnetOf(bd), ip=ipNumber(value);
+      return ip!==null&&Math.floor(ip/g.size)===Math.floor(g.ip/g.size)&&ip!==g.ip&&ip%g.size>0&&ip%g.size<g.size-1;
+    };
+    const bdOfAdc=(a)=>index.bds.get(index.epgs.get(a.epg).bd);
+    for (const a of adcs) {
+      const epg=index.epgs.get(a.epg);
+      check(epg,"ADC "+a.id+" uses an unknown EPG.");
+      const bd=bdOfAdc(a);
+      check(routed(bd),"ADC "+a.id+": one-arm needs its EPG in a routed BD, whose gateway routes the traffic.");
+      check(isMac(a.mac),"Use xxxx.xxxx.xxxx MAC format on ADC "+a.id+".");
+      check(a.dialect===undefined||a.dialect==="tmsh","ADC "+a.id+": dialect is tmsh.");
+      check(index.leaves.has(a.leaf)&&text(a.port)&&integer(a.vlan,1,4094),"ADC "+a.id+" needs a leaf, a port and a VLAN 1–4094.");
+      const self=parseGateway(a.selfIp);
+      check(self&&hostIn(String(a.selfIp).split("/")[0],bd),"ADC "+a.id+": the self IP must be a host address with prefix inside "+bd.name+".");
+      check(a.gateway===undefined||ipNumber(a.gateway)===subnetOf(bd).ip,"ADC "+a.id+": its default gateway is "+bd.name+"'s gateway.");
+      const attachment=a.leaf+"/"+a.port.toLowerCase()+"/"+a.vlan;
+      check(!attachments.has(attachment)||attachments.get(attachment)===a.epg,"Conflicting EPGs on "+attachment+".");
+      attachments.set(attachment,a.epg);
+      addresses.push(bd.vrf+"/"+self.ip);
+    }
+    for (const p of pools) {
+      check((p.method??"round-robin")==="round-robin","Pool "+p.id+": method is round-robin.");
+      check(Array.isArray(p.members)&&p.members.length>=1&&p.members.length<=16,"Pool "+p.id+" needs 1–16 members.");
+      for (const m of p.members) check(m&&index.endpoints.has(m.endpoint)&&integer(m.port,1,65535),
+        "Pool "+p.id+": each member is an endpoint ID and a port 1–65535.");
+    }
+    const vips=new Set();
+    for (const v of vss) {
+      const a=index.adcs.get(v.adc), p=index.pools.get(v.pool);
+      check(a&&p,"Virtual server "+v.id+" needs a known adc and pool.");
+      const bd=bdOfAdc(a);
+      check(hostIn(v.vip,bd),"Virtual server "+v.id+": the VIP must be a host address inside "+bd.name+".");
+      check(integer(v.port,1,65535)&&["TCP","UDP"].includes(v.protocol),"Virtual server "+v.id+" needs a port 1–65535 and TCP or UDP.");
+      check(["automap","none"].includes(v.snat),"Virtual server "+v.id+": snat is automap or none.");
+      for (const m of p.members) check(index.bds.get(index.epgs.get(index.endpoints.get(m.endpoint).epg).bd).vrf===bd.vrf,
+        "Virtual server "+v.id+": pool member "+m.endpoint+" is not in the BIG-IP's VRF.");
+      vips.add(bd.vrf+"/"+ipNumber(v.vip));
+    }
+    unique([...addresses,...vips],"address in a VRF (endpoint, firewall, self IP or VIP)");
+    unique(vss.map((v)=>v.vip+":"+v.protocol+"/"+v.port),"virtual server address and port");
     return index;
   }
   return {demo,validate,ipNumber,parsePrefix,inPrefix};
