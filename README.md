@@ -10,7 +10,7 @@ It complements emulators such as EVE-NG, GNS3, and containerlab rather than repl
 
 **Technologies** (pick one in the header, or open `?tech=aci` / `?tech=evpn`):
 
-- **Cisco ACI.** A leaf-spine pod (two leaves and two spines in the sample, up to 8 leaves and 4 spines) with routing, bridging, endpoint learning and the spine proxy, ARP and BUM flooding, L3Out, and contract direction (vzAny, preferred group, reverse filter ports).
+- **Cisco ACI.** A leaf-spine pod (two leaves and two spines in the sample, up to 24 leaves and 8 spines) with routing, bridging, endpoint learning and the spine proxy, ARP and BUM flooding, L3Out, and contract direction (vzAny, preferred group, reverse filter ports).
 - **VXLAN BGP EVPN** (NX-OS style). L2VNI bridging with Type-2 MAC routes, symmetric IRB through the L3VNI, the distributed anycast gateway, ARP suppression, BUM by ingress replication or multicast, glean for silent hosts, a border leaf with Type-5 prefix routes, and vPC with an anycast VTEP (VIP next hop, peer-link to orphans, member failure). See [VXLAN EVPN](#vxlan-evpn) below.
 
 More technologies plug in as packs: see [docs/TECH-PACK.md](docs/TECH-PACK.md) to write one, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, and [CONTRIBUTING.md](CONTRIBUTING.md) for the accuracy rules.
