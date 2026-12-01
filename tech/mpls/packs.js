@@ -121,30 +121,69 @@ const MplsPacks = (() => {
       "show bgp vpn-ipv4 {sites.a2.prefix} detail  ({routers.pe1.name}: with {routers.pe2.name} down the path is withdrawn, or its next hop unresolved)"]},
   };
 
+  // Juniper Junos (MX, Junos 23.x): the same use cases and presets, with Junos verify commands.
+  const junos={
+    l3vpn:{summary:"A1 at PE1 talks to A2 at PE2 in routing instance CUST-A. PE1 holds a VPN route (bgp.l3vpn.0) whose protocol next hop is PE2's lo0.0 and resolves it in inet.3, pushes two labels (the SR transport label and the VPN label), the P routers swap the top label, P2 pops it (PHP) and PE2 reads the VPN label.",
+      verify:["show route table bgp.l3vpn.0 {vrfs.a-pe2.rd}:{sites.a2.prefix} detail  ({routers.pe1.name}: Protocol next hop {routers.pe2.loopback}, VPN Label = the VPN label, Communities: the target)",
+        "show route table {vrfs.a-pe1.name}.inet.0 {hosts.ha2.ip} detail  ({routers.pe1.name}: the active BGP route, its protocol next hop {routers.pe2.loopback} resolved in inet.3)",
+        "show route table inet.3 {routers.pe2.loopback}/32  ({routers.pe1.name}: L-ISIS/14, Push the SR label: SRGB start-label + index {routers.pe2.sidIndex})",
+        "show route forwarding-table vpn {vrfs.a-pe1.name} destination {hosts.ha2.ip} extensive  ({routers.pe1.name}: Push the VPN label, Push the SR label (top))",
+        "show route table mpls.0  ({routers.p1.name}: the same SR label in and out, Swap; on {routers.p2.name}: Pop, and the same for its (S=0) twin)",
+        "show route table mpls.0  ({routers.pe2.name}: the VPN label: Pop, to the CE on {sites.a2.interface})"]},
+    ldp:{summary:"The same VPN, with LDP as the transport. Every router binds its own label to PE2's lo0.0, so the transport label changes at every hop, unlike SR. LDP also needs every router on the path: P3 runs none, and with ordered control (how Junos LDP works) no router upstream of it ever gets a label for PE3's lo0.0. PE1 has no LDP route to PE3 in inet.3, the VPN route is hidden, and PE1 drops the packet itself.",
+      verify:["show ldp database session {routers.p1.loopback}  ({routers.pe1.name}: the input label for {routers.pe2.loopback}/32 is the one {routers.p1.name} advertised; the output labels are {routers.pe1.name}'s own)",
+        "show route table inet.3 {routers.pe2.loopback}/32  ({routers.pe1.name}: LDP/9, preferred over L-ISIS/14 by default ≈)",
+        "show route table mpls.0  ({routers.p1.name}: the LDP label in ≠ the label out)",
+        "show ldp neighbor  ({routers.p2.name}: no session with {routers.p3.name})",
+        "show route table inet.3 {routers.pe3.loopback}/32  ({routers.pe1.name}: no LDP route: ordered control, no binding ever reached it)"]},
+    "explicit-null":{verify:["show route table mpls.0  ({routers.p2.name}: Pop for the SR label of {routers.pe2.loopback} by default, Swap 0 with explicit-null)",
+      "show configuration protocols isis source-packet-routing  ({routers.pe2.name}: explicit-null, node-segment ipv4-index {routers.pe2.sidIndex})",
+      "show isis database {routers.pe2.name}.00-00 extensive  (the prefix-SID of {routers.pe2.loopback}/32 with the E flag set ≈)"]},
+    rd:{summary:"CUST-B uses the same prefixes and host addresses as CUST-A. Different route distinguishers keep the two VPN routes apart in bgp.l3vpn.0; the route targets decide which routing instance imports which. CUST-B uses vrf-table-label (one label per VRF), so PE2 does an IP lookup. A1 has no route to C2: another routing instance is another table.",
+      verify:["show route table bgp.l3vpn.0  ({routers.pe1.name}: {sites.b2.prefix} twice, as {vrfs.a-pe2.rd}:{sites.b2.prefix} and {vrfs.b-pe2.rd}:{sites.b2.prefix})",
+        "show route table mpls.0  ({routers.pe2.name}: the label of {vrfs.b-pe2.name} points at an lsi interface (vrf-table-label): pop, then an IP lookup)",
+        "show route table {vrfs.a-pe1.name}.inet.0 {hosts.hc2.ip}  ({routers.pe1.name}: nothing listed)"]},
+    rt:{summary:"CUST-C on PE1 imports target:65000:30 but PE2 exports target:65000:300: a typo. No vrf-import on PE1 accepts the route, so PE1 does not even keep it, and C1 → C2 dies at the routing-instance lookup, while C2 → C1 works because PE2's import is right. Import is decided by route targets alone.",
+      verify:["show configuration routing-instances {vrfs.c-pe1.name}  ({routers.pe1.name}: the vrf-target does not match what {routers.pe2.name} exports)",
+        "show route table bgp.l3vpn.0 {vrfs.c-pe2.rd}:{sites.c2.prefix} detail  ({routers.pe2.name}: Communities: the export target)",
+        "show route receive-protocol bgp {routers.pe2.loopback} table bgp.l3vpn.0  ({routers.pe1.name}: {sites.c2.prefix} is missing: no vrf-import accepts it; with keep all it would be kept, still not imported)",
+        "show route table {vrfs.c-pe2.name}.inet.0 {hosts.hc1.ip}  ({routers.pe2.name}: via {routers.pe1.loopback}: the other direction is fine)"]},
+    "no-sid":{summary:"PE3 has no prefix-SID on its lo0.0. PE1 receives the VPN route to A3 with protocol next hop 10.0.0.5, but BGP resolves it in inet.3 only and there is no SR route there: the route is hidden (Unusable next hop), never active in CUST-A.inet.0, and PE1 drops the packet. A VPN route alone is not enough; the next hop needs an LSP.",
+      verify:["show route table inet.3 {routers.pe3.loopback}/32  ({routers.pe1.name}: no route: {routers.pe3.name} advertises no prefix-SID)",
+        "show isis database {routers.pe3.name}.00-00 extensive  (no prefix-SID for {routers.pe3.loopback}/32)",
+        "show route table bgp.l3vpn.0 {vrfs.a-pe3.rd}:{sites.a3.prefix} hidden extensive  ({routers.pe1.name}: Next hop type: Unusable)"]},
+    reroute:{summary:"P1 fails. IS-IS recomputes the path to PE2's lo0.0 over the PE1–P2 link; the SR label stays the same because it is global, and P2 is now the penultimate hop. With PE2 itself down, its VPN routes are hidden (the protocol next hop no longer resolves in inet.3) and then withdrawn.",
+      verify:["show isis route {routers.pe2.loopback}/32  ({routers.pe1.name}: via {routers.p2.name} once {routers.p1.name} is down)",
+        "show route table inet.3 {routers.pe2.loopback}/32  ({routers.pe1.name}: the same SR label, now to {routers.p2.name})",
+        "show route table bgp.l3vpn.0 {vrfs.a-pe2.rd}:{sites.a2.prefix} hidden extensive  ({routers.pe1.name}: with {routers.pe2.name} down: Next hop type: Unusable, then withdrawn)"]},
+  };
+
   // L3VPN + SR is the default flavor; every other flavor brings its own use cases (and may bring schema, preset rules).
-  // A dialect kit (EOS) takes the flavor's eos texts: {packs: {useCaseId: {title?, summary?, verify?, labels?}}, unavailable?(preset, cfg) → reason}.
+  // A dialect kit (EOS, Junos) takes the flavor's eos or junos texts: {packs: {useCaseId: {title?, summary?, verify?, labels?}},
+  // unavailable?(preset, cfg) → reason}.
   for (const p of packs) p.flavor="l3vpn";
   const base=Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,entitiesFor});
   const kits=new Map([["l3vpn",base]]);
-  function eosKit(id,kit,texts) {
-    const Dialects=typeof MplsDialects!=="undefined"?MplsDialects:require("./dialects.js");
+  function dialectKit(id,kit,texts,mapCfg) {
     const why=texts.unavailable??(()=>undefined);
-    const eosPacks=kit.packs.map((u)=>{
+    const dPacks=kit.packs.map((u)=>{
       const o=texts.packs?.[u.id]??{};
       return {...u,title:o.title??u.title,summary:o.summary??u.summary,verify:o.verify??u.verify,presets:u.presets.map((p)=>({...p,label:o.labels?.[p.id]??p.label}))};
     });
     const available=(preset,cfg)=>!why(preset,cfg)&&kit.available(preset,cfg);
-    const eosKit=Core.useCaseKit({schema:kit.schema,typeLabels:kit.typeLabels,packs:eosPacks,available,resolveFlow:kit.resolveFlow,
+    const dKit=Core.useCaseKit({schema:kit.schema,typeLabels:kit.typeLabels,packs:dPacks,available,resolveFlow:kit.resolveFlow,
       entitiesFor:kit.entitiesFor,unavailableReason:(preset,cfg)=>why(preset,cfg)});
-    // Verify lines name interfaces and tunnels the EOS way (Gi0/0/0/1 → Ethernet1), like the walk itself.
-    return {...eosKit,resolve:(template,cfg)=>eosKit.resolve(template,Dialects.eosConfig(cfg))};
+    // Verify lines name interfaces and tunnels the dialect's way (Gi0/0/0/1 → Ethernet1 or ge-0/0/1.0), like the walk itself.
+    return {...dKit,resolve:(template,cfg)=>dKit.resolve(template,mapCfg(cfg))};
   }
   function forFlavor(id,dialect) {
-    const key=(dialect==="eos"?"eos:":"")+id;
+    const other=dialect==="eos"||dialect==="junos", key=(other?dialect+":":"")+id;
     if (kits.has(key)) return kits.get(key);
     const Flavors=typeof MplsFlavors!=="undefined"?MplsFlavors:require("./flavors.js"), f=Flavors.get(id);
+    const Dialects=typeof MplsDialects!=="undefined"?MplsDialects:require("./dialects.js");
     let kit;
-    if (dialect==="eos") kit=eosKit(id,forFlavor(id),f?f.eos??{}:{packs:eos});
+    if (dialect==="eos") kit=dialectKit(id,forFlavor(id),f?f.eos??{}:{packs:eos},Dialects.eosConfig);
+    else if (dialect==="junos") kit=dialectKit(id,forFlavor(id),f?f.junos??{}:{packs:junos},Dialects.junosConfig);
     else if (!f) return base;
     else kit=Core.useCaseKit({schema:{...schema,...(f.schema??{})},typeLabels:{...typeLabels,...(f.typeLabels??{})},
       packs:(f.packs??[]).map((p)=>({...p,flavor:id})),available:f.available??available,resolveFlow:f.resolveFlow??resolveFlow,entitiesFor:f.entitiesFor??entitiesFor});
