@@ -41,7 +41,7 @@ test("cxPort: Catalyst and router names → AOS-CX member/slot/port, LAG, VLAN a
     ["Gi0/0/0","1/1/1"],["Gi0/0/3","1/1/4"],["Po10","lag10"],["Port-channel10","lag10"],["Vlan10","vlan10"],["Loopback0","loopback0"],
     ["Null0","Null0"],["Gi0/1","Gi0/1"],["Te1/2/1","Te1/2/1"],["mgmt","mgmt"],[undefined,undefined]];
   for (const [xe, cx] of table) assert.equal(D.cxPort(xe), cx, String(xe));
-  assert.equal(D.cxText("show interface Te1/1/1 and Po10 on Vlan10"), "show interface 1/1/49 and lag10 on vlan10");
+  assert.equal(D.cxMac("show mac 70d3.7901.0001"), "show mac 70:d3:79:01:00:01");
 });
 
 test("labFor renames the interfaces every flavor declares, on a revalidated copy; the lab itself is untouched", () => {
@@ -59,12 +59,21 @@ test("labFor renames the interfaces every flavor declares, on a revalidated copy
   assert.equal(cfg.hosts.find((h) => h.id === "pc1").port, "Gi1/0/5");
 });
 
-test("labFor keeps the lab's own names when two of them become one name on a switch", () => {
+test("two names that become one on a switch: the first keeps it, the later one takes the next free port; no Cisco name shows", () => {
   const cfg = JSON.parse(JSON.stringify(C.demo));
-  cfg.hosts.find((h) => h.id === "pc1").port = "Gi1/0/49";   // Acc-1 Te1/1/1 is 1/1/49 too
+  cfg.trunks.find((t) => t.id === "acc1-dist1").aPort = "Te1/0/5";   // Acc-1: Te1/0/5 and PC-1's Gi1/0/5 are both 1/1/5
   const index = C.validate(cfg), lab = D.labFor("aoscx", cfg, index);
-  assert.equal(lab.cfg, cfg); assert.equal(lab.index, index);
-  assert.equal(D.cxConfig(cfg), null);
+  assert.equal(lab.cfg.trunks.find((t) => t.id === "acc1-dist1").aPort, "1/1/5");
+  assert.equal(lab.cfg.hosts.find((h) => h.id === "pc1").port, "1/1/51", "Acc-1 uses 1/1/5, 1/1/49 and 1/1/50: the next free is 51");
+  assert.equal(lab.cfg.hosts.find((h) => h.id === "pc2").port, "1/1/6", "other switches are untouched by the collision");
+  assert.equal(lab.cfg.rlinks.find((l) => l.id === "dist1-core1").aIf, "1/1/49", "other flavors are renamed as usual");
+  const tech = PacketWalk.tech("campus","aoscx","switching"), run = tech.trace(cfg, index, {source:"pc1", destination:"pc2"});
+  assert.equal(run.steps[0].title, "Access port 1/1/51 · VLAN 10");
+  assert.doesNotMatch(JSON.stringify(run.steps.map(({title, detail, facts, check}) => [title, detail, facts, check])), /\b(Gi|Te)\d/);
+  // The same original used twice on one device is one port, not a collision.
+  const one = {ports:[["xs","p","d"]]}, x = {xs:[{d:"a",p:"Gi1/0/5"},{d:"a",p:"Gi1/0/5"},{d:"a",p:"Te1/0/5"},{d:"b",p:"Te1/0/5"}]};
+  D.renameFlavor(one, x, D.cxPort);
+  assert.deepEqual(x.xs.map((i) => i.p), ["1/1/5","1/1/5","1/1/6","1/1/5"]);
 });
 
 test("an AOS-CX walk runs on the renamed lab; resolved verify lines and endpoints use AOS-CX names", () => {

@@ -25,7 +25,7 @@
         ui:{viewLabel:d.viewLabel??"CAMPUS NETWORK",tagline:d.tagline??f.tagline??"",summary:onLab(d.summary??f.summary),focusTargets:onLab(f.focusTargets),endpoints:onLab(d.endpoints??f.endpoints),
           options:d.options??f.options??[],failable:failable&&dialect!=="iosxe"?{...failable,choices:onLab(failable.choices)}:failable,
           flowFacts:d.flowFacts??f.flowFacts??(()=>[]),traffic:f.traffic,noPorts:f.noPorts,checkFlow:f.checkFlow,
-          choices:(of,cfg)=>(cfg[of]??[]).map(({id,name})=>[id,name??id]),notes:d.notes??f.notes??[],links:d.links??f.links??[],
+          choices:(of,cfg)=>(Dialects.labFor(dialect,cfg).cfg[of]??[]).map(({id,name})=>[id,name??id]),notes:d.notes??f.notes??[],links:d.links??f.links??[],
           mapperIntro:d.mapperIntro??f.mapperIntro,editorIntro:d.editorIntro??f.editorIntro}};
     };
     return variant(list[0].id);

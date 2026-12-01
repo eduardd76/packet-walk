@@ -68,6 +68,10 @@ test("route types in AOS-CX words, AOS-CX interface names, dotted areas", () => 
 test("BGP: show bgp ipv4 unicast, the same best-path facts, recursive next hop by show ip route", () => {
   const xr = run(xe, byId["bgp-lp/a-web"]), r = run(cx, byId["bgp-lp/a-web"]);
   assert.equal(step(r, "bestpath-3").check.cmd, "show bgp ipv4 unicast 203.0.113.0/24");
+  assert.equal(step(r, "bestpath-3").check.why, "2 path(s) for 203.0.113.0/24; best: AS path 64502 64520 64510 from 10.255.0.7. AS path 64501 64510, next hop 192.0.2.1, local preference 100 | AS path 64502 64520 64510, next hop 10.255.0.7, local preference 200");
+  assert.doesNotMatch(JSON.stringify(presets.map(([, p]) => run(cx, p).steps.map((s) => s.check.why))), /Paths: \(|available, best #/);
+  assert.ok(kit.packs.find((u) => u.id === "external").verify.some((v) => /redistribute static route-map .*set metric-type type-1/.test(v)));
+  assert.match(cx.ui.notes.join(" "), /set metric-type type-1/);
   assert.deepEqual(step(r, "bestpath-3").facts, step(xr, "bestpath-3").facts);
   assert.equal(step(r, "lookup-3").title, "Look up 203.0.113.10: iBGP 203.0.113.0/24");
   assert.equal(step(r, "resolve-3").check.cmd, "show ip route 10.255.0.7");

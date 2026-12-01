@@ -39,6 +39,11 @@ test("the AOS-CX switching flavor is labelled VRRP and its notes name MSTP and V
   assert.match(notes, /spanning-tree mode rpvst/);
   assert.match(notes, /VSX pair/); assert.match(notes, /active-gateway/);
   assert.match(notes, /priority 6 is 24576/);
+  assert.match(notes, /vrrp 10 address-family ipv4, version 3, address 10\.1\.10\.1 primary/);
+  assert.match(notes, /spanning-tree vlan 10,20,30/);
+  assert.match(notes, /spanning-tree port-type admin-edge/); assert.doesNotMatch(notes, /admin-edge-port/);
+  assert.match(notes, /10G = 2000 ≈/);
+  assert.match(step(run(cx, byId["stp-roles/pc2-pc1"]), "stp").detail, /spanning-tree mode rpvst, spanning-tree vlan 10,20,30;/);
 });
 
 test("every available AOS-CX preset walks the IOS XE steps (ID, switch, outcome) with an AOS-CX command on every step", () => {
