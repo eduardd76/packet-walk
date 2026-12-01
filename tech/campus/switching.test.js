@@ -95,6 +95,20 @@ test("Acc-1–Dist-1 fails: the alternate becomes the root port at once (RSTP), 
   assert.deepEqual(ids(legacy), ids(run));
 });
 
+test("review fixes: 802.1D wording, IOS port names, standby output, Dist-1's trunks drawn down", () => {
+  const legacy = walk({...pc1pc2, unavailableSpine:"link:acc1-dist1", legacyStp:true});
+  assert.match(step(legacy, "stp").detail, /^PVST\+ \(802\.1D\) runs one tree per VLAN\./);
+  assert.match(step(legacy, "stp").detail, /A TCN goes to the root/);
+  assert.match(step(walk(pc1pc2), "stp").detail, /^Rapid PVST\+ runs one tree per VLAN\./);
+  assert.match(step(walk(pc1pc2), "stp").detail, /both advertise root path cost 2; sender bridge ID 28682 < 32778/);
+  assert.match(step(walk({...pc1pc2, unavailableSpine:"link:acc1-dist1"}), "stp").check.why, /^Port \d+ \(TenGigabitEthernet1\/1\/2\) of VLAN0010 is root forwarding/);
+  assert.match(step(walk(pc1pc2), "trunk").check.why, /Vlans allowed and active in management domain/);
+  assert.equal(step(walk({source:"prn1", destination:"pc1"}), "mac-2").check.why, "Vl20 20 100 P Standby, Active 10.1.20.2, Standby local, Virtual IP 10.1.20.1.");
+  const down = walk({...pc1pc2, unavailableSpine:"dist1"});
+  assert.deepEqual(styled(down, "down"), ["acc1-dist1 Dist-1 down", "acc2-dist1 Dist-1 down", "dist1-dist2 Dist-1 down"]);
+  assert.match(step(walk({source:"pc1", destination:"prn1", unavailableSpine:"dist1"}), "gateway").detail, /standby 10 preempt delay minimum/);
+});
+
 test("Dist-1 fails: VLAN 10's root moves to Dist-2 (the secondary, 28682)", () => {
   const run = walk({...pc1pc2, unavailableSpine:"dist1"});
   assert.equal(run.unavailableSpine, "dist1");

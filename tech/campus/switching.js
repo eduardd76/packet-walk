@@ -23,6 +23,8 @@ const CampusSwitching = (() => {
   const vmacOf=(group)=>"0000.0c9f.f"+group.toString(16).padStart(3,"0");
   const ipOf=(cidr)=>String(cidr).split("/")[0];
   const portNo=(port)=>Number(/(\d+)\s*$/.exec(port)?.[1]??0);
+  // Te1/1/2 → TenGigabitEthernet1/1/2, as show spanning-tree interface … detail prints it.
+  const longName=(port)=>String(port).replace(/^(Hu|Fo|Twe|Tw|Te|Gi|Fa)(?=\d)/,(m)=>({Hu:"HundredGigE",Fo:"FortyGigabitEthernet",Twe:"TwentyFiveGigE",Tw:"TwoGigabitEthernet",Te:"TenGigabitEthernet",Gi:"GigabitEthernet",Fa:"FastEthernet"})[m]);
 
   // "10,20,30-32" (or a list of numbers) → Set of VLAN IDs; null when malformed.
   function vlanSet(value) {
@@ -195,7 +197,7 @@ const CampusSwitching = (() => {
       const [d,o]=cmp(ka,kb)<0?[t.a,t.b]:[t.b,t.a];
       roles.set(t.id,{[d]:"Desg",[o]:rp.get(o)?.trunk===t.id?"Root":"Altn"});
       const [kd,ko]=d===t.a?[ka,kb]:[kb,ka];
-      why.set(t.id,kd[0]!==ko[0]?"cost "+kd[0]+" < "+ko[0]:kd[1]!==ko[1]||kd[2]!==ko[2]?"equal cost "+kd[0]+", bridge ID "+kd[1]+" < "+ko[1]+(kd[1]===ko[1]?" (lower MAC)":""):"equal cost and bridge ID, lower port ID");
+      why.set(t.id,kd[0]!==ko[0]?"root path cost "+kd[0]+" < "+ko[0]:kd[1]!==ko[1]||kd[2]!==ko[2]?"both advertise root path cost "+kd[0]+"; sender bridge ID "+kd[1]+" < "+ko[1]+(kd[1]===ko[1]?" (lower MAC)":""):"both advertise root path cost "+kd[0]+" and the same bridge ID; lower port ID");
     }
     return {vlan,members:inV,edges,comp,rpc,rp,roles,why,prio,bid,adj};
   }
@@ -281,7 +283,8 @@ const CampusSwitching = (() => {
       if (!changes.length) return {text:"none: VLAN "+v+"'s tree did not change",seconds:0,changes};
       if (!legacy) return {seconds:.5,changes,text:"< 1 s (Rapid PVST+: "+(direct?"the alternate port becomes the root port and forwards at once":"proposal/agreement on point-to-point links")+")"};
       const seconds=indirect?50:30;
-      return {seconds,changes,text:"≈ "+seconds+" s (802.1D: "+(indirect?"max age 20 s + ":"")+"listening 15 s + learning 15 s)"};
+      return {seconds,changes,text:"≈ "+seconds+" s (802.1D: "+(indirect?"max age 20 s + ":"")+"listening 15 s + learning 15 s)",
+        tcn:" A TCN goes to the root; for forward delay (15 s) the switches age MAC entries out after 15 s instead of 300 s."};
     }
 
     // The STP view from one switch for one VLAN, as a step.
@@ -296,19 +299,19 @@ const CampusSwitching = (() => {
       const changed=conv&&conv.changes.some((c)=>c.startsWith(N(sw)+":"));
       const detail=(alone?"No BPDU for VLAN "+v+" reaches "+N(sw)+": none of its trunks carries VLAN "+v+", so it is the root of its own VLAN "+v+" tree, cut off from the rest of the network.":
         root===sw?N(sw)+" is the root bridge for VLAN "+v+" ("+name+"): its bridge ID "+t.prio(sw)+" (priority "+(t.prio(sw)-v)+" + VLAN "+v+") · "+S(sw).mac+" is the lowest in the VLAN. Every port of the root is designated and forwarding.":
-        "Rapid PVST+ runs one tree per VLAN. VLAN "+v+"'s root is the lowest bridge ID (priority + VLAN ID, then MAC): "+bidText(t,root)+". "+
+        (legacy?"PVST+ (802.1D) runs one tree per VLAN. ":"Rapid PVST+ runs one tree per VLAN. ")+"VLAN "+v+"'s root is the lowest bridge ID (priority + VLAN ID, then MAC): "+bidText(t,root)+". "+
         N(sw)+"'s root port is its lowest-cost path to the root: "+rp.port+" toward "+N(rp.nb)+", root path cost "+rp.cost+"."+(altWhy?" "+altWhy+".":" No port of "+N(sw)+" blocks in VLAN "+v+"."))+
         (conv&&conv.changes.length?" After the failure ("+failText+"): "+conv.changes.join("; ")+". Convergence "+conv.text+"."+
-          (legacy?" Until then the port forwards nothing in VLAN "+v+".":" The switch that changed sends BPDUs with the TC flag, and every switch flushes the MAC addresses it learned on its other non-edge ports, so the tables relearn the new path."):"");
+          (legacy?" Until then the port forwards nothing in VLAN "+v+"."+(conv.tcn??""):" The switch that changed sends BPDUs with the TC flag, and every switch flushes the MAC addresses it learned on its other non-edge ports, so the tables relearn the new path."):"");
       const facts=[["Root bridge",bidText(t,root)],["Root path cost",String(t.rpc.get(sw))],
         ["Root port",rp?rp.port+" → "+N(rp.nb)+" (cost "+rp.cost+")":"none: this switch is the root"],["Alternate (BLK)",altText],
         ...(conv?[["Convergence",conv.text]]:[])];
       const cmd=changed&&rp?"show spanning-tree interface "+rp.port+" detail":"show spanning-tree vlan "+v;
-      const why=changed&&rp?"Port "+rp.port+" of VLAN"+String(v).padStart(4,"0")+" is root forwarding; the number of transitions to forwarding state went up by one.":
+      const why=changed&&rp?"Port "+portNo(rp.port)+" ("+longName(rp.port)+") of VLAN"+String(v).padStart(4,"0")+" is root forwarding; the number of transitions to forwarding state went up by one (the port number ≈, it depends on the platform).":
         alone?"VLAN"+String(v).padStart(4,"0")+": \"This bridge is the root\", with only access ports in the list: no trunk carries the VLAN.":
         root===sw?"VLAN"+String(v).padStart(4,"0")+": \"This bridge is the root\"; every port Desg FWD.":
         "VLAN"+String(v).padStart(4,"0")+": Root ID priority "+t.prio(root)+", address "+S(root).mac+"; "+rp.port+" Root FWD"+(alts.length?", "+alts.map((a)=>a.port).join(", ")+" Altn BLK":"")+".";
-      add(sw,id,"STP","VLAN "+v+" tree: "+(alone?"isolated":root===sw?"this switch is root":"root "+N(root)+", root port "+rp.port),detail,facts,ck(cmd,why),{x:{}});
+      add(sw,id,"STP","VLAN "+v+" tree: "+(alone?"isolated":root===sw?"this switch is root":"root "+N(root)+", root port "+rp.port),detail,facts,ck(cmd,why,Boolean(changed&&rp)),{x:{}});
     }
 
     // Send the frame hop by hop along VLAN v's tree, from path[0] to path.at(-1). opening: the source switch's own steps.
@@ -334,7 +337,7 @@ const CampusSwitching = (() => {
             out.port+" is an 802.1Q trunk to "+N(next)+" (allowed "+vlanText(I.allowed.get(out.tr.id))+", native VLAN "+out.tr.native+"). "+(egressTag?"VLAN "+v+" is not the native VLAN, so "+N(sw)+" inserts a 4-byte 802.1Q tag with VLAN ID "+v+": the far end reads the tag to put the frame back in VLAN "+v+".":
               "VLAN "+v+" is this trunk's native VLAN, so the frame is sent untagged; the far end must use the same native VLAN or the frame lands in the wrong VLAN."),
             [["Trunk",out.port+" → "+N(next)+" "+out.far],["Allowed",vlanText(I.allowed.get(out.tr.id))],["Native VLAN",String(out.tr.native)],["Tag",egressTag?"802.1Q VLAN "+v:"none (native)"]],
-            ck("show interfaces trunk",out.port+": trunking, native vlan "+out.tr.native+"; VLAN "+v+" is in \"Vlans allowed and active\" and in \"Vlans in spanning tree forwarding state and not pruned\"."),
+            ck("show interfaces trunk",out.port+": trunking, native vlan "+out.tr.native+"; VLAN "+v+" is in \"Vlans allowed and active in management domain\" and in \"Vlans in spanning tree forwarding state and not pruned\"."),
             {x:{stack:withTag(cur,egressTag)}});
           continue;
         }
@@ -349,7 +352,8 @@ const CampusSwitching = (() => {
           (out?" Out "+out.port+" ("+role+" "+state(role)+") toward "+N(next)+(egressTag?", tagged VLAN "+v:", untagged (native VLAN)")+".":" Out the access port "+finalPort+".");
         const facts=[["In",(inPort??"SVI Vlan"+v)+" · VLAN "+v],["MAC table",table],...(out?[["Out",out.port+" · "+role+" "+state(role)]]:[]),
           ...(standbyHere?[["HSRP","Standby for group "+gw.g.group+" · does not own "+dstMac]]:[]),...(isRoot?[["STP","Root bridge for VLAN "+v]]:[])];
-        const check=standbyHere?ck("show standby brief","Vl"+v+" "+gw.g.group+" "+(cfg.svis.find((s)=>s.switch===sw&&s.vlan===v).hsrpPriority??100)+" Standby, Active "+ipOf(gw.active.ip)+", Virtual IP "+gw.vip+": this switch is not the gateway."):
+        const mySvi=standbyHere?cfg.svis.find((s)=>s.switch===sw&&s.vlan===v):null;
+        const check=standbyHere?ck("show standby brief","Vl"+v+" "+gw.g.group+" "+(mySvi.hsrpPriority??100)+(mySvi.preempt?" P":"")+" Standby, Active "+ipOf(gw.active.ip)+", Standby local, Virtual IP "+gw.vip+"."):
           isRoot?ck("show spanning-tree root","VLAN"+String(v).padStart(4,"0")+" Root ID "+t.prio(sw)+" "+S(sw).mac+", Root Port empty: this bridge is the root. The MAC lookup then sends the frame out "+outText+"."):
           ck("show mac address-table address "+dstMac,"Vlan "+v+" · "+dstMac+" · DYNAMIC · "+outText+".");
         add(sw,id,standbyHere?"HSRP standby":"MAC lookup",standbyHere?"Standby: bridge toward the active":"MAC "+dstMac+" → "+outText,detail,facts,check,
@@ -423,7 +427,7 @@ const CampusSwitching = (() => {
           const failover=hsrp&&baseGw.active&&baseGw.active.switch!==R;
           add(R,"gateway","HSRP active",(hsrp?"HSRP active for group "+gw.g.group:"Gateway SVI Vlan"+src.vlan)+": frame for the router",
             (hsrp?"The destination MAC "+gw.vmac+" is HSRP group "+gw.g.group+"'s virtual MAC, and "+N(R)+" is the active router"+
-              (failover?": "+N(baseGw.active.switch)+" is down, so "+N(R)+", the standby, stopped hearing its hellos and became active when the hold time ("+gw.hold+" s) ran out. It now answers for "+gw.vip+" and "+gw.vmac+" and sends hellos and a gratuitous ARP from the virtual MAC, so every switch relearns that MAC on the new path; hosts keep their ARP entry, because the virtual MAC did not change. When "+N(baseGw.active.switch)+" returns with priority "+prioOf(baseGw.active)+(baseGw.active.preempt?" and preempt, it takes the role back (a preempt delay lets STP and routing settle first)":" but without preempt, "+N(R)+" stays active")+".":
+              (failover?": "+N(baseGw.active.switch)+" is down, so "+N(R)+", the standby, stopped hearing its hellos and became active when the hold time ("+gw.hold+" s) ran out. It now answers for "+gw.vip+" and "+gw.vmac+" and sends hellos and a gratuitous ARP from the virtual MAC, so every switch relearns that MAC on the new path; hosts keep their ARP entry, because the virtual MAC did not change. When "+N(baseGw.active.switch)+" returns with priority "+prioOf(baseGw.active)+(baseGw.active.preempt?" and preempt, it takes the role back (add standby "+gw.g.group+" preempt delay minimum <s> so STP and routing settle first)":" but without preempt, "+N(R)+" stays active")+".":
                 " (priority "+prioOf(gw.active)+(gw.standby?" beats "+N(gw.standby.switch)+"'s "+prioOf(gw.standby):"")+(gw.active.preempt?"; preempt lets it take the role back after a reload":"")+"), so it owns that MAC and the virtual IP "+gw.vip+".")+
               " The frame is addressed to the router: "+N(R)+" removes the Ethernet header and routes the IP packet.":
               "The destination MAC is "+N(R)+"'s own SVI MAC: the frame is for the router (no first-hop redundancy on VLAN "+src.vlan+")."),
@@ -497,6 +501,7 @@ const CampusSwitching = (() => {
     const links=[["web",srcSw],["app",dstSw]];
     for (const tr of cfg.trunks) {
       if (tr.id===fail.trunk) { links.push([tr.a,tr.b,{kind:"down",label:tr.aPort+" down"}]); continue; }
+      if (tr.a===fail.sw||tr.b===fail.sw) { links.push([tr.a,tr.b,{kind:"down",label:N(fail.sw)+" down"}]); continue; }
       const alt=walked.filter((v)=>Object.values(tree(v).roles.get(tr.id)??{}).includes("Altn"));
       links.push(alt.length?[tr.a,tr.b,{kind:"blocked",label:"VLAN "+alt.join(" · ")+" alternate"}]:[tr.a,tr.b]);
     }
@@ -555,7 +560,8 @@ const CampusSwitching = (() => {
       presets:[{id:"pc3-pc1",label:"PC-3 → PC-1 (VLAN 30)",flow:{source:"pc3",destination:"pc1"}}],
       verify:["show interfaces trunk  ({switches.acc2.name}: Vlans allowed on trunk {trunks.acc2-dist1.allowed}: no {vlans.v30.vlan})",
         "show spanning-tree vlan {vlans.v30.vlan}  ({switches.acc2.name}: This bridge is the root, only {hosts.pc3.port} listed)",
-        "show ip arp  ({hosts.pc3.name}'s side: {hsrp.g30.vip} incomplete)"]},
+        "arp -a on {hosts.pc3.name}  (no entry for {hsrp.g30.vip})",
+        "show ip arp vlan {vlans.v30.vlan}  ({switches.dist1.name}: nothing learned from {switches.acc2.name})"]},
     {id:"stp-roles",group:"Spanning tree",title:"Per-VLAN root and the alternate uplink",
       summary:"Rapid PVST+ elects a root per VLAN from priority + VLAN ID, then MAC: Dist-1 (24576 + 10) for VLAN 10, Dist-2 for VLAN 20. Each access switch keeps the uplink toward the root and discards on the other one (alternate), so every VLAN has a loop-free tree and both uplinks are used across VLANs.",
       presets:[{id:"pc2-pc1",label:"PC-2 → PC-1 (VLAN 10)",flow:{source:"pc2",destination:"pc1"}}],
@@ -567,8 +573,8 @@ const CampusSwitching = (() => {
       presets:[{id:"rstp",label:"PC-1 → PC-2, Acc-1–Dist-1 down",flow:{...pc1pc2,unavailableSpine:"link:acc1-dist1"}},
         {id:"legacy",label:"PC-1 → PC-2, Acc-1–Dist-1 down, 802.1D",flow:{...pc1pc2,unavailableSpine:"link:acc1-dist1",legacyStp:true}}],
       verify:["show spanning-tree interface {trunks.acc1-dist2.aPort} detail  ({switches.acc1.name}: now the root port, one more transition to forwarding)",
-        "show spanning-tree summary  ({switches.acc1.name}: Switch is in rapid-pvst mode)",
-        "show logging  (%LINEPROTO-5-UPDOWN for {trunks.acc1-dist1.aPort}, then the MAC flush from the topology change)"]},
+        "show spanning-tree summary  ({switches.acc1.name}: Switch is in rapid-pvst mode; pvst mode with legacy 802.1D)",
+        "show logging  (%LINK-3-UPDOWN and %LINEPROTO-5-UPDOWN for {trunks.acc1-dist1.aPort}; the topology change is not logged: show spanning-tree detail | include occurr|from)"]},
     {id:"stp-root-down",group:"Spanning tree",title:"The root bridge fails",
       summary:"Dist-1, root for VLAN 10, goes down. The next lowest bridge ID, Dist-2 (28672 + 10, the root secondary), becomes root; each access switch's alternate uplink becomes its root port. Same-VLAN traffic now turns at Dist-2.",
       presets:[{id:"dist1-down",label:"PC-1 → PC-2, Dist-1 down",flow:{...pc1pc2,unavailableSpine:"dist1"}}],
@@ -584,7 +590,7 @@ const CampusSwitching = (() => {
     {id:"fhrp-misaligned",group:"First-hop redundancy",title:"STP root ≠ HSRP active: the interlink detour",
       summary:"VLAN 20's root is Dist-2, but Dist-1 is its HSRP active. Printer-1's frames to the gateway climb Acc-2's root port to Dist-2, which is only standby and bridges them across the interlink to Dist-1. Align them: make the VLAN's root bridge its HSRP active (or the reverse).",
       presets:[{id:"prn1-pc1",label:"Printer-1 → PC-1",flow:{source:"prn1",destination:"pc1"}}],
-      verify:["show standby brief  ({switches.dist2.name}: Vl{vlans.v20.vlan} Standby, Active {svis.dist1-v20.ip})",
+      verify:["show standby brief  ({switches.dist2.name}: Vl{vlans.v20.vlan} Standby, Active = {switches.dist1.name})",
         "show spanning-tree vlan {vlans.v20.vlan}  ({switches.dist2.name}: This bridge is the root)",
         "show mac address-table address 0000.0c9f.f014  ({switches.dist2.name}: the interlink {trunks.dist1-dist2.bPort})"]},
     {id:"fhrp-failover",group:"First-hop redundancy",title:"HSRP failover when Dist-1 fails",
@@ -646,9 +652,9 @@ const CampusSwitching = (() => {
     flowFacts:(run)=>run.context??[],
     notes:["Switching models one Cisco IOS XE access/distribution block (Catalyst): access switches are L2, distribution switches hold the SVIs. "+
       "An access port puts the host's untagged frame in its VLAN; an 802.1Q trunk carries a VLAN when it is in the allowed list and in the VLAN database of both ends, tagged unless it is the trunk's native VLAN (sent untagged). MAC address tables are assumed learned (steady state), as are the routers' ARP entries; a host that cannot reach the MAC it needs is shown sending its ARP request.",
-      "Spanning tree is Rapid PVST+: one tree per VLAN, computed per connected part of that VLAN's trunks. Root = lowest bridge ID (priority, a multiple of 4096, + VLAN ID as the extended system ID, then the switch MAC); root port = lowest root path cost, then the sender's bridge ID, then the sender's port ID, then its own; on each link the end with the better (root path cost, bridge ID, port ID) is designated and the other is the alternate, discarding. Port costs are as configured (short method: 10G = 2, 1G = 4). "+
+      "Spanning tree is Rapid PVST+: one tree per VLAN, computed per connected part of that VLAN's trunks. Root = lowest bridge ID (priority, a multiple of 4096, + VLAN ID as the extended system ID, then the switch MAC); root port = lowest root path cost, then the sender's bridge ID, then the sender's port ID, then its own; on each link the end with the better (root path cost, bridge ID, port ID) is designated and the other is the alternate, discarding. Port costs are as configured; the sample uses short-method values (10G = 2, 1G = 4). Many Catalyst 9000 releases default to the long method (10G = 2000): check 'Pathcost method used' in show spanning-tree summary. "+
       "After a failure the twin compares the trees: an alternate port that becomes the root port forwards at once; a port that must become designated syncs with proposal/agreement (point-to-point links); the option Legacy 802.1D timers shows listening + learning (2 × 15 s forward delay), plus max age 20 s for an indirect change. BPDU guard and PortFast on host ports are assumed and not walked.",
-      "First-hop redundancy is HSRP version 2, one group per VLAN: virtual MAC 0000.0c9f.fXXX (the group in hex), active = highest priority, then highest SVI address; preempt lets a returning higher-priority router take the role back. The active routes between its connected SVIs, rewriting the source MAC to its own SVI MAC and decrementing the TTL. A failed active is replaced by the standby after the hold time (default hello 3 s, hold 10 s; ≈, the exact moment depends on the last hello).",
+      "First-hop redundancy is HSRP version 2, one group per VLAN: virtual MAC 0000.0c9f.fXXX (the group in hex), active = highest priority, then highest SVI address; preempt lets a returning higher-priority router take the role back. The active routes between its connected SVIs, rewriting the source MAC to its own SVI MAC and decrementing the TTL. The SVI MAC is shown as the switch MAC (simplified; on Catalyst 9000 the SVI uses the router MAC). A failed active is replaced by the standby after the hold time (default hello 3 s, hold 10 s; ≈, the exact moment depends on the last hello).",
       "Not modelled: MST, PVST+ (802.1D) beyond the timing option, VTP and VTP pruning, EtherChannel/LACP, GLBP and VRRP, UDLD, loop guard and root guard, BPDU guard (only mentioned), storm control, private VLANs, native VLAN mismatch, unknown-unicast flooding after MAC aging, routing protocols (see the Routing flavor), QoS and multicast. Commands follow IOS XE; output differs between releases."],
     links:[["RFC 2281: Cisco Hot Standby Router Protocol (HSRP)","https://www.rfc-editor.org/rfc/rfc2281"]],
     editorIntro:"Switching keys: switches (role access or distribution, MAC, VLAN database), vlans (ID, name, subnet), trunks (two switches and ports, allowed VLANs, native VLAN, STP cost), hosts (access switch, port, VLAN, IP, MAC), svis (distribution switch, VLAN, address, HSRP priority, preempt), hsrp (one group per VLAN, virtual IP, optional hello/hold) and stp (bridge priority per switch and VLAN).",
