@@ -47,6 +47,17 @@ test("E1 → E2 over XC-100: AC pops VLAN 100, push 16004 | 24200 + control word
   assert.equal(field(step(run, "deliver"), "dot1q", "VLAN"), "200", "rewrite symmetric pushes the egress AC's own VLAN");
   assert.equal(run.nodes.web.label, "E1");
   assert.equal(run.nodes.app.label, "E2");
+  assert.match(xc.detail, /The control word is set by a pw-class \(encapsulation mpls \/ control-word\) on both PEs; the IOS XR default for Ethernet PWs is no control word\./);
+});
+
+test("PWs ride SR only: a remote PE without a prefix-SID leaves the PW down with SR-only advice", () => {
+  const cfg = clone();
+  delete cfg.routers.find((r) => r.id === "pe2").sidIndex;
+  const run = traceOn(cfg, {source: "e1", destination: "e2"});
+  assert.equal(run.outcome, "unreachable");
+  assert.match(step(run, "stop").detail, /give PE2's loopback a prefix-SID \(the twin carries PWs over SR only\)\./);
+  assert.ok(!/link LDP|run LDP/.test(JSON.stringify(run.steps)), "no LDP transport advice");
+  assert.match(step(run, "xconnect").check.why, /Transport LSP Down/);
 });
 
 test("Reply E2 → E1: per-direction PW labels (PE2 pushes PE1's label 24100)", () => {
@@ -64,7 +75,10 @@ test("F1 → F2 over XC-200: MTU 1500 vs 9000, the label mapping is rejected, th
   assert.deepEqual(where(run), ["ingress@pe1", "xconnect@pe1", "stop@pe1"]);
   assert.equal(fact(step(run, "xconnect"), "PW"), "10.0.0.4 pw-id 200 · down");
   assert.equal(fact(step(run, "xconnect"), "MTU"), "1500 / 9000");
-  assert.match(step(run, "xconnect").detail, /MTU mismatch/);
+  assert.match(step(run, "xconnect").detail, /Make the AC MTUs match: IOS XR signals the AC's interface MTU minus its L2 header \(14 bytes, plus 4 per dot1q tag\), so a port with mtu 1514 signals 1500\./);
+  assert.equal(fact(step(run, "xconnect"), "Local label"), "24101 (advertised; unused while the PW is down)");
+  assert.equal(step(run, "xconnect").check.approx, true);
+  assert.match(step(run, "xconnect").check.why, /the detail view shows the PW down; the signalled MTUs differ \(1500 vs 9000\)/);
   assert.match(step(run, "stop").detail, /label mapping/);
   assert.equal(run.stopText, "PW down: MTU mismatch");
   assert.ok(!step(run, "impose"), "nothing is pushed on a down PW");
@@ -92,6 +106,12 @@ test("R1 → R2 unknown MAC: flooded to the other local AC and every remote PE w
   assert.equal(fact(flood, "To ACs"), "Gi0/0/0/7.300");
   assert.equal(fact(flood, "To PWs"), "PE2");
   assert.equal(fact(flood, "Not sent"), "PE3: PW down (no LSP to 10.0.0.5)");
+  assert.equal(fact(flood, "Full mesh"), "One copy per remote PE: PE2 sent, PE3 none (PW down)");
+  assert.match(flood.detail, /Full mesh: one copy per remote PE\. PE2 gets one; PE3 would get the second, but its PW is down \(no transport LSP to 10\.0\.0\.5\), so it gets none: with a prefix-SID on PE3 this flood would be 2 PW copies \+ 1 AC copy\./);
+  assert.match(flood.check.why, /List of VFIs: VFI VPLS-RED .*PW: neighbor 10\.0\.0\.4, PW ID 300, state is up \( established \).*PW: neighbor 10\.0\.0\.5, PW ID 300, state is down \( local ready \) \(Transport LSP Down\)/);
+  assert.equal(flood.check.approx, true);
+  assert.equal(step(run, "mac-lookup").check.cmd, "show l2vpn forwarding bridge-domain BG-RED:VPLS-RED mac-address location 0/0/CPU0");
+  assert.match(step(run, "split-horizon").detail, /already sent every remote PE it could reach its own copy;/);
   assert.deepEqual(run.flood.copies, {acs: ["Gi0/0/0/7.300"], pws: ["pe2"], down: ["pe3"]});
   const sh = step(run, "split-horizon");
   assert.equal(fact(sh, "To ACs"), "Gi0/0/0/6.300");
@@ -114,7 +134,7 @@ test("R2 → R1 ARP broadcast: PE2 floods to PE1 only; PE1 sends it on both loca
   assert.deepEqual(where(run), ["ingress@pe2", "mac-lookup@pe2", "flood@pe2", "impose@pe2", "swap-1@p2", "penultimate@p1", "pw-label@pe1", "split-horizon@pe1", "deliver@pe1"]);
   assert.equal(field({packet: run.packet}, "eth", "dst"), "ffff.ffff.ffff");
   assert.ok(layer({packet: run.packet}, "arp"));
-  assert.equal(fact(step(run, "flood"), "Copies"), "1 (0 AC, 1 PW)");
+  assert.equal(fact(step(run, "flood"), "Copies"), "1 (0 ACs, 1 PW)");
   assert.deepEqual(labels(step(run, "impose")), ["16001", "24102"]);
   assert.deepEqual(run.egressFlood, {acs: ["Gi0/0/0/6.300", "Gi0/0/0/7.300"], pws: []});
   assert.match(step(run, "split-horizon").detail, /never/);
@@ -127,7 +147,7 @@ test("with a prefix-SID on PE3 the PWs to it come up: flood copies = every remot
   const run = traceOn(cfg, {source: "r1", destination: "r3", learned: false});
   assert.equal(run.outcome, "deliver");
   assert.deepEqual(run.flood.copies, {acs: ["Gi0/0/0/7.300"], pws: ["pe2", "pe3"], down: []});
-  assert.equal(fact(step(run, "flood"), "Copies"), "3 (1 AC, 2 PW)");
+  assert.equal(fact(step(run, "flood"), "Copies"), "3 (1 AC, 2 PWs)");
   assert.deepEqual(labels(step(run, "impose")), ["16005", "24300"]);
   assert.deepEqual(where(run).slice(3), ["impose@pe1", "swap-1@p1", "swap-2@p2", "penultimate@p3", "pw-label@pe3", "split-horizon@pe3", "deliver@pe3"]);
   // Split horizon at PE3: the frame came from a PW and goes to no PW at all.
@@ -221,5 +241,6 @@ test("rejects broken L2VPN configs with a readable message", () => {
   broken((c) => { c.l2hosts.find((h) => h.id === "r2").mac = "0050.5600.0301"; }, /MAC 0050.5600.0301 is used twice in VPLS-RED/);
   broken((c) => { c.l2hosts[0].mac = "00:50:56:00:01:01"; }, /E1: the MAC looks like 0050.5600.0101/);
   broken((c) => { c.bridgeDomains[0].acs[0].interface = "Gi0/0/0/4.100"; }, /interface Gi0\/0\/0\/4.100 is used twice on PE1/);
+  broken((c) => { c.bridgeDomains[0].group = ""; }, /VPLS-RED: the bridge group is a name/);
   broken((c) => { c.xconnects[1].a.interface = "Gi0/0/0/1"; }, /interface Gi0\/0\/0\/1 is used twice on PE1/);
 });
