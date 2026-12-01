@@ -27,14 +27,16 @@ function sceneContract(run) {
   assert.equal(new Set(run.steps.map((s) => s.id)).size, run.steps.length, "step IDs are unique");
   run.steps.forEach((s, i) => {
     assert.ok(run.nodes[s.at], s.id + " happens on a known node");
+    if (s.to !== undefined) for (const [no, why] of [[s.id === "ingress", "ingress"], [s.id === "transit", "transit"], [s.via !== undefined, "a via step"]])
+      assert.ok(!no, s.id + ": no to on " + why + " (its path does not end on its own node)");
     assert.ok(s.label && s.title && s.detail && Array.isArray(s.facts), s.id + " has label, title, detail, facts");
     if (s.id === "transit") assert.ok(run.nodes[run.spine], "transit needs run.spine");
-    if ("from" in s) assert.ok(run.steps.slice(0, i).some((p) => p.id === s.from), s.id + ": from " + s.from + " names an earlier step");
-    if ("to" in s) {
+    if (s.from !== undefined) assert.ok(run.steps.slice(0, i).some((p) => p.id === s.from), s.id + ": from " + s.from + " names an earlier step");
+    if (s.to !== undefined) {
       assert.equal(run.nodes[s.to]?.type, "Endpoint", s.id + ": to " + s.to + " is an Endpoint node");
       assert.ok(run.links.some(([a, b]) => (a === s.to && b === s.at) || (b === s.to && a === s.at)), s.id + ": to " + s.to + " is linked to " + s.at);
     }
-    if ("result" in s) assert.ok(typeof s.result === "string" && s.result.trim().length > 0, s.id + ": result is a non-empty string");
+    if (s.result !== undefined) assert.ok(typeof s.result === "string" && s.result.trim().length > 0, s.id + ": result is a non-empty string");
   });
 }
 
@@ -51,6 +53,11 @@ test("the contract rejects broken branches", () => {
   assert.throws(() => sceneContract(broken((s) => { s[5].to = "r2"; })), /is an Endpoint/);
   assert.throws(() => sceneContract(broken((s) => { s[5].to = "app"; })), /is linked to r3/);
   assert.throws(() => sceneContract(broken((s) => { s[5].result = " "; })), /result is a non-empty string/);
+  // to is drawn only after steps whose path ends on their own node: never on ingress, transit or a via step.
+  assert.throws(() => sceneContract(broken((s) => { s[4].to = "rcv-b"; s[4].via = "r2"; })), /no to on a via step/);
+  assert.throws(() => sceneContract(broken((s) => { s[0].to = "web"; })), /no to on ingress/);
+  assert.throws(() => sceneContract(broken((s) => { s[4].id = "transit"; s[4].to = "rcv-b"; })), /no to on transit/);
+  assert.doesNotThrow(() => sceneContract(broken((s) => { s[4].from = undefined; s[5].result = undefined; s[5].to = undefined; })), "undefined fields are absent");
 });
 test("prior follows the branch: the second copy continues from the replicating step", () => {
   const run = branchFixture();

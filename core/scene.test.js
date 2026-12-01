@@ -43,6 +43,23 @@ test("a branch leaves the step it continues from, not the step drawn before it",
   assert.notDeepEqual(start, end(3), "not at deliver's endpoint");
 });
 
+const mintSegments = (run, i) => { run.revision = 1; return draw(run, i).strokes.filter((s) => s.color === "#7cf6c9"); };
+
+test("from changes only where a branch starts: a branch with via still crosses that node", () => {
+  const run = branchFixture();
+  run.steps[4].via = "r2";
+  const segs = mintSegments(run, 4), start = mintSegments(branchFixture(), 1).at(-1).to;
+  assert.equal(segs.length, 2, "replicate → R2 → next step");
+  assert.deepEqual(segs[0].from, start, "it starts at replicate's block");
+});
+
+test("a from that names no earlier step falls back to the ordinary path rules", () => {
+  const bad = branchFixture(), plain = branchFixture();
+  bad.steps[4].from = "nowhere";
+  delete plain.steps[4].from;
+  assert.deepEqual(mintSegments(bad, 4), mintSegments(plain, 4));
+});
+
 test("a copy handed to step.to ends at that endpoint, and its port label lights up", () => {
   const run = branchFixture(), mint = "#7cf6c9";
   run.revision = 1;

@@ -84,15 +84,10 @@ function paintInspector() {
   fillFacts("packet",ui.flowFacts?ui.flowFacts(run):[["Source",run.source.name],["Destination",run.destination.name]]);
   fillFacts("facts",active.facts);
   paintCheck(active.check);
-  const policy=run.steps.findIndex(({id})=>id==="policy"), dropped=step===PacketWalk.dropIndex(run)||Boolean(active.drop);
   // step.result: a branch's own result line (one copy of a replicated packet may die while others are delivered).
-  const result=active.result??(active.id==="deliver"&&!active.to?run.deliverText??"Delivered to "+run.host:
-    active.id==="stop"?run.stopText??(run.outcome==="unsupported"?"Unsupported path":"No fabric path"):
-    dropped?"Dropped on "+run.nodes[active.at].label:
-    active.to?"Delivered to "+run.nodes[active.to].label:
-    policy>=0&&step>=policy?"Permitted":"Evaluating flow");
-  $("result").textContent=result;
-  $("result").style.color=active.id==="stop"||dropped?"#ff9b92":"";
+  const result=PacketWalk.resultLine(run,step);
+  $("result").textContent=result.text;
+  $("result").style.color=result.bad?"#ff9b92":"";
   $("play").textContent=playing?"Ⅱ Pause":"▷ Play";
   $("previous").disabled=step===0;
   $("next").disabled=step===run.steps.length-1;
@@ -198,7 +193,8 @@ function syncXray() {
   // Paused mid-step, the dot is still on its way: keep the previous stack until it arrives.
   const target=reducedMotion.matches||phase>=.6||!playing&&phase===0?step:PacketWalk.prior(run,step);
   if (target===xrayShown&&run.revision===xrayRun) return;
-  const animate=run.revision===xrayRun&&xrayShown!==null&&target===xrayShown+1&&!reducedMotion.matches;
+  // Animate when the walk moves on from the stack shown: the step before, or the step a branch left from.
+  const animate=run.revision===xrayRun&&xrayShown!==null&&target>=0&&PacketWalk.prior(run,target)===xrayShown&&!reducedMotion.matches;
   xrayShown=target; xrayRun=run.revision;
   paintXray(target,animate);
 }

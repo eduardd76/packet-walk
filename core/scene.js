@@ -8,8 +8,9 @@
 // step.leg + run.legs (one colour and one band of blocks per leg), step.badge {text, tone} (a verdict pill).
 // Step IDs with roles: ingress (enters from the "web" node), transit (via run.spine),
 // deliver (exits to the "app" node), policy (red when run.outcome is "deny").
-// Branches (a replicated packet): step.from (the copy leaves that earlier step), step.to (an endpoint the copy is
-// handed to, drawn like deliver to "app"); every branch stays drawn, and a step with drop:true stays red.
+// Branches (a replicated packet): step.from (the copy's path starts at that earlier step; hop, transit, via and deliver
+// still shape the rest), step.to (an endpoint the copy is handed to, drawn like deliver to "app"; not on ingress, transit
+// or via steps); every branch stays drawn, and a step with drop:true stays red.
 
 function createScene(canvas, onSelect) {
   const ctx = canvas.getContext("2d");
@@ -375,9 +376,9 @@ function createScene(canvas, onSelect) {
       const front=[destination[0],destination[1],xyz(stage.at)[2]+(sizes[stage.at]?.hd??1.35)+.02];
       // step.to: after the step the copy leaves through the device's front to that endpoint, as deliver does to "app".
       const out=stage.to?[front,xyz(stage.to)]:[];
+      // step.from (an earlier step) only moves where the path starts, to that step's block; every rule below still applies.
+      const branch=stage.from!==undefined&&run.steps.slice(0,index).some((s)=>s.id===stage.from);
       const path=(() => {
-        // step.from: the copy moves straight from that earlier step's block to this one (and on to step.to or "app").
-        if (stage.from&&prior) return [stagePoint(prior),destination,...(stage.id==="deliver"?[front,xyz(stage.to??"app")]:out)];
         // step.hop: the packet moves straight from the previous step's node to this one (a direct device link).
         if (stage.hop&&prior) return [stagePoint(prior),destination,...out];
         if (stage.id==="transit") return [stagePoint(prior),xyz(run.spine),stagePoint(run.steps[index+1])];
@@ -385,7 +386,8 @@ function createScene(canvas, onSelect) {
         if (stage.via&&prior) return [stagePoint(prior),xyz(stage.via),stagePoint(run.steps[index+1]??stage)];
         if (stage.id==="ingress") return [xyz("web"),[...destination.slice(0,2),xyz(stage.at)[2]+(sizes[stage.at]?.hd??1.35)+.02],destination];
         if (stage.id==="deliver") return [stagePoint(prior),destination,front,xyz(stage.to??"app")];
-        if (prior?.at===stage.at) return [stagePoint(prior),destination,...out];
+        // A branch: the copy moves straight from the step it left from to this one (and on to step.to).
+        if (branch||prior?.at===stage.at) return [stagePoint(prior),destination,...out];
         return [destination,...out];
       })();
       // A later leg that crosses the same device again bends a little aside there, so both crossings stay visible.
