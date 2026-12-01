@@ -1,5 +1,5 @@
 "use strict";
-// Vendor dialects of the Firewall pack: Cisco ASA and PAN-OS output are pinned to baselines, and no ASA word reaches PAN-OS text (nor an ASA or PAN-OS word FortiOS text).
+// Vendor dialects of the Firewall pack: Cisco ASA, PAN-OS and FortiOS output are pinned to baselines, and no ASA word reaches PAN-OS text (nor an ASA or PAN-OS word FortiOS text, nor any other vendor's word SRX text).
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -19,6 +19,15 @@ const panosFile = path.join(__dirname, "panos-baseline.json");
 test("Palo Alto PAN-OS runs and texts are unchanged by later dialect work", () => {
   assert.ok(fs.existsSync(panosFile), "tech/firewall/panos-baseline.json is the PAN-OS guard; regenerate it only for an intended PAN-OS change");
   const base = JSON.parse(fs.readFileSync(panosFile, "utf8")), now = snapshot("panos");
+  assert.deepEqual(now.texts, base.texts, "UI texts");
+  assert.deepEqual(Object.keys(now.runs), Object.keys(base.runs), "the same presets");
+  for (const id of Object.keys(base.runs)) assert.deepEqual(now.runs[id], base.runs[id], id);
+});
+
+const fortiosFile = path.join(__dirname, "fortios-baseline.json");
+test("Fortinet FortiOS runs and texts are unchanged by later dialect work", () => {
+  assert.ok(fs.existsSync(fortiosFile), "tech/firewall/fortios-baseline.json is the FortiOS guard; regenerate it only for an intended FortiOS change");
+  const base = JSON.parse(fs.readFileSync(fortiosFile, "utf8")), now = snapshot("fortios");
   assert.deepEqual(now.texts, base.texts, "UI texts");
   assert.deepEqual(Object.keys(now.runs), Object.keys(base.runs), "the same presets");
   for (const id of Object.keys(base.runs)) assert.deepEqual(now.runs[id], base.runs[id], id);
@@ -49,8 +58,8 @@ const leaks = (texts, words, label) => {
     assert.deepEqual(hit.map(String), [], label + ": " + String(text).slice(0, 200));
   }
 };
-test("the Firewall pack has three vendors", () => {
-  assert.deepEqual(PacketWalk.vendorsOf("firewall"), ["Cisco", "Palo Alto", "Fortinet"]);
+test("the Firewall pack has four vendors", () => {
+  assert.deepEqual(PacketWalk.vendorsOf("firewall"), ["Cisco", "Palo Alto", "Fortinet", "Juniper"]);
 });
 test("PAN-OS text has no ASA word (runs, facts, commands, use cases, notes)", () => {
   leaks(textsOf("panos"), FORBIDDEN, "ASA word in PAN-OS text");
@@ -76,5 +85,33 @@ test("every PAN-OS preset runs and every step has a PAN-OS command on PA-1", () 
     assert.ok(tech.useCases.available(p, cfg), u.id + "/" + p.id + " is available on the sample");
     const run = tech.trace(cfg, index, tech.useCases.resolveFlow(p, cfg));
     for (const s of run.steps) assert.ok(s.check && s.check.on === "PA-1" && s.check.cmd && s.check.why, u.id + "/" + p.id + " " + s.id + " has a command");
+  }
+});
+
+// Words of the other three vendors. Junos flow traces really print flow_first_src_xlate, so the ASA /xlate/i becomes the word xlate.
+const NOT_SRX = [...FORBIDDEN.filter((re) => String(re) !== "/xlate/i"), /\bxlate\b/, /show xlate/,
+  /test security-policy-match/, /nat-policy-match/, /App-ID/, /interzone-default/, /intrazone-default/, /\bDIPP\b/, /show session all/, /PAN-OS/, /Palo Alto/,
+  /diagnose/, /\bVIP\b/, /extintf/, /mappedip/, /iprope/, /central-snat/, /policy 0/, /FortiGate/, /FortiOS/, /Fortinet/, /port[1-3]\b/];
+test("SRX text has no ASA, PAN-OS or FortiOS word (runs, facts, commands, use cases, notes)", () => {
+  assert.equal(NOT_SRX.length, FORBIDDEN.length + 21);
+  leaks(textsOf("srx"), NOT_SRX, "another vendor's word in SRX text");
+});
+
+test("every SRX preset runs and every step has a Junos command on SRX-1", () => {
+  const tech = PacketWalk.tech("firewall", "srx"), cfg = tech.sample, index = tech.validate(cfg);
+  for (const u of tech.useCases.packs) for (const p of u.presets) {
+    assert.ok(tech.useCases.available(p, cfg), u.id + "/" + p.id + " is available on the sample");
+    const run = tech.trace(cfg, index, tech.useCases.resolveFlow(p, cfg));
+    assert.equal(run.dialect, "srx");
+    for (const s of run.steps) assert.ok(s.check && s.check.on === "SRX-1" && s.check.cmd && s.check.why, u.id + "/" + p.id + " " + s.id + " has a command");
+  }
+});
+
+test("SRX presets are unavailable, with a reason, on a lab without an srx section", () => {
+  const tech = PacketWalk.tech("firewall", "srx"), cfg = JSON.parse(JSON.stringify(tech.sample));
+  delete cfg.srx;
+  for (const u of tech.useCases.packs) for (const p of u.presets) {
+    assert.equal(tech.useCases.available(p, cfg), false);
+    assert.equal(tech.useCases.unavailableReason(p, cfg), "needs an srx section in the configuration");
   }
 });
