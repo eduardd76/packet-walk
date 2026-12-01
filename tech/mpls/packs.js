@@ -92,7 +92,20 @@ const MplsPacks = (() => {
     return [...Object.entries(ids).flatMap(([type,set])=>[...set].map((id)=>({type,id}))),...cfg.routers.map(({id})=>({type:"routers",id}))];
   }
 
-  return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,entitiesFor});
+  // L3VPN + SR is the default flavor; every other flavor brings its own use cases (and may bring schema, preset rules).
+  for (const p of packs) p.flavor="l3vpn";
+  const base=Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,entitiesFor});
+  const kits=new Map([["l3vpn",base]]);
+  function forFlavor(id) {
+    if (kits.has(id)) return kits.get(id);
+    const Flavors=typeof MplsFlavors!=="undefined"?MplsFlavors:require("./flavors.js"), f=Flavors.get(id);
+    if (!f) return base;
+    const kit=Core.useCaseKit({schema:{...schema,...(f.schema??{})},typeLabels:{...typeLabels,...(f.typeLabels??{})},
+      packs:(f.packs??[]).map((p)=>({...p,flavor:id})),available:f.available??available,resolveFlow:f.resolveFlow??resolveFlow,entitiesFor:f.entitiesFor??entitiesFor});
+    kits.set(id,kit);
+    return kit;
+  }
+  return {...base,forFlavor};
 })();
 
 if (typeof module!=="undefined") module.exports=MplsPacks;

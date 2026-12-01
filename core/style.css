@@ -393,3 +393,19 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 .top .vendor-tabs a:hover{background:var(--vendor-bg);color:#fff}
 .top .vendor-tabs a[aria-current=page]{background:var(--vendor);color:#1d1406;box-shadow:0 0 14px #f5b94255}
 @media(max-width:1080px){.tech-picker select#vendor{color:var(--vendor);border-color:var(--vendor-line);background:#1d1608;font-weight:700}}
+/* A technology with flavors (MPLS ▾): a tab button that opens a small menu of its flavors. */
+.tab-menu{position:relative;display:inline-flex}
+.top .tab-menu-button{padding:6px 13px;border:0;border-radius:6px;background:none;color:#cfc7ff;font:inherit;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;transition:background-color .15s ease,color .15s ease,transform .16s ease-out}
+.top .tab-menu-button:hover{background:var(--tech-bg);color:#fff}
+.top .tab-menu-button[aria-current=page]{background:var(--tech);color:#14102a;box-shadow:0 0 14px #b5a8fb55}
+.tab-menu-button:active{transform:scale(.97)}
+.tab-menu-list{position:absolute;top:calc(100% + 8px);left:0;z-index:30;min-width:200px;display:flex;flex-direction:column;gap:2px;padding:5px;
+  border:1px solid var(--tech-line);border-radius:9px;background:#15122a;box-shadow:0 12px 32px #0009;transform-origin:top left;
+  transition:opacity .15s cubic-bezier(.23,1,.32,1),transform .15s cubic-bezier(.23,1,.32,1)}
+.tab-menu-list[hidden]{display:flex!important;opacity:0;transform:scale(.96) translateY(-4px);pointer-events:none;visibility:hidden;transition:opacity .12s ease-out,transform .12s ease-out,visibility 0s linear .12s}
+.top .tab-menu-list a{padding:7px 11px;border-radius:6px;color:#cfc7ff;font-size:13px;font-weight:600;white-space:nowrap}
+.top .tab-menu-list a:hover,.top .tab-menu-list a:focus-visible{background:var(--tech-bg);color:#fff;outline:none}
+.top .tab-menu-list a[aria-current]{color:var(--tech)}
+.top .tab-menu-list a[aria-current]::before{content:"● ";font-size:9px;vertical-align:2px}
+@media(prefers-reduced-motion:reduce){.tab-menu-list{transition:opacity .1s ease}.tab-menu-list[hidden]{transform:none}}
+@media(max-width:1200px){.top .tab-menu-button{padding:6px 9px;font-size:12px}}

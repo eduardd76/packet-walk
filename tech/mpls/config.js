@@ -149,6 +149,9 @@ const MplsConfig = (() => {
       check(ipNumber(h.ip)!==null&&inPrefix(parsePrefix(s.prefix),ipNumber(h.ip)),h.name+": "+h.ip+" must be inside "+s.prefix+".");
     }
     unique(cfg.hosts.map((h)=>index.vrfs.get(index.sites.get(h.site).vrf).name+"/"+h.ip),"host address in one VRF");
+    // Each flavor (SR-TE, RSVP-TE, L2VPN) checks its own optional keys and may add to the index.
+    const Flavors=typeof MplsFlavors!=="undefined"?MplsFlavors:require("./flavors.js");
+    for (const f of Flavors.list()) f.validate?.(cfg,index);
     return index;
   }
 

@@ -5,11 +5,16 @@
   const Config = typeof MplsConfig!=="undefined" ? MplsConfig : require("./config.js");
   const Lab = typeof MplsLab!=="undefined" ? MplsLab : require("./model.js");
   const Packs = typeof MplsPacks!=="undefined" ? MplsPacks : require("./packs.js");
+  const Flavors = typeof MplsFlavors!=="undefined" ? MplsFlavors : require("./flavors.js");
+  // In Node the flavor files register themselves when required; in the browser index.html loads them before this file.
+  if (typeof module!=="undefined") for (const f of ["te","rsvp","l2vpn"]) {
+    try { require("./"+f+".js"); } catch (e) { if (e.code!=="MODULE_NOT_FOUND") throw e; }
+  }
 
-  Core.registerTech({
+  const base={
     id:"mpls",
     vendor:"Cisco",
-    name:"MPLS L3VPN + SR",
+    name:"MPLS",
     title:"MPLS L3VPN Provider Core",
     sample:Config.demo,
     validate:Config.validate,
@@ -56,5 +61,18 @@
         ["RFC 3032: MPLS label stack encoding","https://www.rfc-editor.org/rfc/rfc3032"],
         ["RFC 3443: TTL processing in MPLS networks","https://www.rfc-editor.org/rfc/rfc3443"]],
     },
-  });
+  };
+
+  // Flavors: L3VPN + SR (this file's walk) and every registered flavor. A variant keeps the lab, sample and storage;
+  // it changes the walk (flow.flavor), the use cases, the title and the notes.
+  const flavors=[["l3vpn","L3VPN + SR"],...Flavors.list().map((f)=>[f.id,f.label])];
+  const variant=(id)=>{
+    const f=Flavors.get(id);
+    if (!f) return {...base,flavor:"l3vpn",flavorLabel:"L3VPN + SR",flavors,forFlavor:variant,useCases:Packs.forFlavor("l3vpn")};
+    const ui={...base.ui,tagline:f.tagline??base.ui.tagline,notes:f.notes??base.ui.notes,links:f.links??base.ui.links,
+      options:f.options??[],failable:f.failable??base.ui.failable,flowFacts:f.flowFacts??(()=>[]),endpoints:f.endpoints??base.ui.endpoints};
+    return {...base,flavor:id,flavorLabel:f.label,title:f.title??base.title,flavors,forFlavor:variant,ui,
+      trace:(cfg,index,flow)=>Lab.trace(cfg,index,{...flow,flavor:id}),useCases:Packs.forFlavor(id)};
+  };
+  Core.registerTech({...base,flavors,forFlavor:variant});
 })();

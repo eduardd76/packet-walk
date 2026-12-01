@@ -34,8 +34,9 @@ test("the Clos layout places every device apart, centred on zero", () => {
   assert.equal(new Set(Object.values(layout).map((p) => p.join())).size, 5);
 });
 
-// Every dialect (vendor) variant of a pack meets the same contract.
-const variants = PacketWalk.techs().flatMap((t) => t.dialects?.length ? t.dialects.map(([d]) => [PacketWalk.tech(t.id, d), t.id + "[" + d + "]"]) : [[t, t.id]]);
+// Every dialect (vendor) and every flavor variant of a pack meets the same contract.
+const variants = PacketWalk.techs().flatMap((t) => (t.dialects?.length ? t.dialects.map(([d]) => d) : [undefined]).flatMap((d) =>
+  (t.flavors?.length ? t.flavors.map(([f]) => f) : [undefined]).map((f) => [PacketWalk.tech(t.id, d, f), t.id + (d ? "[" + d + "]" : "") + (f ? "{" + f + "}" : "")])));
 for (const [tech, name] of variants) {
   const ui = tech.ui ?? {};
   test(name + ": the sample validates and every UI hook it declares works on it", () => {

@@ -49,3 +49,17 @@ test("vendors() lists every vendor once, in registration order", () => {
   assert.ok(v.indexOf("Acme") < v.indexOf("Zeta"));
   assert.equal(new Set(v).size, v.length);
 });
+
+// Flavors: one technology, several walks over the same lab (MPLS: L3VPN, SR-TE, RSVP-TE, L2VPN).
+const flavored = {id:"flavor-fixture",name:"Flavored",vendor:"Acme",sample:{},validate:()=>({}),trace:()=>({}),useCases:{packs:[]},
+  flavors:[["f1","First"],["f2","Second"]]};
+flavored.forFlavor = (f) => ({...flavored, flavor:f});
+PacketWalk.registerTech(flavored);
+test("tech(id, dialect, flavor) returns the flavor variant, falling back to the first flavor", () => {
+  assert.equal(PacketWalk.tech("flavor-fixture", undefined, "f2").flavor, "f2");
+  assert.equal(PacketWalk.tech("flavor-fixture", undefined, "nope").flavor, "f1");
+  assert.equal(PacketWalk.tech("flavor-fixture").flavor, "f1");
+  assert.deepEqual(PacketWalk.flavors("flavor-fixture"), [["f1","First"],["f2","Second"]]);
+  assert.deepEqual(PacketWalk.flavors("acme-only"), []);
+  assert.equal(PacketWalk.tech("acme-only", undefined, "f2").id, "acme-only");
+});

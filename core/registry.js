@@ -184,11 +184,14 @@ const PacketWalk = (() => {
     useCaseKit,
     net,
     // A pack with dialects (vendors) returns its variant for the dialect asked for, else its first dialect.
-    tech: (id, dialect) => {
+    // A pack with flavors (one technology, several walks over the same lab) returns its variant for the flavor.
+    tech: (id, dialect, flavor) => {
       const pack = techs.get(id);
-      if (!pack?.dialects?.length) return pack;
-      return pack.forDialect(pack.dialects.some(([d])=>d===dialect) ? dialect : pack.dialects[0][0]);
+      const v = pack?.dialects?.length ? pack.forDialect(pack.dialects.some(([d])=>d===dialect) ? dialect : pack.dialects[0][0]) : pack;
+      if (!v?.flavors?.length) return v;
+      return v.forFlavor(v.flavors.some(([f])=>f===flavor) ? flavor : v.flavors[0][0]);
     },
+    flavors: (id) => techs.get(id)?.flavors ?? [],
     dialects: (id) => techs.get(id)?.dialects ?? [],
     // Vendors: a dialect may name its vendor ([id, label, vendor]); a pack without dialects may name one (vendor).
     // The header picks a vendor first, then one of that vendor's technologies.

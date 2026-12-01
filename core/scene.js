@@ -401,6 +401,13 @@ function createScene(canvas, onSelect) {
         // an ember accent it takes that colour. A control-plane link ({kind:"control"}): thin, dashed and dim, so a
         // controller never looks like part of the data path (SD-WAN: the edges' sessions to vSmart).
         if (style?.kind==="control") { line(xyz(a),xyz(b),faint?"rgba(124,246,201,.12)":"rgba(124,246,201,.30)",1,[3,5]); continue; }
+        // A failed link ({kind:"down"}, e.g. MPLS fast reroute): broken red dashes and a ✕ at its midpoint.
+        if (style?.kind==="down") {
+          const pa=xyz(a), pb=xyz(b), mid=pa.map((v,i)=>(v+pb[i])/2);
+          line(pa,pb,"rgba(240,106,106,.75)",1.6,[3,6]);
+          put("✕ "+(style.label??"link down"),[mid[0],mid[1]+.35,mid[2]],"#f39b9b",small?8:10,3,{alts:[[mid[0],mid[1]+.7,mid[2]]]});
+          continue;
+        }
         if (style?.kind==="peer") {
           const [ax,ay,az]=xyz(a), [bx,by,bz]=xyz(b), accent=accents[run.nodes[a]?.accent]??accents[run.nodes[b]?.accent];
           const color=down?"#805361":faint?(accent?.faint??"rgba(214,168,92,.35)"):accent?.link??"#d6a85c";

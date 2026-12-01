@@ -19,11 +19,15 @@ const {tech,vendor}=(()=>{
     if (askedVendor&&!askedTech&&PacketWalk.techsFor(askedVendor).length) id=PacketWalk.techsFor(askedVendor)[0].id;
     else vendor=here[0];
   }
-  return {tech:PacketWalk.tech(id,PacketWalk.dialectFor(id,vendor)),vendor:vendor??PacketWalk.vendorsOf(id)[0]};
+  // A technology with flavors (MPLS: L3VPN, SR-TE, …) opens ?flavor=<id>, else the last one used for it.
+  const flavor=params.get("flavor")??read("packetwalk."+id+".flavor");
+  return {tech:PacketWalk.tech(id,PacketWalk.dialectFor(id,vendor),flavor),vendor:vendor??PacketWalk.vendorsOf(id)[0]};
 })();
 try {
   localStorage.setItem(techKey,tech.id);
   if (vendor) localStorage.setItem(vendorKey,vendor);
+  const askedFlavor=new URLSearchParams(location.search).get("flavor");
+  if (tech.flavor&&(askedFlavor===null||askedFlavor===tech.flavor)) localStorage.setItem("packetwalk."+tech.id+".flavor",tech.flavor);
 } catch { /* ignore */ }
 const ui=tech.ui??{}, UC=tech.useCases;
 const demo=tech.sample, validate=tech.validate;
@@ -807,7 +811,7 @@ function draw(now) {
 // ---- Static, per-technology page content ----
 function renderTechChrome() {
   document.title="Packet Walk · "+tech.name;
-  $("tech-name").textContent=tech.name+(tech.dialect?" · "+PacketWalk.dialects(tech.id).find(([d])=>d===tech.dialect)[1]:"");
+  $("tech-name").textContent=tech.name+(tech.flavorLabel?" · "+tech.flavorLabel:"")+(tech.dialect?" · "+PacketWalk.dialects(tech.id).find(([d])=>d===tech.dialect)[1]:"");
   $("title").replaceChildren(ui.title??tech.title??tech.name,Object.assign(document.createElement("span"),{textContent:"."}));
   $("title").title=ui.tagline??"";
   $("editor-intro").textContent=ui.editorIntro??"Import a JSON file or edit it below. Valid configurations are saved in this browser.";
@@ -845,10 +849,35 @@ function renderTechChrome() {
   }));
   tabs("vendor-tabs",vendors.map((v)=>[href(v,keep(v)),v,v===vendor]));
   tabs("tech-tabs",all.map(({id,name})=>[href(vendor,id),name,id===tech.id]));
+  // A technology with flavors is a menu button (name ▾) whose items are its flavors.
+  for (const t of all.filter((t)=>PacketWalk.flavors(t.id).length>1)) {
+    const link=[...$("tech-tabs").children].find((a)=>a.textContent===t.name);
+    const wrap=el("span","tab-menu"), button=el("button","tab-menu-button",t.name+" ▾"), menu=el("div","tab-menu-list");
+    button.type="button"; button.setAttribute("aria-haspopup","true"); button.setAttribute("aria-expanded","false");
+    if (t.id===tech.id) button.setAttribute("aria-current","page");
+    menu.setAttribute("role","menu"); menu.hidden=true;
+    menu.append(...PacketWalk.flavors(t.id).map(([f,label])=>{
+      const a=Object.assign(el("a","",label),{href:href(vendor,t.id)+"&flavor="+encodeURIComponent(f)});
+      a.setAttribute("role","menuitem");
+      if (t.id===tech.id&&f===tech.flavor) a.setAttribute("aria-current","true");
+      return a;
+    }));
+    const open=(on)=>{ menu.hidden=!on; button.setAttribute("aria-expanded",String(on)); if (on) (menu.querySelector("[aria-current]")??menu.firstChild).focus(); };
+    button.onclick=()=>open(menu.hidden);
+    wrap.addEventListener("keydown",(e)=>{ if (e.key==="Escape"&&!menu.hidden) { open(false); button.focus(); } });
+    document.addEventListener("click",(e)=>{ if (!wrap.contains(e.target)&&!menu.hidden) open(false); });
+    wrap.append(button,menu);
+    link.replaceWith(wrap);
+  }
   fillSelect("vendor",vendors.map((v)=>[v,v]),vendor);
-  fillSelect("tech",all.map(({id,name})=>[id,name]),tech.id);
+  // Phones: one option per technology, or per flavor (mpls:te) for a technology with flavors.
+  const options=all.flatMap(({id,name})=>PacketWalk.flavors(id).length>1?PacketWalk.flavors(id).map(([f,label])=>[id+":"+f,name+" · "+label]):[[id,name]]);
+  fillSelect("tech",options,tech.flavor&&PacketWalk.flavors(tech.id).length>1?tech.id+":"+tech.flavor:tech.id);
   $("vendor").onchange=()=>{ location.search=href($("vendor").value,keep($("vendor").value)); };
-  $("tech").onchange=()=>{ location.search=href(vendor,$("tech").value); };
+  $("tech").onchange=()=>{
+    const [id,f]=$("tech").value.split(":");
+    location.search=href(vendor,id)+(f?"&flavor="+encodeURIComponent(f):"");
+  };
 }
 renderTechChrome();
 

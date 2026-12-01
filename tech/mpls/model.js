@@ -154,7 +154,16 @@ const MplsLab = (() => {
     });
   }
 
+  // flow.flavor (te, rsvp, l2vpn) hands the walk to that flavor's own model; l3vpn (or none) is this file.
   function trace(cfg,index,flow) {
+    if (flow.flavor&&flow.flavor!=="l3vpn") {
+      const Flavors=typeof MplsFlavors!=="undefined"?MplsFlavors:require("./flavors.js"), f=Flavors.get(flow.flavor);
+      if (!f) throw new Error("Unknown MPLS flavor "+flow.flavor+".");
+      return f.trace(cfg,index,flow);
+    }
+    return traceL3vpn(cfg,index,flow);
+  }
+  function traceL3vpn(cfg,index,flow) {
     const {protocol="TCP",dstPort=443,unavailableSpine}=flow;
     const srcPort=flow.srcPort??51000, down=unavailableSpine, ldp=Boolean(flow.ldp), expNull=Boolean(flow.explicitNull);
     const src=index.hosts.get(flow.source), dstEp=index.hosts.get(flow.destination);
@@ -353,7 +362,10 @@ const MplsLab = (() => {
       dstIp+" matches "+route.prefix+", learned from the CE on "+route.site.interface+".",[["Route",route.prefix],["Next hop","CE on "+route.site.interface]]);
     return finish(route.pe.id);
   }
-  return {trace,vrfLookup,spf,vpnLabel,ldpLabel,checkFor};
+  // Shared with the flavor files: SPF, label allocation, VRF lookup, the SR label of a router, the x-ray walker.
+  const sidLabel=(cfg,router)=>router?.sidIndex===undefined?null:cfg.srgb.base+router.sidIndex;
+  const lib={spf,vpnLabel,ldpLabel,vrfLookup,sidLabel,Xray};
+  return {trace,traceL3vpn,vrfLookup,spf,vpnLabel,ldpLabel,checkFor,lib};
 })();
 
 if (typeof module!=="undefined") module.exports=MplsLab;
