@@ -37,10 +37,12 @@
       "Interface names follow Junos (ge-0/0/1.0, always with the unit; ae10.0 for a bundle); the lab file keeps the names it was written with. The CE is not drawn and no PE-CE protocol is modelled: a site prefix stands for what the CE advertises. A route reflector, if any, is not drawn. "+
       "Not modelled: TI-LFA here (see the SR-TE + TI-LFA flavor), SRv6, Flex-Algo, anycast SIDs, SR and LDP interworking (mapping server), BGP multipath and multihoming, inter-AS options, route leaking between routing instances (rib-groups, auto-export), multicast VPN, IPv6 (6PE, 6VPE), class of service and MTU. "+
       "Commands follow Junos operational mode (show route instance, show route table CUST-A.inet.0, show route table bgp.l3vpn.0, show route table inet.3, show ldp database, show route table mpls.0, show route forwarding-table vpn); output wording varies between releases, and commands marked ≈ quote their output from memory."];
+  const SROS_NOTES=[];
+  const SROS_LINK=["Nokia SR OS documentation (MPLS Guide, Layer 3 and Layer 2 Services Guides)","https://documentation.nokia.com/sr/"];
   const JUNOS_LINK=["Junos OS MPLS Applications User Guide","https://www.juniper.net/documentation/us/en/software/junos/mpls/index.html"];
   const make=(dialect)=>{
-  const eos=dialect==="eos", junos=dialect==="junos";
-  const vendorLinks=eos?[["Arista EOS user manual","https://www.arista.com/en/um-eos"]]:junos?[JUNOS_LINK]:[];
+  const eos=dialect==="eos", junos=dialect==="junos", sros=dialect==="sros";
+  const vendorLinks=eos?[["Arista EOS user manual","https://www.arista.com/en/um-eos"]]:junos?[JUNOS_LINK]:sros?[SROS_LINK]:[];
   const base={
     id:"mpls",
     dialect,
@@ -75,7 +77,7 @@
         "Only the objects this use case uses are listed. Their IDs stay the same, so the traces keep working.",
       editorIntro:"Import a Packet Walk MPLS JSON file or edit it below: asn, srgb (base, size), routers (role PE or P, loopback, prefix-SID index, ldp), IS-IS links with metrics, "+
         "vrfs (one VRF on one PE: name, rd, import and export route targets, labelMode per-prefix or per-vrf), sites (VRF, PE interface, prefix) and hosts. Valid configurations are saved in this browser.",
-      notes:eos?EOS_NOTES:junos?JUNOS_NOTES:["The MPLS pack models an IOS XR provider core: PE and P routers in one IS-IS level, SR-MPLS with a uniform SRGB (label = SRGB base + prefix-SID index, the same on every router), or LDP for comparison (each router binds its own local label, so the label changes at every hop), and MP-BGP VPNv4 between the PEs. "+
+      notes:eos?EOS_NOTES:junos?JUNOS_NOTES:sros?SROS_NOTES:["The MPLS pack models an IOS XR provider core: PE and P routers in one IS-IS level, SR-MPLS with a uniform SRGB (label = SRGB base + prefix-SID index, the same on every router), or LDP for comparison (each router binds its own local label, so the label changes at every hop), and MP-BGP VPNv4 between the PEs. "+
         "The CE-facing interface picks the VRF. A VPNv4 route carries the RD (which only makes the route unique), the export route targets (which decide which VRFs import it), the egress PE's loopback as next hop, and the VPN label. P routers hold no VRFs and no customer routes: they swap the top label only. "+
         "The penultimate hop pops the transport label (PHP, implicit-null) or swaps it to 0 (explicit-null); the VPN label always reaches the egress PE, which pops it and forwards to the CE directly (per-prefix label) or after an IP lookup in the VRF (per-VRF label). "+
         "TTL follows the uniform model (the IOS XR default): the ingress PE copies the IP TTL into the labels, P routers decrement only the label TTL, and the egress PE writes it back to the IP header. With mpls ip-ttl-propagate disable the core hops would disappear from a customer's traceroute.",
@@ -95,13 +97,14 @@
   };
 
   // Flavors: L3VPN + SR (this file's walk) and every registered flavor. A variant keeps the lab, sample and storage;
-  // it changes the walk (flow.flavor), the use cases, the title and the notes (EOS and Junos notes and option titles come from the flavor's eos and junos).
+  // it changes the walk (flow.flavor), the use cases, the title and the notes (EOS, Junos and SR OS notes and option titles come from the flavor's eos, junos and sros).
   const flavors=[["l3vpn","L3VPN + SR"],...Flavors.list().map((f)=>[f.id,f.label])];
   const variant=(id)=>{
     const f=Flavors.get(id);
     if (!f) return {...base,flavor:"l3vpn",flavorLabel:"L3VPN + SR",flavors,forFlavor:variant};
     // Endpoint labels name interfaces the dialect's way, and on Junos MACs in colon form.
-    const named=eos?Dialects.eosText:junos?(t)=>Core.net.colonMacs(Dialects.junosText(t)):null, texts=eos?f.eos:junos?f.junos:null;
+    const named=eos?Dialects.eosText:junos?(t)=>Core.net.colonMacs(Dialects.junosText(t)):sros?(t)=>Core.net.colonMacs(Dialects.srosText(t)):null,
+      texts=eos?f.eos:junos?f.junos:sros?f.sros:null;
     const endpoints=f.endpoints&&named?(cfg,index)=>f.endpoints(cfg,index).map(([k,label])=>[k,named(label)]):f.endpoints??base.ui.endpoints;
     const links=f.links?[...vendorLinks,...f.links]:base.ui.links;
     const ui={...base.ui,tagline:f.tagline??base.ui.tagline,notes:texts?.notes??f.notes??base.ui.notes,links,
@@ -112,6 +115,6 @@
   return {...base,flavors,forFlavor:variant};
   };
   // Vendor dialects: the same lab, walks and use cases; the words and commands change. IOS XR is the default.
-  const variants={iosxr:make("iosxr"),eos:make("eos"),junos:make("junos")};
+  const variants={iosxr:make("iosxr"),eos:make("eos"),junos:make("junos"),sros:make("sros")};
   Core.registerTech({...variants.iosxr,forDialect:(d)=>variants[d]??variants.iosxr});
 })();

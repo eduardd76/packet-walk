@@ -30,9 +30,9 @@ const snapshot = (dialect) => Object.fromEntries(FLAVORS.flatMap((f) => {
   return [...runsOf(tech, false), ["ui/" + f, uiOf(tech)]];
 }).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))]));
 
-// One pinned snapshot per dialect: <dialect>-baseline.json (MPLS_BASELINE=write rewrites IOS XR, EOS_BASELINE=write EOS, JUNOS_BASELINE=write Junos).
+// One pinned snapshot per dialect: <dialect>-baseline.json (MPLS_BASELINE=write rewrites IOS XR, EOS_BASELINE=write EOS, JUNOS_BASELINE=write Junos, SROS_BASELINE=write SR OS).
 const baselineFile = (dialect) => path.join(__dirname, dialect + "-baseline.json");
-const pinned = [["iosxr", "IOS XR", "MPLS_BASELINE"], ["eos", "EOS", "EOS_BASELINE"], ["junos", "Junos", "JUNOS_BASELINE"]];
+const pinned = [["iosxr", "IOS XR", "MPLS_BASELINE"], ["eos", "EOS", "EOS_BASELINE"], ["junos", "Junos", "JUNOS_BASELINE"], ["sros", "SR OS", "SROS_BASELINE"]];
 for (const [dialect, , env] of pinned) if (process.env[env] === "write") fs.writeFileSync(baselineFile(dialect), JSON.stringify(snapshot(dialect), null, 1) + "\n");
 const sameAsBaseline = (dialect, env) => {
   const file = baselineFile(dialect);
@@ -45,10 +45,11 @@ const sameAsBaseline = (dialect, env) => {
 test("IOS XR output (every preset of every flavor, and the use-case texts) is unchanged by the dialect work", () => sameAsBaseline("iosxr", "MPLS_BASELINE"));
 test("EOS output (every preset of every flavor, and the use-case texts) is unchanged by the Junos work", () => sameAsBaseline("eos", "EOS_BASELINE"));
 test("Junos output (every preset of every flavor, and the use-case texts) is pinned after the JNCIE-SP review", () => sameAsBaseline("junos", "JUNOS_BASELINE"));
+test.skip("SR OS output (every preset of every flavor, and the use-case texts) is pinned after the SR OS review", () => sameAsBaseline("sros", "SROS_BASELINE"));
 
-test("the MPLS pack offers Cisco IOS XR and Arista EOS (and Juniper Junos), IOS XR first, and every flavor in each", () => {
-  assert.deepEqual(PacketWalk.dialects("mpls").map(([d]) => d), ["iosxr", "eos", "junos"]);
-  assert.deepEqual(PacketWalk.vendorsOf("mpls"), ["Cisco", "Arista", "Juniper"]);
+test("the MPLS pack offers Cisco IOS XR, Arista EOS, Juniper Junos and Nokia SR OS, IOS XR first, and every flavor in each", () => {
+  assert.deepEqual(PacketWalk.dialects("mpls").map(([d]) => d), ["iosxr", "eos", "junos", "sros"]);
+  assert.deepEqual(PacketWalk.vendorsOf("mpls"), ["Cisco", "Arista", "Juniper", "Nokia"]);
   assert.ok(PacketWalk.techsFor("Arista").some((t) => t.id === "mpls"));
   assert.equal(PacketWalk.tech("mpls").dialect, "iosxr");
   for (const f of FLAVORS) {
@@ -96,7 +97,9 @@ test("on EOS the VPLS use cases are unavailable, with the reason; VPWS stays", (
 
 // Words that only IOS XR (or another vendor than Arista) uses.
 const FORBIDDEN = [/show mpls forwarding/, /show cef/, /show bgp vpnv4/, /show route vrf/, /show l2vpn/, /show isis fast-reroute/, /show segment-routing traffic-eng/,
-  /show mpls traffic-eng/, /IOS XR/, /IOS XE/, /\bIOS\b/, /GigabitEthernet/, /\bGi\d/, /tunnel-te/, /Junos/, /NX-OS/, /path-option/, /Exp-Null-v4/, /Bundle-Ether/];
+  /show mpls traffic-eng/, /IOS XR/, /IOS XE/, /\bIOS\b/, /GigabitEthernet/, /\bGi\d/, /tunnel-te/, /Junos/, /NX-OS/, /path-option/, /Exp-Null-v4/, /Bundle-Ether/,
+  // Nokia SR OS words.
+  /\bSR OS\b/, /Nokia/, /\bVPRN\b/i, /\bEpipe\b/i, /tunnel-table/, /show router /, /show service /, /auto-bind-tunnel/, /spoke-sdp|mesh-sdp/, /\bSAP\b/, /\b1\/\d+\/c\d+/, /\bMD-CLI\b/, /\[sros\?\]/];
 const leaks = (text) => FORBIDDEN.filter((re) => re.test(text)).map(String);
 const runTexts = (run) => [run.stopText, run.deliverText, run.host, run.tunnel, run.service, run.pwText, run.transport, run.steering, run.phase,
   ...Object.values(run.nodes).flatMap((n) => [n.label, n.port]), ...run.links.map((l) => l[2]?.label), ...(run.legs ?? []).map((l) => l.label),

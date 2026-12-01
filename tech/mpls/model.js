@@ -260,15 +260,15 @@ const MplsLab = (() => {
   // flow.flavor (te, rsvp, l2vpn) hands the walk to that flavor's own model; l3vpn (or none) is this file.
   function trace(cfg,index,flow) {
     // Arista EOS: the same walk over the lab as an EOS router names it (Ethernet1, not Gi0/0/0/1).
-    if (flow.dialect==="eos"||flow.dialect==="junos") ({cfg,index}=Dialects.labFor(flow.dialect,cfg,index));
+    if (flow.dialect==="eos"||flow.dialect==="junos"||flow.dialect==="sros") ({cfg,index}=Dialects.labFor(flow.dialect,cfg,index));
+    // Junos and SR OS: their words in the shared prose, and MACs in colon form.
+    const words=(run)=>flow.dialect==="junos"?Dialects.junosRun(run):flow.dialect==="sros"?Dialects.srosRun(run):run;
     if (flow.flavor&&flow.flavor!=="l3vpn") {
       const Flavors=typeof MplsFlavors!=="undefined"?MplsFlavors:require("./flavors.js"), f=Flavors.get(flow.flavor);
       if (!f) throw new Error("Unknown MPLS flavor "+flow.flavor+".");
-      const run=f.trace(cfg,index,flow);
-      return flow.dialect==="junos"?Dialects.junosRun(run):run;
+      return words(f.trace(cfg,index,flow));
     }
-    const run=traceL3vpn(cfg,index,flow);
-    return flow.dialect==="junos"?Dialects.junosRun(run):run;
+    return words(traceL3vpn(cfg,index,flow));
   }
   function traceL3vpn(cfg,index,flow) {
     const {protocol="TCP",dstPort=443,unavailableSpine}=flow;
@@ -298,8 +298,8 @@ const MplsLab = (() => {
     const sid=remote?route.pe.sidIndex:undefined, sidLabel=sid===undefined?null:cfg.srgb.base+sid;
     // LDP: the first router on the path that runs no LDP. 0 or 1: the ingress has no binding; later: the router before it has none.
     const ldpBreak=remote&&ldp?routers.findIndex((r)=>!r.ldp):-1;
-    // Junos LDP uses ordered control: a hole anywhere on the path leaves the ingress PE without an inet.3 route.
-    const ordered=junos&&ldpBreak>1;
+    // Junos and SR OS LDP use ordered control: a hole anywhere on the path leaves the ingress PE without an LSP.
+    const ordered=Dialects.orderedLdp(flow.dialect)&&ldpBreak>1;
     const k=path.length-1;
     // The label router i sends toward router i+1 (i = 0 is the ingress PE): a label, "pop" (implicit-null) or 0 (explicit-null).
     const out=(i)=>i===k-1?(expNull?0:"pop"):ldp?ldpLabel(cfg,path[i+1],route.pe.id):sidLabel;

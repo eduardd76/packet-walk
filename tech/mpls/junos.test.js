@@ -10,28 +10,12 @@ require("./pack.js");
 require("../evpn/pack.js");
 const C = require("./config.js");
 const D = require("./dialects.js");
+const {runsOf, uiOf, uiTexts, runTexts, bare, junosDiffers} = require("./dialect-helpers.js");
 
 const FLAVORS = PacketWalk.flavors("mpls").map(([f]) => f);
 const variant = (dialect, flavor) => PacketWalk.tech("mpls", dialect, flavor);
 const index = C.validate(C.demo);
 const clone = (cfg) => JSON.parse(JSON.stringify(cfg));
-const runsOf = (tech, onlyAvailable) => {
-  const idx = tech.validate(tech.sample), kit = tech.useCases;
-  return kit.packs.flatMap((u) => u.presets.filter((p) => !onlyAvailable || (kit.available?.(p, tech.sample) ?? true))
-    .map((p) => [tech.flavor + "/" + u.id + "/" + p.id, tech.trace(tech.sample, idx, kit.resolveFlow(p, tech.sample))]));
-};
-const uiOf = (tech) => {
-  const ui = tech.ui, idx = tech.validate(tech.sample), kit = tech.useCases;
-  return {title: tech.title, tagline: ui.tagline, notes: ui.notes, links: ui.links, mapperIntro: ui.mapperIntro, editorIntro: ui.editorIntro,
-    options: ui.options, failable: ui.failable && {label: ui.failable.label, choices: ui.failable.choices(tech.sample)},
-    endpoints: ui.endpoints(tech.sample, idx), typeLabels: kit.typeLabels, schema: kit.schema,
-    packs: kit.packs.map((u) => ({id: u.id, group: u.group, title: u.title, summary: u.summary, verify: u.verify.map((v) => kit.resolve(v, tech.sample)),
-      presets: u.presets.map((p) => [p.id, p.label, kit.available?.(p, tech.sample) ?? true])}))};
-};
-const uiTexts = (ui) => [ui.title, ui.tagline, ...ui.notes, ui.mapperIntro, ...(ui.links ?? []).flat(),
-  ...(ui.options ?? []).flatMap((o) => [o.label, o.title]), ui.failable?.label, ...(ui.failable?.choices ?? []).map(([, l]) => l),
-  ...ui.endpoints.map(([, l]) => l), ...Object.values(ui.typeLabels), ...Object.values(ui.schema).flat().map((x) => x.label),
-  ...ui.packs.flatMap((u) => [u.title, u.summary, u.group, ...u.verify, ...u.presets.map(([, l]) => l)])].filter(Boolean);
 
 // Words that only IOS XR, Arista EOS or NX-OS use, and the marker a missing Junos text leaves. The editor intro may
 // name the lab's JSON keys (autoroute, xconnects, bridgeDomains), so it is not checked.
@@ -43,17 +27,13 @@ const FORBIDDEN_JUNOS = [/show mpls forwarding/, /show cef/, /show bgp vpnv4/, /
   /show traffic-engineering/, /show isis segment-routing/, /show isis ti-lfa/,
   // Junos words after the JNCIE-SP review: inet-vpn and targets, not VPNv4 and RT; instances, not bridge domains; the TI-LFA view.
   /VPNv4/, /\bRTs? \d/, /\bbridge domain\b/, /show isis backup label-switched-path/, /\)\.[A-Z]/,
-  /NX-OS/, /\[junos\?\]/, /undefined/];
+  /NX-OS/, /\[junos\?\]/, /undefined/,
+  // Nokia SR OS words.
+  /\bSR OS\b/, /Nokia/, /\bVPRN\b/i, /\bEpipe\b/i, /tunnel-table/, /show router /, /show service /, /auto-bind-tunnel/, /spoke-sdp|mesh-sdp/, /\bSAP\b/, /\b1\/\d+\/c\d+/, /\bMD-CLI\b/, /\[sros\?\]/];
 const leaks = (text) => FORBIDDEN_JUNOS.filter((re) => re.test(text)).map(String);
-const runTexts = (run) => [run.stopText, run.deliverText, run.host, run.tunnel, run.service, run.pwText, run.transport, run.steering, run.phase,
-  ...Object.values(run.nodes).flatMap((n) => [n.label, n.port]), ...run.links.map((l) => l[2]?.label), ...(run.legs ?? []).map((l) => l.label),
-  ...run.steps.flatMap((s) => [s.label, s.title, s.detail, s.badge?.text, s.check?.cmd, s.check?.why, ...s.facts.flat().map(String)])].filter((t) => typeof t === "string");
 
-// Where Junos walks differently from IOS XR on purpose: LDP ordered control. With an LDP hole on the path IOS XR
-// shows an Unlabelled hop (or an Unlabelled first hop at resolve); Junos has no inet.3 route at all.
-const junosDiffers = (flow, xr) => Boolean(flow.ldp) && xr.steps.some((s) => s.id === "unlabelled" || s.id === "resolve" && /Unlabelled/.test(s.detail));
-// Layer names are Junos words, and Junos prints MACs in colon form: compare the headers without either.
-const bare = (stack) => stack.map(({name, ...layer}) => ({...layer, fields: layer.fields.map(([k, v]) => [k, PacketWalk.net.colonMacs(v)])}));
+// Where Junos walks differently from IOS XR on purpose (LDP ordered control: junosDiffers) and the header comparison
+// without layer names or MAC notation (bare) are shared with the SR OS tests (dialect-helpers.js).
 const sameAsXr = (flavor) => {
   const xr = new Map(runsOf(variant("iosxr", flavor), false));
   const jn = runsOf(variant("junos", flavor), true);
@@ -85,10 +65,10 @@ const step = (run, id) => run.steps.find((s) => s.id === id);
 const all = (run) => runTexts(run).join("\n");
 
 describe("Junos plumbing", () => {
-  test("the MPLS pack offers IOS XR, EOS and Junos (vendor Juniper), and every flavor in Junos", () => {
-    assert.deepEqual(PacketWalk.dialects("mpls").map(([d]) => d), ["iosxr", "eos", "junos"]);
+  test("the MPLS pack offers IOS XR, EOS, Junos and SR OS (Junos: vendor Juniper), and every flavor in Junos", () => {
+    assert.deepEqual(PacketWalk.dialects("mpls").map(([d]) => d), ["iosxr", "eos", "junos", "sros"]);
     assert.deepEqual(PacketWalk.dialects("mpls").find(([d]) => d === "junos"), ["junos", "Juniper Junos", "Juniper"]);
-    assert.deepEqual(PacketWalk.vendorsOf("mpls"), ["Cisco", "Arista", "Juniper"]);
+    assert.deepEqual(PacketWalk.vendorsOf("mpls"), ["Cisco", "Arista", "Juniper", "Nokia"]);
     const ids = PacketWalk.techsFor("Juniper").map((t) => t.id);
     assert.ok(ids.includes("evpn") && ids.includes("mpls"));
     assert.equal(PacketWalk.dialectFor("mpls", "Juniper"), "junos");

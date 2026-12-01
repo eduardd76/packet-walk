@@ -158,8 +158,11 @@ const MplsPacks = (() => {
         "show route table bgp.l3vpn.0 {vrfs.a-pe2.rd}:{sites.a2.prefix} hidden extensive  ({routers.pe1.name}: with {routers.pe2.name} down: Next hop type: Unusable, then withdrawn)"]},
   };
 
+  // Nokia SR OS (7750 SR, MD-CLI, SR OS 24.x): the same use cases and presets, with SR OS show commands.
+  const sros={};
+
   // L3VPN + SR is the default flavor; every other flavor brings its own use cases (and may bring schema, preset rules).
-  // A dialect kit (EOS, Junos) takes the flavor's eos or junos texts: {packs: {useCaseId: {title?, summary?, verify?, labels?}},
+  // A dialect kit (EOS, Junos, SR OS) takes the flavor's eos, junos or sros texts: {packs: {useCaseId: {title?, summary?, verify?, labels?}},
   // unavailable?(preset, cfg) → reason}.
   for (const p of packs) p.flavor="l3vpn";
   const base=Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,entitiesFor});
@@ -178,13 +181,14 @@ const MplsPacks = (() => {
     return {...dKit,resolve:(template,cfg)=>macs(dKit.resolve(template,mapCfg(cfg)))};
   }
   function forFlavor(id,dialect) {
-    const other=dialect==="eos"||dialect==="junos", key=(other?dialect+":":"")+id;
+    const other=dialect==="eos"||dialect==="junos"||dialect==="sros", key=(other?dialect+":":"")+id;
     if (kits.has(key)) return kits.get(key);
     const Flavors=typeof MplsFlavors!=="undefined"?MplsFlavors:require("./flavors.js"), f=Flavors.get(id);
     const Dialects=typeof MplsDialects!=="undefined"?MplsDialects:require("./dialects.js");
     let kit;
     if (dialect==="eos") kit=dialectKit(id,forFlavor(id),f?f.eos??{}:{packs:eos},Dialects.eosConfig);
     else if (dialect==="junos") kit=dialectKit(id,forFlavor(id),f?f.junos??{}:{packs:junos},Dialects.junosConfig,Core.net.colonMacs);
+    else if (dialect==="sros") kit=dialectKit(id,forFlavor(id),f?f.sros??{}:{packs:sros},Dialects.srosConfig,Core.net.colonMacs);
     else if (!f) return base;
     else kit=Core.useCaseKit({schema:{...schema,...(f.schema??{})},typeLabels:{...typeLabels,...(f.typeLabels??{})},
       packs:(f.packs??[]).map((p)=>({...p,flavor:id})),available:f.available??available,resolveFlow:f.resolveFlow??resolveFlow,entitiesFor:f.entitiesFor??entitiesFor});
