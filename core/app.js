@@ -502,7 +502,7 @@ function fillMapper(values) {
   $("mapper-fields").replaceChildren(...UC.entitiesFor(currentPack,configuration).map(({type,id})=>{
     const item=UC.find(configuration,type,id), from=UC.find(values,type,id)??item;
     const fieldset=document.createElement("fieldset"), legend=document.createElement("legend");
-    legend.textContent=UC.typeLabels[type]+" · "+item.name;
+    legend.textContent=UC.typeLabels[type]+" · "+(item.name??id);
     fieldset.append(legend,...UC.schema[type].map((field)=>fieldControl(field,type,id,from[field.key])));
     return fieldset;
   }));
