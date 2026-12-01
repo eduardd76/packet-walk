@@ -97,6 +97,11 @@ for (const d of DIALECTS) {
     assert.equal(fact(step(run, "encap"), "Outer destination"), "10.0.0.1");
     assert.equal(fact(step(run, "encap"), "Inner destination MAC"), "5254.0001.0001 (router MAC)");
     assert.equal(step(run, "deliver").at, "leaf1");
+    // Ruling: only Leaf-1 originates Web-6's Type-2; the second path is IP aliasing on the A-D routes (≈).
+    assert.doesNotMatch(lookup.detail, /advertised the host as well|installed Web-6 on its own/);
+    assert.match(lookup.detail, /only leaf that advertises/);
+    assert.match(fact(lookup, "Second path"), /IP aliasing.*≈/);
+    assert.match(lookup.check.why, d === "eos" ? /maximum-paths 2/ : /maximum-paths ibgp 2/);
     if (d === "eos") leakFree(run);
   });
 
@@ -104,6 +109,9 @@ for (const d of DIALECTS) {
     const bridged = trace({source: "web5", destination: "web6", unavailableSpine: "es-link:leaf1"}, d);
     assert.equal(bridged.outcome, "deliver");
     assert.equal(fact(step(bridged, "lookup"), "Next hops"), "10.0.0.2 only · mass withdrawal (per-ES Type-1 withdrawn)");
+    assert.equal(fact(step(bridged, "lookup"), "Learned via"), "Type-1 A-D from Leaf-2; Leaf-1’s Type-2 until its withdrawal arrives, then Leaf-2’s own Type-2 (Web-6 now uses only that link)");
+    assert.equal(fact(step(bridged, "lookup"), "DF for VLAN 10"), "Leaf-2 (re-elected: Leaf-1 withdrew its Type-4 route)");
+    assert.match(step(bridged, "lookup").detail, /withdrew its per-ES Type-1 route \(and its per-EVI A-D and Type-4 routes; the DF election reruns\)/);
     assert.equal(fact(step(bridged, "encap"), "Outer destination"), "10.0.0.2");
     assert.equal(step(bridged, "deliver").at, "leaf2");
     assert.deepEqual(bridged.links.filter(([a]) => a === "app").map(([, b, s]) => b + (s ? ":" + s.kind : "")), ["leaf2", "leaf1:down"]);
@@ -111,6 +119,7 @@ for (const d of DIALECTS) {
     assert.equal(fact(step(routed, "lookup"), "Route"), "192.168.10.16/32 via 10.0.0.2 only · mass withdrawal (per-ES Type-1 withdrawn)");
     assert.equal(fact(step(routed, "encap"), "Inner destination MAC"), "5254.0002.0002 (router MAC)");
     assert.equal(step(routed, "deliver").at, "leaf2");
+    assert.match(step(routed, "lookup").detail, /The twin shows the converged state: one path, via Leaf-2\./);
     for (const flow of [{source: "web5", destination: "web6"}, {source: "web4", destination: "web6"}, {source: "web5", destination: "web6", traffic: "arp", learned: false}])
       assert.ok(trace({...flow, unavailableSpine: "es-link:leaf1"}, d).steps.every((s) => s.at !== "leaf1"), JSON.stringify(flow));
     if (d === "eos") { leakFree(bridged); leakFree(routed); }
@@ -138,6 +147,7 @@ for (const d of DIALECTS) {
     assert.equal(fact(df, "DF"), "Leaf-1 (10.0.0.1): sends to " + (d === "eos" ? "Port-Channel20" : "Po20"));
     assert.equal(fact(df, "Non-DF"), "Leaf-2 (10.0.0.2): drops its copy for " + (d === "eos" ? "Port-Channel20" : "Po20"));
     assert.match(df.detail, /drops/);
+    assert.match(fact(df, "DF timer"), d === "eos" ? /3 s hold timer/ : /≈/);
     // With Leaf-1's ES link down, Leaf-1 withdraws its Type-4 route: Leaf-2 is the only candidate and the DF.
     const alone = trace({source: "web5", destination: "web6", traffic: "arp", learned: false, unavailableSpine: "es-link:leaf1"}, d);
     assert.equal(step(alone, "df").at, "leaf2");
@@ -153,13 +163,17 @@ for (const d of DIALECTS) {
   test(d + ": local bias: BUM from Web-6 entering Leaf-1 is never sent back to Web-6 by Leaf-2", () => {
     const run = trace({source: "web6", destination: "web2", traffic: "arp", learned: false}, d);
     assert.equal(run.outcome, "deliver");
-    assert.deepEqual(ids(run), ["ingress@leaf1", "lookup@leaf1", "encap@leaf1", "transit@spine1", "local-bias@leaf2", "decap@leaf2", "egress-lookup@leaf2", "deliver@leaf2"]);
+    assert.deepEqual(ids(run), ["ingress@leaf1", "lookup@leaf1", "encap@leaf1", "transit@spine1", "decap@leaf2", "local-bias@leaf2", "egress-lookup@leaf2", "deliver@leaf2"]);
     assert.equal(fact(step(run, "ingress"), "Hashed to"), "Leaf-1 (ES-1: Leaf-1 + Leaf-2)");
     assert.equal(fact(step(run, "encap"), "Outer source"), "10.0.0.1", "Leaf-1's own VTEP");
     const lb = step(run, "local-bias");
     assert.equal(fact(lb, "Copy to " + (d === "eos" ? "Port-Channel20" : "Po20")), "None (local bias)");
     assert.match(fact(lb, "Outer source"), /10\.0\.0\.1.*ES-1/);
     assert.match(lb.detail, /RFC 8365/);
+    assert.match(lb.detail, /per-ES Ethernet A-D route/);
+    assert.doesNotMatch(lb.detail, /Ethernet Segment route/, "local bias keys on per-ES A-D originators, not Type-4");
+    assert.equal(lb.check.cmd, d === "eos" ? "show bgp evpn route-type auto-discovery" : "show bgp l2vpn evpn route-type 1");
+    assert.match(step(run, "ingress").detail, /an access port-channel in VLAN 10/);
     // Even when Leaf-2 is the DF for the VLAN (VLAN 11: index 1), local bias still keeps the copy off the ES.
     const odd = clone(demo); odd.vnis[0].vlan = 11;
     const lb2 = step(on(odd, {source: "web6", destination: "web2", traffic: "arp", learned: false}, d), "local-bias");
@@ -201,4 +215,32 @@ test("every multihoming preset runs in both dialects with the same steps and pac
     assert.deepEqual(FORBIDDEN.filter((re) => re.test(line)).map(String), [], line);
     assert.doesNotMatch(line, /\bPo\d/, line);
   }
+});
+
+test("ESI per dialect: EOS prints 0000:…:0101; NX-OS never shows the lab's type-0 value as NX-OS output", () => {
+  const flows = [{source: "web5", destination: "web6"}, {source: "web5", destination: "web6", traffic: "arp", learned: false}, {source: "web6", destination: "web2", traffic: "arp", learned: false}];
+  for (const f of flows) {
+    const eos = trace(f, "eos"), nx = trace(f, "nxos");
+    for (const s of eos.steps) assert.doesNotMatch(s.detail + " " + s.check.why + " " + s.facts.flat().join(" "), /00:00:00:00:00:00:00:00:01:01/, s.id);
+    for (const s of nx.steps) {
+      assert.doesNotMatch(s.check.why, /00:00:00:00:00:00:00:00:01:01/, "NX check " + s.id);
+      assert.doesNotMatch(s.detail, /00:00:00:00:00:00:00:00:01:01/, "NX detail " + s.id);
+    }
+  }
+  assert.match(step(trace(flows[0], "eos"), "lookup").detail, /ESI 0000:0000:0000:0000:0101/);
+  assert.match(step(trace(flows[0], "nxos"), "lookup").detail, /type 3, derived from system-mac \+ ethernet-segment 1/);
+});
+
+test("EOS: the segment's port-channel also needs the same lacp system-id on both leaves", () => {
+  const run = trace({source: "web6", destination: "web2", traffic: "arp", learned: false}, "eos");
+  assert.match(step(run, "ingress").detail, /lacp system-id under Port-Channel20 on both leaves \(e\.g\. 0000\.0000\.0101\)/);
+  assert.match(step(run, "ingress").check.why, /and lacp system-id 0000\.0000\.0101/);
+  const kit = P.forDialect("eos");
+  assert.ok(kit.packs.find((u) => u.id === "esi").verify.some((v) => /lacp system-id/.test(v)));
+  assert.doesNotMatch(kit.packs.find((u) => u.id === "esi").summary, /preferred/);
+});
+
+test("the border leaf on Web-6's segment explains its host entry comes from Leaf-1's Type-2 with the ESI", () => {
+  const run = trace({source: "ext", destination: "web6", externalIp: "192.0.2.10"});
+  assert.match(step(run, "lookup").detail, /did not learn Web-6 on the wire: Leaf-1’s Type-2 route carries/);
 });

@@ -56,8 +56,8 @@ const EvpnLab = (() => {
       encap:()=>({stack:[...vxlan(c.srcLeaf.vtep,c.flood&&!c.ir?c.srcVni.replication:
         c.dstLeaf.vtep+(c.flood&&c.floodCount>1?" (1 of "+c.floodCount+" head-end copies)":""),c.bridged?c.srcVni.vni:c.vrf.l3vni),...stack]}),
       transit:()=>({read:{"outer-ip":["dst"]}}),
-      // Local bias decides on the outer source (a VTEP on the same segment); DF on the frame's VLAN (a BUM frame).
-      "local-bias":()=>({read:{"outer-ip":["src"]}}),
+      // Local bias (after decap, on the outer source it saw) and DF act on a BUM frame in the VLAN.
+      "local-bias":()=>({read:{eth:["dst"]}}),
       decap:()=>({stack:inner(stack)}),
       df:()=>({read:{eth:["dst"]}}),
       "egress-lookup":()=>c.bridged?{read:{eth:["dst"]}}:{stack:swap(stack,"eth",eth(gwMac,c.dst.mac)),read:{ip:["dst"]}},
@@ -212,15 +212,22 @@ const EvpnLab = (() => {
     const learner=dstEs?(dst.leaf===down?esSurvivor:leafName(dst.leaf)):undefined;
     const nhFact=!aliasing?"":esVteps.length>1?esVteps.join(", ")+" (ECMP)":
       esVteps[0]+" only · "+(esGone===esLink?"mass withdrawal (per-ES Type-1 withdrawn)":leafName(esGone)+" down: mass withdrawal (its per-ES Type-1 is gone)");
-    const massNote=!aliasing||!esGone?"":esGone===esLink?
-      " "+leafName(esGone)+"’s link to "+dstEs.name+" is down, so it withdrew its per-ES Type-1 route. Every remote leaf removes "+index.leaves.get(esGone).vtep+" as a next hop for all MACs on the segment at once (mass withdrawal), without waiting for one Type-2 withdrawal per host; "+dst.name+" stays reachable through "+esSurvivor+".":
+    // Only the learning leaf originates the host's Type-2 route; the second path comes from aliasing on the A-D routes.
+    const goneVtep=esGone&&index.leaves.get(esGone).vtep;
+    const massNote=!aliasing||!esGone?"":esGone===esLink?(bridged?
+      " "+leafName(esGone)+"’s link to "+dstEs.name+" is down, so it withdrew its per-ES Type-1 route (and its per-EVI A-D and Type-4 routes; the DF election reruns). Every remote leaf removes "+goneVtep+" as a next hop for all MACs on the segment at once (mass withdrawal), without waiting for one Type-2 withdrawal per host; "+dst.name+" stays reachable through "+esSurvivor+". "+
+        leafName(esGone)+"’s Type-2 stays until its withdrawal arrives, then "+esSurvivor+"’s own Type-2 takes over ("+dst.name+" now uses only that link).":
+      " "+leafName(esGone)+"’s link to "+dstEs.name+" is down. Its per-ES A-D withdrawal removes "+goneVtep+" for every MAC on the segment at once (mass withdrawal); a /32 that rides IP aliasing follows the same withdrawal, while one learned only from "+leafName(esGone)+"’s MAC/IP route goes when "+leafName(esGone)+" withdraws that route (one per host). The twin shows the converged state: one path, via "+esSurvivor+"."):
       " "+leafName(esGone)+" is down: its routes are withdrawn and its VTEP leaves the underlay, so remote leaves drop "+index.leaves.get(esGone).vtep+" for every MAC on the segment at once, as with a mass withdrawal; "+dst.name+" stays reachable through "+esSurvivor+".";
+    // The DF re-election after a member leaves the segment (it withdraws its Type-4 route).
+    const dfNow=aliasing&&esGone?dfOf(dstEs,dstVni.vlan):null;
+    const dfRerun=dfNow?[["DF for VLAN "+dstVni.vlan,dfNow.leaf.name+" (re-elected: "+leafName(esGone)+" withdrew its Type-4 route)"]]:[];
     const esOthers=(es,at)=>esUp(es).filter((id)=>id!==at).map(leafName);
     const esFlood=esDf?" "+dst.name+" is on Ethernet segment "+dstEs.name+(esDf.list.length>1?": "+dstEs.leaves.map(leafName).join(" and ")+" are in the flood list as separate VTEPs, so each receives a copy; only the designated forwarder (DF) for VLAN "+dstVni.vlan+" sends it to "+esPort(dstEs)+".":
         ", and only "+esDf.leaf.name+" still has the segment up, so it is the designated forwarder (DF) and the one leaf that sends it to "+esPort(dstEs)+"."):
       srcEs&&flood?" It arrived on "+src.port+", so "+leafName(srcAt)+" never sends it back out of that port"+
         (esOthers(srcEs,srcAt).length?"; "+esOthers(srcEs,srcAt).join(", ")+" also gets a copy, and local bias keeps that copy off "+esPort(srcEs)+" too.":"."):"";
-    const esSync=dstEs&&!sameLeaf&&!flood&&rxAt!==dst.leaf&&dst.leaf!==down?" "+leafName(rxAt)+" did not learn "+dst.name+" on the wire: "+leafName(dst.leaf)+"’s Type-2 route carries ESI "+dstEs.esi+", a segment "+leafName(rxAt)+" is attached to, so it installs the host on its own "+dst.port+".":"";
+    const esSync=dstEs&&!sameLeaf&&!flood&&rxAt!==dst.leaf&&dst.leaf!==down?" "+leafName(rxAt)+" did not learn "+dst.name+" on the wire: "+leafName(dst.leaf)+"’s Type-2 route carries "+T.esi(dstEs)+", a segment "+leafName(rxAt)+" is attached to, so it installs the host on its own "+dst.port+".":"";
 
     const steps=[];
     const add=(at,id,label,title,detail,facts)=>steps.push({id,label,title,at,detail,facts});
@@ -241,18 +248,18 @@ const EvpnLab = (() => {
     };
 
     inStep("ingress","Access","Map the port's VLAN to its VNI",
-      src.name+" sends "+(arp?"an ARP request (a broadcast)":"a frame")+" on "+src.port+", an access port in VLAN "+srcVni.vlan+". "+
+      src.name+" sends "+(arp?"an ARP request (a broadcast)":"a frame")+" on "+src.port+", an access "+(srcEs?"port-channel":"port")+" in VLAN "+srcVni.vlan+". "+
       ingress+" maps VLAN "+srcVni.vlan+" to L2VNI "+srcVni.vni+T.vniMap(srcVni.vlan,srcVni.vni)+". "+
       "There is no endpoint group as in ACI: the VLAN, and so the VNI, is the identity the packet gets."+
       (src.vpc?" "+src.name+" is dual-attached: "+src.port+" is a "+T.portChannel+" with one link to each "+T.memberWord+" of "+T.pairOf(srcPair.name)+
         ". The host’s port-channel hash picks the link, so a flow can enter on either member; the twin shows "+ingress+
         (down&&srcPair.leaves.includes(down)?" (the other member, "+index.leaves.get(down).name+", is down, so every flow uses this one).":", the first member that is up."):"")+
-      (srcEs?" "+src.name+" is multihomed: "+src.port+" is a port-channel on Ethernet segment "+srcEs.name+" (ESI "+srcEs.esi+"), with one link to each of "+srcEs.leaves.map(leafName).join(" and ")+
+      (srcEs?" "+src.name+" is multihomed: "+src.port+" is a port-channel on Ethernet segment "+srcEs.name+" ("+T.esi(srcEs)+"), with one link to each of "+srcEs.leaves.map(leafName).join(" and ")+
         ". Both leaves are active (all-active) and each keeps its own VTEP: there is no shared address and no peer-link. The host’s hash picks the link, so a flow can enter on either leaf; the twin shows "+ingress+
         (srcAt!==srcEs.leaves[0]?" ("+leafName(srcEs.leaves[0])+(esLink===srcEs.leaves[0]?"’s link to the segment is down":" is down")+", so every flow uses this one).":", the first leaf that is up.")+T.esConfig(srcEs):""),
       [["Attachment",vpcPort(src,srcVni)],["L2VNI",srcVni.vni+" ("+srcVni.name+")"],["VRF",vrf.name]]
         .concat(src.vpc?[["Hashed to",ingress+" ("+T.hashedTo(srcPair,srcPair.leaves.map((id)=>index.leaves.get(id).name).join(" + "))+")"]]:[])
-        .concat(srcEs?[["Hashed to",ingress+" ("+srcEs.name+": "+srcEs.leaves.map(leafName).join(" + ")+")"],["ESI",srcEs.esi]]:[]));
+        .concat(srcEs?[["Hashed to",ingress+" ("+srcEs.name+": "+srcEs.leaves.map(leafName).join(" + ")+")"],["ESI",T.esiFact(srcEs)]]:[]));
 
     if (leafDown) {
       const gone=index.leaves.get(srcDown?srcAt:dst.leaf);
@@ -321,11 +328,12 @@ const EvpnLab = (() => {
         [["Key","VLAN "+srcVni.vlan+" · "+dst.mac],["Result","Miss → flood"],["Replication",ir?"Ingress (head-end)":"Multicast "+srcVni.replication]]);
     } else if (aliasing&&bridged) {
       inStep("lookup","MAC lookup","Find "+dst.name+"’s MAC: aliasing",
-        dst.mac+" is behind Ethernet segment "+dstEs.name+" (ESI "+dstEs.esi+"). "+ingress+" learned it from a BGP EVPN Type-2 MAC route that "+learner+" advertised with that ESI. "+
-        "Every leaf on the segment also advertises Ethernet A-D (Type-1) routes for it: one per segment and one per EVI (here, VNI "+dstVni.vni+"). So the MAC resolves to the segment, and the segment to each member’s own VTEP, even a member that never learned the host: this is aliasing. "+
-        (esVteps.length>1?ingress+" load-balances flows across "+esVteps.join(" and ")+" (ECMP); the flow hash picks one, and the twin shows "+dstLeaf.vtep+" ("+egress+").":"")+massNote,
+        dst.mac+" is behind Ethernet segment "+dstEs.name+" ("+T.esi(dstEs)+"). "+ingress+" learned it from a BGP EVPN Type-2 MAC route that "+learner+" advertised with that ESI; "+learner+" is the only leaf that originates it. "+
+        "Every leaf on the segment also advertises Ethernet A-D (Type-1) routes for it: one per segment and one per EVI (here, VNI "+dstVni.vni+"). So the MAC resolves to the segment, and the segment to each member’s own VTEP, even a member that never learned the host: this is aliasing."+
+        (esVteps.length>1?" "+ingress+" load-balances flows across "+esVteps.join(" and ")+" (ECMP); the flow hash picks one, and the twin shows "+dstLeaf.vtep+" ("+egress+").":"")+massNote,
         [["Key","VLAN "+srcVni.vlan+" · "+dst.mac],["Points to",T.vtepPort(esVteps.join(", "))],
-         ["Learned via","BGP EVPN Type-2 (MAC) from "+learner+" + Type-1 A-D from "+esUp(dstEs).map(leafName).join(" and ")],["ESI",dstEs.esi+" ("+dstEs.name+")"],["Next hops",nhFact]]);
+         ["Learned via",esGone&&esGone===esLink?"Type-1 A-D from "+esSurvivor+"; "+leafName(esGone)+"’s Type-2 until its withdrawal arrives, then "+esSurvivor+"’s own Type-2 ("+dst.name+" now uses only that link)":
+           "BGP EVPN Type-2 (MAC) from "+learner+" + Type-1 A-D from "+esUp(dstEs).map(leafName).join(" and ")],["ESI",T.esiFact(dstEs)+" ("+dstEs.name+")"],["Next hops",nhFact]].concat(dfRerun));
     } else if (bridged) {
       inStep("lookup","MAC lookup","Find "+dst.name+"’s MAC",
         sameLeaf&&peerHop?dst.mac+" is "+T.orphan+" on "+outLeaf.name+", the "+T.pair+" peer. "+T.macSync+", so here the entry points to the "+T.peerLink+".":
@@ -336,13 +344,13 @@ const EvpnLab = (() => {
     } else if (aliasing) {
       const peer=dstEs.leaves.filter((id)=>id!==dst.leaf).map(leafName)[0];
       inStep("lookup","VRF lookup","Route to "+dst.name+": one path per segment leaf",
-        ingress+" looks up "+dst.ip+" in "+vrf.name+" and finds a /32 host route. "+dst.name+" is on Ethernet segment "+dstEs.name+" (ESI "+dstEs.esi+"). "+
-        (esGone?"":learner+" learned it and advertised a Type-2 MAC/IP route with that ESI; "+peer+" received the route, saw a segment it is attached to, installed "+dst.name+" on its own "+dst.port+", and advertised the host as well. ")+
-        "Each route carries L2VNI "+dstVni.vni+" and L3VNI "+vrf.l3vni+" (its two labels) and its own leaf’s router MAC; "+ingress+" imports them into "+vrf.name+" by route-target. "+
-        (esVteps.length>1?ingress+" installs both as ECMP paths ("+esVteps.join(" and ")+"): the flow hash picks one, and the twin shows "+dstLeaf.vtep+" with "+egress+"’s router MAC "+dstLeaf.rmac+". "+
-          "Some implementations instead resolve the /32 through the segment’s A-D routes (IP aliasing); the result, ECMP to both leaves, is the same. ":"")+
+        ingress+" looks up "+dst.ip+" in "+vrf.name+" and finds a /32 host route. "+dst.name+" is on Ethernet segment "+dstEs.name+" ("+T.esi(dstEs)+"). "+
+        learner+(esGone?" now advertises the host’s":" learned it and is the only leaf that advertises its")+" Type-2 MAC/IP route, with that ESI, L2VNI "+dstVni.vni+" and L3VNI "+vrf.l3vni+" (its two labels) and "+learner+"’s router MAC; "+ingress+" imports it into "+vrf.name+" by route-target. "+
+        (esVteps.length>1?"Where the release supports IP aliasing, "+ingress+" resolves the /32 through the segment’s Ethernet A-D routes, which "+peer+" advertises as well, so it has a path to each VTEP ("+esVteps.join(" and ")+", ECMP); the flow hash picks one, and the twin shows "+dstLeaf.vtep+" with "+egress+"’s router MAC "+dstLeaf.rmac+". "+
+          "Without IP aliasing the /32 has one path, via "+learner+" (≈: release-dependent). ":"")+
         "This is symmetric IRB: the ingress leaf routes into the L3VNI, and the egress leaf routes again."+massNote,
-        [["Key",vrf.name+" · "+dst.ip],["Route",dst.ip+"/32 via "+nhFact],["Labels","L2VNI "+dstVni.vni+" · L3VNI "+vrf.l3vni],["Router MAC",dstLeaf.rmac],["ESI",dstEs.esi+" ("+dstEs.name+")"]]);
+        [["Key",vrf.name+" · "+dst.ip],["Route",dst.ip+"/32 via "+nhFact],["Labels","L2VNI "+dstVni.vni+" · L3VNI "+vrf.l3vni],["Router MAC",dstLeaf.rmac],["ESI",T.esiFact(dstEs)+" ("+dstEs.name+")"]]
+          .concat(esVteps.length>1?[["Second path","IP aliasing on the A-D routes (≈ release-dependent; else one path via "+learner+")"]]:[]).concat(dfRerun));
     } else if (glean) {
       inStep("lookup","VRF lookup","No host route: glean",
         ingress+" looks up "+dst.ip+" in "+vrf.name+". It has no /32, because no leaf has learned "+dst.name+" and advertised a Type-2 MAC/IP route. "+
@@ -404,17 +412,6 @@ const EvpnLab = (() => {
         [["Outer destination",dstLeaf.vtep],["Lookup","Underlay route to the VTEP"],["Eligible spines",candidates.map((s)=>s.name).join(", ")],
          ["Path choice","ECMP hash of the outer header; the twin shows the first spine"]]
           .concat(remotePair?[[T.vipReached,survivor?egress+" only ("+index.leaves.get(down).name+" down)":pairNames.join(" or ")+" (ECMP; twin shows "+egress+")"]]:[]));
-      if (localBias) {
-        const df=dfOf(srcEs,srcVni.vlan), isDf=df.leaf.id===rxAt, p=esPort(srcEs);
-        outStep("local-bias","Local bias","Local bias: no copy back to "+srcEs.name,
-          egress+" receives this flooded frame from VTEP "+srcLeaf.vtep+" ("+ingress+"). "+ingress+" advertises Ethernet A-D and Ethernet Segment routes for "+srcEs.name+", a segment "+egress+" is attached to as well, so "+egress+" knows that a packet from that VTEP entered the fabric on "+srcEs.name+". "+
-          "This is local bias (RFC 8365): BUM from a VTEP that shares the segment is never sent to the segment’s port. VXLAN has no ESI label for split horizon, so the outer source IP decides. "+
-          egress+" floods the frame to its other ports in VLAN "+srcVni.vlan+" but not to "+p+
-          (isDf?", even though it is the DF for VLAN "+srcVni.vlan+": the DF rule is for BUM from VTEPs outside the segment.":"; it is not the DF for VLAN "+srcVni.vlan+" either ("+df.leaf.name+" is), but local bias alone keeps the copy off the segment.")+
-          " "+ingress+", where the frame entered, already flooded it to its own local ports (DF or not), so "+src.name+" never gets its own broadcast back.",
-          [["Outer source",srcLeaf.vtep+" = "+ingress+", on "+srcEs.name],["Rule","Local bias (RFC 8365), before the DF rule"],
-           ["DF for VLAN "+srcVni.vlan,df.leaf.name+(isDf?" (this leaf): local bias still applies":"")],["Copy to "+p,"None (local bias)"]]);
-      }
       const peerRmac=!bridged&&dstLeaf.rmac!==index.leaves.get(rxAt).rmac;
       outStep("decap","Decap","Unwrap at "+egress,
         egress+" receives the packet "+(flood&&!ir?"as a member of group "+srcVni.replication:remotePair?T.decapOn(remotePair):"on its VTEP address")+" and reads VNI "+vni+". "+
@@ -423,16 +420,27 @@ const EvpnLab = (() => {
         "It does not learn "+src.name+" from this packet: with BGP EVPN, remote hosts are learned only from routes.",
         bridged?[["VNI",vni],["Maps to","VLAN "+dstVni.vlan],["Learns from data plane","No"]]:
           [["VNI",vni],["Maps to","VRF "+vrf.name],["Inner destination MAC",dstLeaf.rmac+(peerRmac?T.peerRmacFact:" = own router MAC → route")],["Learns from data plane","No"]]);
+      if (localBias) {
+        const df=dfOf(srcEs,srcVni.vlan), isDf=df.leaf.id===rxAt, p=esPort(srcEs);
+        outStep("local-bias","Local bias","Local bias: no copy back to "+srcEs.name,
+          egress+" has decapsulated this flooded frame, which came from VTEP "+srcLeaf.vtep+" ("+ingress+"), and now applies split horizon to VLAN "+srcVni.vlan+". "+ingress+" advertises a per-ES Ethernet A-D route for "+srcEs.name+", a segment "+egress+" is attached to as well, so "+egress+" knows that a packet from that VTEP entered the fabric on "+srcEs.name+". "+
+          "This is local bias (RFC 8365): BUM from a VTEP that shares the segment is never sent to the segment’s port. VXLAN has no ESI label for split horizon, so the outer source IP decides. "+
+          egress+" floods the frame to its other ports in VLAN "+srcVni.vlan+" but not to "+p+
+          (isDf?", even though it is the DF for VLAN "+srcVni.vlan+": the DF rule is for BUM from VTEPs outside the segment.":"; it is not the DF for VLAN "+srcVni.vlan+" either ("+df.leaf.name+" is), but local bias alone keeps the copy off the segment.")+
+          " "+ingress+", where the frame entered, already flooded it to its own local ports (DF or not), so "+src.name+" never gets its own broadcast back.",
+          [["Outer source",srcLeaf.vtep+" = "+ingress+", on "+srcEs.name],["Rule","Local bias (RFC 8365), before the DF rule"],
+           ["DF for VLAN "+srcVni.vlan,df.leaf.name+(isDf?" (this leaf): local bias still applies":"")],["Copy to "+p,"None (local bias)"]]);
+      }
       if (esDf) {
         const p=esPort(dstEs), non=dstEs.leaves.filter((id)=>id!==rxAt), gone=dstEs.leaves.filter((id)=>!esUp(dstEs).includes(id));
         const n=esDf.list.length, v=dstVni.vlan;
         outStep("df","DF","DF election: "+egress+" forwards to "+dstEs.name,
-          "Both leaves of "+dstEs.name+" are in the flood list. Each member that has the segment up advertises an Ethernet Segment (Type-4) route for ESI "+dstEs.esi+", so the members know each other. "+
+          "Both leaves of "+dstEs.name+" are in the flood list. Each member that has the segment up advertises an Ethernet Segment (Type-4) route for "+T.esi(dstEs)+", so the members know each other. "+
           (n>1?"With the default modulo election (RFC 7432 service carving) they sort the members by VTEP IP ("+esDf.list.map((l)=>l.vtep).join(", ")+"), and VLAN "+v+" mod "+n+" = "+esDf.at+" picks index "+esDf.at+": "+egress+" is the designated forwarder (DF) for VLAN "+v+
             ". Only the DF sends BUM from the fabric to "+p+". "+non.map(leafName).join(", ")+", the non-DF, drops its copy for "+p+" (it still floods it to its other ports in VLAN "+v+"), so "+dst.name+" gets exactly one copy. The DF is chosen per VLAN, so the members share the BUM load across VLANs.":
             gone.map(leafName).join(", ")+(gone[0]===esLink?"’s link to the segment is down":" is down")+", so its Type-4 route is withdrawn: "+egress+" is the only candidate and the DF for every VLAN on "+dstEs.name+". The election runs again (modulo over one member), and BUM keeps reaching "+dst.name+"."),
-          [["ES",dstEs.name+" · ESI "+dstEs.esi],["Candidates (Type-4)",esDf.list.map((l)=>l.vtep+" "+l.name).join(", ")],
-           ["Election","Modulo: VLAN "+v+" mod "+n+" = "+esDf.at+" → "+egress],["DF",egress+" ("+dstLeaf.vtep+"): sends to "+p],
+          [["ES",dstEs.name+" · "+T.esiFact(dstEs)],["Candidates (Type-4)",esDf.list.map((l)=>l.vtep+" "+l.name).join(", ")],
+           ["Election","Modulo: VLAN "+v+" mod "+n+" = "+esDf.at+" → "+egress],["DF timer",T.dfTimer],["DF",egress+" ("+dstLeaf.vtep+"): sends to "+p],
            ["Non-DF",n>1?non.map((id)=>leafName(id)+" ("+index.leaves.get(id).vtep+")").join(", ")+": drops its copy for "+p:"None ("+gone.map(leafName).join(", ")+" withdrew its Type-4 route)"]]);
       }
       const toPeer=peerHop?" "+dst.name+" is "+T.orphan+" on "+outLeaf.name+": "+T.macSync+", so "+egress+"’s entry for "+dst.mac+" points to the "+T.peerLink+".":"";
@@ -586,7 +594,8 @@ const EvpnLab = (() => {
       ". The router can reach "+ep.ip+" because "+name(border)+" advertises the fabric subnets to it over "+ext.protocol+".",
       [["Interface",subIf+(ext.vlan?" · VLAN "+ext.vlan:"")],["Peer",ext.peer+" · "+ext.protocol],["VRF",vrf.name]]);
     add(border.id,"lookup","VRF lookup","Find the host route",
-      local?ep.name+" is attached to "+name(border)+" itself, so the lookup finds its local ARP entry.":
+      local?ep.name+" is attached to "+name(border)+" itself, so the lookup finds its local ARP entry."+
+        (seg&&border.id!==ep.leaf?" "+name(border)+" did not learn "+ep.name+" on the wire: "+index.leaves.get(ep.leaf).name+"’s Type-2 route carries "+T.esi(seg)+", a segment "+name(border)+" is attached to (Ethernet segment "+seg.name+"), so it installs the host on its own "+T.port(seg.port)+".":""):
         name(border)+" looks up "+ep.ip+" in "+vrf.name+" and finds a /32 from "+name(compute)+"’s Type-2 MAC/IP route, with the L3VNI "+vrf.l3vni+" and "+name(compute)+"’s router MAC. "+
         "A host route beats the subnet: the border leaf sends the packet straight to the leaf where the host is.",
       local?[["Key",vrf.name+" · "+ep.ip],["Next hop","Local, Vlan"+vni.vlan]]:

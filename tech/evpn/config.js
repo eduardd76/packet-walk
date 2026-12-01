@@ -148,7 +148,7 @@ const EvpnConfig = (() => {
       check(es.df===undefined||es.df==="modulo","Ethernet segment "+es.id+": df must be \"modulo\" (the default election; preference-based DF is not modelled).");
       for (const id of es.leaves) {
         const leaf=index.leaves.get(id).name;
-        check(!index.vpcOf.has(id),"Leaf "+leaf+" is in vPC pair "+index.vpcOf.get(id)?.name+" and in Ethernet segment "+es.name+". Use vPC or ESI multihoming on a leaf, not both.");
+        check(!index.vpcOf.has(id),"Leaf "+leaf+" is in vPC pair "+index.vpcOf.get(id)?.name+" and in Ethernet segment "+es.name+". Use vPC/MLAG or ESI multihoming on a leaf, not both.");
         check(!index.esOf.has(id),"Leaf "+leaf+" is in two Ethernet segments. The twin models one segment per leaf.");
         index.esOf.set(id,es);
       }

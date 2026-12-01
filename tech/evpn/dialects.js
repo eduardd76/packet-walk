@@ -16,6 +16,10 @@ const EvpnDialects = (() => {
   const esNumber=(es)=>Number(String(es.name).match(/\d+/)?.[0]??1);
   const eosEsi=(esi)=>esi.split(":").join("").replace(/(....)(?!$)/g,"$1:");
   const esRt=(esi)=>esi.split(":").slice(4).join(":");
+  // An LACP system-id both leaves share on the segment's port-channel (EOS): the ESI's last six bytes, dotted.
+  const lacpId=(esi)=>esRt(esi).split(":").join("").replace(/(....)(?!$)/g,"$1.");
+  // NX-OS derives a type-3 ESI (system-mac + ethernet-segment ID): the lab's type-0 value is never shown as NX-OS output.
+  const nxEsi=(es)=>"the segment’s ESI (type 3, derived from system-mac + ethernet-segment "+esNumber(es)+")";
   const Util={subnet,eosPort,eosEsi,esRt};
 
   // ---- Words: every vendor-specific phrase the model's step text uses. NX-OS values are today's text. ----
@@ -50,6 +54,8 @@ const EvpnDialects = (() => {
     orphan:"an orphan", orphanOn:(leaf)=>"an orphan port on "+leaf,
     port:(p)=>p, supOn:"ARP suppression is on", supOff:"ARP suppression is off", cache:"suppression cache", cacheTitle:"ARP suppression cache", supLabel:"ARP suppress",
     supFact:"Suppression", underlay:"underlay IGP",
+    esi:(es)=>"ESI type 3, derived from system-mac + ethernet-segment "+esNumber(es), esiFact:(es)=>"Type 3, from system-mac + ethernet-segment "+esNumber(es)+" · lab "+es.esi,
+    dfTimer:"≈ after the DF election timer (show nve ethernet-segment: DF timer start time)",
     esConfig:(es)=>" The segment is configured with evpn esi multihoming (global) and ethernet-segment "+esNumber(es)+" with a system-mac under "+es.port+" on both leaves; NX-OS derives a type-3 ESI from those two values, and the twin shows the lab’s ESI as is.",
   };
   const EOS={
@@ -84,7 +90,9 @@ const EvpnDialects = (() => {
     port:eosPort, supOn:"ARP proxy from EVPN-learned ARP entries is on",
     supOff:"ARP proxy is off (the twin’s per-VNI ARP suppression switch; EOS has no per-VNI knob and normally proxies from EVPN-learned entries)",
     cache:"ARP table (EVPN-learned entry)", cacheTitle:"ARP table (EVPN-learned entry)", supLabel:"ARP proxy", supFact:"ARP proxy", underlay:"underlay routing (eBGP in most Arista designs)",
-    esConfig:(es)=>" The segment is configured under "+eosPort(es.port)+" on both leaves: evpn ethernet-segment, with identifier "+eosEsi(es.esi)+" and route-target import "+esRt(es.esi)+" (the ES-Import route target, which brings in the segment’s Type-4 routes).",
+    esi:(es)=>"ESI "+eosEsi(es.esi), esiFact:(es)=>eosEsi(es.esi),
+    dfTimer:"After the 3 s hold timer (designated-forwarder election hold-time)",
+    esConfig:(es)=>" The segment is configured under "+eosPort(es.port)+" on both leaves: evpn ethernet-segment, with identifier "+eosEsi(es.esi)+" and route-target import "+esRt(es.esi)+" (the ES-Import route target, which brings in the segment’s Type-4 routes), plus the same lacp system-id under "+eosPort(es.port)+" on both leaves (e.g. "+lacpId(es.esi)+"), so the host’s LACP sees one partner and bundles both links.",
   };
 
   // ---- One CLI command per step (NX-OS), filled from the trace ----
@@ -96,6 +104,7 @@ const EvpnDialects = (() => {
     const vip=c.dstPair?.vip;
     // Ethernet segments (ESI multihoming)
     const dfList=(es)=>c.esMembers(es).map((l)=>l.vtep).join(" ");
+    const vteps=(list)=>list.map((l)=>l.vtep).join(", ");
     switch (s.id) {
       case "ingress":
         if (c.srcEs) return ck("show nve ethernet-segment","The segment on parent interface "+c.srcEs.port+": ES state Up, DF List "+dfList(c.srcEs)+", and under DF Vlans the VLANs this leaf forwards BUM for. NX-OS shows its own type-3 ESI here, derived from the ethernet-segment ID and system-mac.",true);
@@ -109,9 +118,9 @@ const EvpnDialects = (() => {
         if (c.unknown) return ck(macCmd(c.dst),"No entry. That is why the frame is flooded.");
         if (c.arpFlood) return c.ir?irList:ck("show nve vni "+c.srcVni.vni,"VNI "+c.srcVni.vni+" uses multicast group "+c.srcVni.replication+". BUM traffic is sent there.");
         if (c.glean) return ck("show ip route vrf "+vrf+" "+c.dst.ip,"Only the "+Util.subnet(c.dstVni.gateway)+" subnet route (direct, via Vlan"+c.dstVni.vlan+"). There is no /32 for "+c.dst.ip+" yet.");
-        if (c.aliasing&&c.bridged) return ck("show l2route evpn mac all",c.dst.mac+" in topology "+c.srcVni.vlan+" resolves through ESI "+c.dstEs.esi+" to "+c.esVteps.join(" and ")+
+        if (c.aliasing&&c.bridged) return ck("show l2route evpn mac all",c.dst.mac+" in topology "+c.srcVni.vlan+" resolves through "+nxEsi(c.dstEs)+" to "+c.esVteps.join(" and ")+
           (c.esVteps.length>1?": aliasing, one next hop per segment leaf with an A-D route.":": "+c.esGone.name+(c.esLink?" withdrew its per-ES A-D route (mass withdrawal).":" is down, so its A-D routes are gone."))+" show bgp l2vpn evpn route-type 1 lists the A-D routes behind it.",true);
-        if (c.aliasing) return ck("show ip route vrf "+vrf+" "+c.dst.ip,(c.esVteps.length>1?"Two paths: /32 via "+c.esVteps.join(" and via ")+", one from each leaf of the segment":"One path: /32 via "+c.esVteps[0]+", the other leaf of the segment is withdrawn")+", with segid "+c.vrf.l3vni+" and encap VXLAN.");
+        if (c.aliasing) return ck("show ip route vrf "+vrf+" "+c.dst.ip,(c.esVteps.length>1?"Two paths: /32 via "+c.esVteps.join(" and via ")+", the second one by IP aliasing on the segment’s A-D routes where the release supports it (else one path)":"One path: /32 via "+c.esVteps[0]+", the other leaf of the segment is withdrawn")+", with segid "+c.vrf.l3vni+" and encap VXLAN"+(c.esVteps.length>1?" (needs maximum-paths ibgp 2 under the VRF’s address-family ipv4 unicast).":"."),c.esVteps.length>1);
         if (c.peerHop&&c.local) return ck(macCmd(c.dst),"The port is vPC Peer-Link: the MAC was learned on the peer’s orphan port and synchronized.");
         if (vip&&c.bridged) return ck("show bgp l2vpn evpn "+c.dst.ip,"Type-2 MAC/IP routes for "+c.dst.mac+" with next hop "+vip+", the VIP, from "+(c.dst.vpc?"both vPC members":"the member with the orphan port")+". show mac address-table shows nve1("+vip+").");
         if (c.bridged) return ck(macCmd(c.dst),c.local?"A local entry on "+c.dst.port+".":"The port is nve1("+c.dstLeaf.vtep+"): the MAC came from a BGP EVPN Type-2 route.");
@@ -125,7 +134,7 @@ const EvpnDialects = (() => {
       case "encap":
         if (c.flood&&c.ir) return irList;
         if (c.flood) return ck("show ip mroute "+c.srcVni.replication,"An ("+c.srcLeaf.vtep+"/32, "+c.srcVni.replication+") entry with the NVE source loopback as incoming interface. The (*,G) entry lists nve1, so this leaf also receives the group.");
-        if (c.aliasing) return ck("show bgp l2vpn evpn route-type 1","Ethernet A-D routes for ESI "+c.dstEs.esi+": per ES (Ethernet tag 0xffffffff) and per EVI (tag 0) from "+c.esVteps.join(" and ")+
+        if (c.aliasing) return ck("show bgp l2vpn evpn route-type 1","Ethernet A-D routes for "+nxEsi(c.dstEs)+": per ES (Ethernet tag 0xffffffff) and per EVI (tag 0) from "+c.esVteps.join(" and ")+
           (c.esLink?". "+c.esGone.vtep+"’s per-ES route is gone (mass withdrawal).":c.esGone?". "+c.esGone.name+" is down, so its routes are gone.":": the VTEPs the MAC is aliased to. show nve peers lists both."),true);
         if (c.srcPair) return ck("show interface nve1","The source interface (the NVE loopback) shows primary "+c.nodes[s.at].tep+" (the PIP) and secondary "+c.srcPair.vip+" (the VIP, used as outer source). show nve vpc shows the pair’s NVE state.");
         return ck("show nve peers",c.bridged?c.dstLeaf.vtep+" is Up, learn type CP: NX-OS creates the peer from that VTEP’s EVPN routes.":
@@ -150,9 +159,9 @@ const EvpnDialects = (() => {
         if (c.dst.vpc) return ck("show vpc brief","Peer status and the vPC on "+c.dst.port+": up on both members, or up on this member only while its peer is down.");
         if (c.dstEs) return ck("show port-channel summary",c.dst.port+" is up (SU) with its member port on "+on+". show nve ethernet-segment shows the segment Up on this leaf.");
         return ck("show interface "+c.dst.port+" counters","Output counters go up as packets leave toward "+c.dst.name+".");
-      case "df": return ck("show bgp l2vpn evpn route-type 4","One Ethernet Segment route for ESI "+c.dstEs.esi+" per member that has the segment up ("+c.esDf.list.map((l)=>l.vtep).join(", ")+"): the DF candidates. "+
+      case "df": return ck("show bgp l2vpn evpn route-type 4","One Ethernet Segment route for "+nxEsi(c.dstEs)+" per member that has the segment up ("+c.esDf.list.map((l)=>l.vtep).join(", ")+"): the DF candidates. "+
         "show nve ethernet-segment shows the result: DF List "+c.esDf.list.map((l)=>l.vtep).join(" ")+", with VLAN "+c.dstVni.vlan+" under DF Vlans on "+c.esDf.leaf.name+" only.",true);
-      case "local-bias": return ck("show nve ethernet-segment","This leaf is on ESI "+c.srcEs.esi+" too: DF List "+dfList(c.srcEs)+" includes "+c.srcLeaf.vtep+", so BUM from that VTEP is never sent to "+c.srcEs.port+" (local bias). show nve peers lists "+c.srcLeaf.vtep+" Up.",true);
+      case "local-bias": return ck("show bgp l2vpn evpn route-type 1","Per-ES Ethernet A-D routes for "+nxEsi(c.srcEs)+" from "+vteps(c.esMembers(c.srcEs))+": "+c.srcLeaf.vtep+" originates one, so BUM from that VTEP is never sent to "+c.srcEs.port+" (local bias). show nve ethernet-segment shows this leaf on the same segment.",true);
       case "peer-link": return ck("show vpc orphan-ports","Lists "+c.dst.port+" on "+on+": a single-attached port, reached from the peer across the peer-link. show vpc brief shows the peer-link up with VLAN "+c.dstVni.vlan+" active.",true);
       default: return null;
     }
@@ -195,7 +204,7 @@ const EvpnDialects = (() => {
     const vteps=(list)=>list.map((l)=>l.vtep).join(", ");
     switch (s.id) {
       case "ingress":
-        if (c.srcEs) return ck("show running-config interfaces "+eosPort(c.srcEs.port),"evpn ethernet-segment with identifier "+eosEsi(c.srcEs.esi)+" and route-target import "+esRt(c.srcEs.esi)+
+        if (c.srcEs) return ck("show running-config interfaces "+eosPort(c.srcEs.port),"evpn ethernet-segment with identifier "+eosEsi(c.srcEs.esi)+" and route-target import "+esRt(c.srcEs.esi)+", and lacp system-id "+lacpId(c.srcEs.esi)+
           ": the same lines on both leaves put "+eosPort(c.srcEs.port)+" on one segment (show interfaces "+eosPort(c.srcEs.port)+" shows it up).");
         if (c.src?.vpc) return ck("show mlag interfaces",c.src.port+" is an MLAG interface, active-full: it has an up link on both MLAG peers (allowed VLANs: show interfaces "+c.src.port+" trunk).",true);
         return ck("show vxlan vni","VNI "+c.srcVni.vni+" is mapped to VLAN "+c.srcVni.vlan+" on interface Vxlan1.");
@@ -209,7 +218,7 @@ const EvpnDialects = (() => {
         if (c.glean) return ck("show ip route vrf "+vrf+" "+c.dst.ip,"Only the "+Util.subnet(c.dstVni.gateway)+" subnet route (connected, Vlan"+c.dstVni.vlan+"). There is no /32 for "+c.dst.ip+" yet.");
         if (c.aliasing&&c.bridged) return ck("show vxlan address-table vlan "+c.srcVni.vlan,c.dst.mac+", type EVPN, behind remote VTEP"+(c.esVteps.length>1?"s "+c.esVteps.join(" and ")+": aliasing through the A-D routes of ESI "+eosEsi(c.dstEs.esi):" "+c.esVteps[0]+" only: "+c.esGone.name+(c.esLink?" withdrew its per-ES A-D route (mass withdrawal)":" is down, so its routes are gone"))+
           ". show bgp evpn route-type mac-ip "+c.dst.mac+" shows the Type-2 route with that ESI.",true);
-        if (c.aliasing) return ck("show ip route vrf "+vrf+" "+c.dst.ip,"B I "+c.dst.ip+"/32 via VTEP "+c.esVteps.join(" and via VTEP ")+", VNI "+c.vrf.l3vni+(c.esVteps.length>1?", each with its leaf’s router-mac (ECMP)":", the other leaf of the segment is withdrawn")+".",true);
+        if (c.aliasing) return ck("show ip route vrf "+vrf+" "+c.dst.ip,"B I "+c.dst.ip+"/32 via VTEP "+c.esVteps.join(" and via VTEP ")+", VNI "+c.vrf.l3vni+(c.esVteps.length>1?", the second path by IP aliasing on the segment’s A-D routes where the release supports it, else one path (maximum-paths 2 under router bgp / the VRF for ECMP)":", the other leaf of the segment is withdrawn")+".",true);
         if (c.peerHop&&c.local) return ck(macCmd(c.dst),"The port is the MLAG peer-link: the MAC was learned on the peer’s port and synchronized by MLAG.");
         if (vip&&c.bridged) return ck("show bgp evpn route-type mac-ip "+c.dst.ip,"Type-2 MAC/IP routes for "+c.dst.mac+" with next hop "+vip+", the MLAG pair’s shared VTEP, from "+(c.dst.vpc?"both MLAG peers":"the MLAG pair")+". show vxlan address-table lists the MAC behind "+vip+".");
         if (c.bridged) return c.local?ck(macCmd(c.dst),"A local entry on "+c.dst.port+"."):
@@ -251,7 +260,7 @@ const EvpnDialects = (() => {
         return ck("show interfaces "+c.dst.port+" counters","Output counters go up as packets leave toward "+c.dst.name+".");
       case "df": return ck("show bgp evpn instance vlan "+c.dstVni.vlan,"Ethernet segment "+eosEsi(c.dstEs.esi)+": DF election algorithm modulus, designated forwarder "+c.esDf.leaf.vtep+
         (c.esDf.list.length>1?", non-designated forwarder "+vteps(c.esDf.list.filter((l)=>l!==c.esDf.leaf)):"")+". show bgp evpn route-type ethernet-segment lists the Type-4 routes the election uses.",true);
-      case "local-bias": return ck("show bgp evpn route-type ethernet-segment","Type-4 routes for ESI "+eosEsi(c.srcEs.esi)+" from "+vteps(c.esMembers(c.srcEs))+": this leaf knows "+c.srcLeaf.vtep+" shares the segment, so BUM from it is never sent to "+eosPort(c.srcEs.port)+" (local bias).",true);
+      case "local-bias": return ck("show bgp evpn route-type auto-discovery","Per-ES Ethernet A-D routes for ESI "+eosEsi(c.srcEs.esi)+" from "+vteps(c.esMembers(c.srcEs))+": "+c.srcLeaf.vtep+" originates one, so BUM from it is never sent to "+eosPort(c.srcEs.port)+" (local bias).",true);
       case "peer-link": {
         const pl=eosPort((c.dstPair??c.srcPair)?.peerLink??"the peer-link");
         return ck("show mlag interfaces",c.dst.port+" on "+on+" is not listed: a single-attached port, reached from the peer across the peer-link. show interfaces "+pl+" trunk shows VLAN "+c.dstVni.vlan+" allowed on it.",true);
