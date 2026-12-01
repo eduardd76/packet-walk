@@ -88,6 +88,57 @@ test("NX-OS keeps the Type-2 symmetric IRB wording", () => {
   assert.match(step(runPreset("routing/route", "nxos"), "lookup").detail, /That route carries two VNIs/);
   assert.equal(fact(step(runPreset("border/inbound", "nxos"), "lookup"), "EVPN route"), "Type-2 MAC/IP");
 });
+// ---- Call 1: no shared VTEP; SR Linux words ----
+const REASON = "SR Linux has no MC-LAG and never shares one VTEP between two leaves: it dual-homes a host with EVPN multihoming, an ethernet-segment on a LAG of both leaves (all-active). See the ESI card.";
+const presets = kit.packs.flatMap((u) => u.presets.map((p) => [u.id + "/" + p.id, p, u]));
+const available = presets.filter(([, p]) => kit.available(p, demo));
+const run = (p, dialect, cfg = demo) => M.trace(cfg, C.validate(cfg), {...P.resolveFlow(p, cfg), dialect});
+const SHARED = demo.vpcPairs[0].vip, OWN = new Set(demo.leaves.map((l) => l.vtep));
+test("Call 1: the vPC presets are unavailable on SR Linux with the reason; the hosts stay in the lab", () => {
+  const vpc = kit.packs.find((u) => u.id === "vpc");
+  assert.equal(vpc.title, "vPC / MLAG (not used on SR Linux)");
+  for (const p of vpc.presets) {
+    assert.equal(kit.available(p, demo), false, p.id);
+    assert.equal(kit.unavailableReason(p, demo), REASON, p.id);
+  }
+  assert.ok(demo.endpoints.some((e) => e.id === "web4" && e.vpc));
+  for (const [id, p] of presets.filter(([, , u]) => u.id !== "vpc")) {
+    assert.equal(kit.available(p, demo), true, id);
+    assert.equal(kit.unavailableReason(p, demo), undefined, id);
+  }
+  assert.equal(available.length, 21);
+  for (const d of ["nxos", "eos", "aoscx"]) for (const p of vpc.presets) assert.equal(P.forDialect(d).available(p, demo), true, d + " " + p.id);
+});
+test("SR Linux: pair members are ordinary leaves on their own system0.0", () => {
+  const esi = M.trace(demo, index, {source: "web5", destination: "web6", protocol: "TCP", dstPort: 443, dialect: "srl"});
+  assert.equal(fact(step(esi, "encap"), "Outer source"), "10.0.0.4");
+  const flood = M.trace(demo, index, {source: "web1", destination: "web2", traffic: "arp", learned: false, dialect: "srl"});
+  assert.equal(fact(step(flood, "lookup"), "Fabric copies"), "10.0.0.2, 10.0.0.3, 10.0.0.4");
+  assert.ok(!flood.links.some((l) => l[2]?.kind === "peer"));
+  const dual = M.trace(demo, index, {source: "web1", destination: "web4", protocol: "TCP", dstPort: 443, dialect: "srl"});
+  assert.equal(dual.outcome, "deliver");
+  assert.equal(step(dual, "deliver").at, "leaf3");
+  for (const [id, p] of available) assert.ok(!JSON.stringify(run(p, "srl")).includes(SHARED), id);
+});
+test("SR Linux words: irb0.<vlan>, mac-vrf-<vlan>, vxlan1.<vni>, ethernet-1/<n>, lag<n>, the ethernet-segment", () => {
+  const routed = runPreset("routing/route", "srl");
+  assert.match(step(routed, "gateway").detail, /irb0\.10/);
+  assert.match(step(routed, "gateway").detail, /anycast-gw/);
+  assert.equal(fact(step(routed, "egress-lookup"), "Next hop"), "Local, irb0.20");
+  assert.equal(routed.nodes.web.port, "ethernet-1/1 · VLAN 10");
+  assert.match(step(routed, "ingress").detail, /mac-vrf-10/);
+  assert.match(step(routed, "ingress").detail, /vxlan1\.10010/);
+  const esi = M.trace(demo, index, {source: "web5", destination: "web6", protocol: "TCP", dstPort: 443, dialect: "srl"});
+  assert.equal(esi.nodes.app.port, "lag20 · ES-1 · VLAN 10");
+  assert.equal(fact(step(esi, "lookup"), "Points to"), "ES destination 00:00:00:00:00:00:00:00:01:01 → vteps 10.0.0.1, 10.0.0.2");
+  assert.match(step(esi, "deliver").detail, /multi-homing-mode all-active/);
+  const df = M.trace(demo, index, {source: "web5", destination: "web6", traffic: "arp", learned: false, dialect: "srl"});
+  assert.match(step(df, "df").check.why + " " + step(df, "df").detail, /per EVI/);
+  assert.match(step(df, "df").detail, /here evi 10 = VLAN 10/);
+  const out = M.trace(demo, index, {source: "web1", destination: "ext", externalIp: "203.0.113.50", protocol: "TCP", dstPort: 443, dialect: "srl"});
+  assert.equal(out.nodes.app.port, "ethernet-1/49.3001 · VLAN 3001");
+  for (const d of ["nxos", "eos"]) assert.equal(fact(step(runPreset("routing/route", d), "egress-lookup"), "Next hop"), "Local, Vlan20");
+});
 test("irOnly is inert without the term", () => {
   const nx = M.trace(demo, index, {source: "app2", destination: "app1", traffic: "arp", dialect: "nxos"});
   assert.equal(step(nx, "transit").label, "Replicate");

@@ -301,7 +301,44 @@ const EvpnPacks = (() => {
     externals:{port:"Interface (Eth1/49 is shown as ethernet-1/49)",vlan:"Subinterface / VLAN ID"},
     vpcPairs:{domain:"Pair domain",vip:"Shared VTEP (not used on SR Linux)",peerLink:"Pair link"},
     ethernetSegments:{esi:"ESI (10 bytes, 00:00:00:00:00:00:00:00:01:01)",port:"LAG (Po20 is shown as lag20)"}};
-  const srl={};
+  const BGP_EVPN="show network-instance default protocols bgp routes evpn route-type ";
+  const srl={
+    bridging:{verify:["show tunnel vxlan-tunnel all  (both leaves: the other leaf’s system0.0 address, {leaves.leaf2.vtep}, is listed)",
+      "show network-instance mac-vrf-{vnis.v10.vlan} bridge-table mac-table all  ({leaves.leaf1.name}: {endpoints.web2.mac}, type evpn, vxlan-interface vxlan1.{vnis.v10.vni} vtep {leaves.leaf2.vtep})",
+      BGP_EVPN+"2 summary  ({leaves.leaf1.name}: the Type-2 route for {endpoints.web2.mac}, next hop {leaves.leaf2.vtep})",
+      "show tunnel-interface vxlan1 vxlan-interface vxlan1.{vnis.v10.vni} detail  (either leaf: type bridged, ingress vni {vnis.v10.vni}, in mac-vrf-{vnis.v10.vlan})"]},
+    routing:{verify:["show network-instance {vrfs.t1.name} route-table ipv4-unicast prefix {endpoints.app1.ip}/32  ({leaves.leaf1.name}: bgp-evpn, a VXLAN tunnel to {leaves.leaf2.vtep}, VNI {vrfs.t1.l3vni})",
+      BGP_EVPN+"5 detail  ({leaves.leaf1.name}: the Type-5 /32 for {endpoints.app1.ip}, Router MAC {leaves.leaf2.rmac})",
+      "show tunnel-interface vxlan1 vxlan-interface vxlan1.{vrfs.t1.l3vni} detail  (both leaves: type routed, in ip-vrf {vrfs.t1.name})",
+      "show interface irb0.{vnis.v20.vlan}  (every leaf: {vnis.v20.gateway}, anycast-gw)",
+      "info from state interface irb0 subinterface {vnis.v20.vlan} anycast-gw  (every leaf: anycast-mac {anycastGatewayMac})"]},
+    arp:{title:"Proxy-ARP and flooding",
+      summary:"How an ARP request for a host in the same subnet is handled: answered by the ingress leaf from its proxy-ARP table (built from EVPN MAC/IP routes), or flooded by ingress replication to the mac-vrf’s flooding list on a miss or when proxy-ARP is off. SR Linux has no underlay multicast for VXLAN BUM.",
+      labels:{suppressed:"Proxy-ARP hit",miss:"Proxy-ARP miss (flooded)",flooded:"Proxy-ARP off (flooded)"},
+      verify:[BGP_EVPN+"2 summary  ({leaves.leaf1.name}: the MAC/IP route for {endpoints.web2.ip} → {endpoints.web2.mac}, behind the mac-vrf’s proxy-ARP entry)",
+      "show tunnel-interface vxlan1 vxlan-interface vxlan1.{vnis.v10.vni} bridge-table multicast-destinations destination *  (either leaf: the flooding list, from Type-3 routes)",
+      BGP_EVPN+"3 summary  (either leaf: one Type-3 (IMET) route per VTEP and mac-vrf)",
+      "show tunnel-interface vxlan1 vxlan-interface vxlan1.{vnis.v20.vni} bridge-table multicast-destinations destination *  (either leaf: VNI {vnis.v20.vni} floods by ingress replication too; the lab’s group {vnis.v20.replication} is not used)"]},
+    silent:{verify:["show network-instance {vrfs.t1.name} route-table ipv4-unicast summary  ({leaves.leaf1.name}: only the irb0.{vnis.v20.vlan} subnet until the host is learned)",
+      BGP_EVPN+"5 summary  ({leaves.leaf1.name}: no /32 for {endpoints.app1.ip}, then the Type-5 host route)",
+      "show arpnd arp-entries interface irb0  ({leaves.leaf2.name}: the host appears once it answers)",
+      "show network-instance mac-vrf-{vnis.v10.vlan} bridge-table mac-table all  (both leaves: no entry for the silent MAC)"]},
+    border:{verify:["show network-instance {vrfs.t1.name} protocols bgp neighbor  ({leaves.leaf2.name}: {externals.wan.peer} established)",
+      BGP_EVPN+"5 summary  ({leaves.leaf1.name}: the prefixes from {externals.wan.name}, next hop {leaves.leaf2.vtep})",
+      "show network-instance {vrfs.t1.name} route-table ipv4-unicast prefix 0.0.0.0/0  ({leaves.leaf1.name}: bgp-evpn, via {leaves.leaf2.vtep}, VNI {vrfs.t1.l3vni})",
+      "show network-instance {vrfs.t1.name} route-table ipv4-unicast prefix 0.0.0.0/0  ({leaves.leaf2.name}: bgp, via {externals.wan.peer} on {externals.wan.port}.{externals.wan.vlan})"]},
+    vpc:{title:"vPC / MLAG (not used on SR Linux)",
+      summary:"Two leaves sharing one VTEP address with a link between them is a design of the other vendor modes. SR Linux has no MC-LAG: it dual-homes hosts with EVPN multihoming, an ethernet-segment on a LAG of both leaves, and each leaf keeps its own system0.0 VTEP. The pair and its hosts stay in the lab; the ESI card shows the SR Linux way.",
+      labels:{"vpc-orphan":"To a single-homed host (pair link)","vpc-down":"One pair member down","vpc-route":"Routed to the dual-attached host"},
+      verify:["show system network-instance ethernet-segments  (see the ESI card: EVPN multihoming is how SR Linux dual-homes a host)"]},
+    esi:{title:"EVPN multihoming (ethernet-segment)",
+      summary:"How SR Linux dual-homes a host: an ethernet-segment with the same ESI (all-active) on a LAG of two leaves that keep their own system0.0 VTEPs (no shared address, no link between them). Remote leaves load-balance to both by aliasing, drop one at once by mass withdrawal, and BUM reaches the host once (DF election, per EVI) and never loops back to it (local bias).",
+      verify:["show system network-instance ethernet-segments {ethernetSegments.es1.name} detail  ({leaves.leaf1.name}, {leaves.leaf2.name}: esi {ethernetSegments.es1.esi}, all-active, interface {ethernetSegments.es1.port}, Candidates and DF)",
+        BGP_EVPN+"1 summary  ({leaves.leaf4.name}: per-ES and per-EVI A-D routes for the ESI from {leaves.leaf1.vtep} and {leaves.leaf2.vtep})",
+        BGP_EVPN+"4 summary  (either ES leaf: one Ethernet Segment route per member, the DF candidates)",
+        "show tunnel-interface vxlan1 vxlan-interface vxlan1.{vnis.v10.vni} bridge-table unicast-destinations destination *  ({leaves.leaf4.name}: Ethernet Segment Destinations, the ESI → {leaves.leaf1.vtep} and {leaves.leaf2.vtep})",
+        "show lag {ethernetSegments.es1.port} lacp-state  ({leaves.leaf1.name}, {leaves.leaf2.name}: one member link each, the same lacp system-id)"]},
+  };
   // Dialects without shared-VTEP pairs: their vPC presets are unavailable, with a reason.
   const noPairs={junos:{reason:JUNOS_REASON,typeLabel:"Shared-VTEP pair (not used on Junos)"},srl:{reason:SRL_REASON,typeLabel:"Shared-VTEP pair (not used on SR Linux)"}};
 
