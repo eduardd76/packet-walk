@@ -192,3 +192,21 @@ test("validation: unknown trunk end, VLAN missing on the access switch, duplicat
   assert.throws(() => C.validate(c), /PC-1: 10\.1\.20\.11 is not in VLAN 10's subnet/);
   assert.throws(() => walk({...pc1pc2, unavailableSpine:"link:nope"}), /not a trunk/);
 });
+
+test("traceFrom: a hand-off on a trunk port (Dist-1 Te1/0/10, VLAN 10 tagged) walks to Printer-1 through the HSRP active", () => {
+  const arrival = [{id:"eth", name:"Ethernet", group:"Original packet", fields:[["src","8c85.9001.0001"],["dst","0000.0c9f.f00a"]]},
+    {id:"dot1q", name:"802.1Q", group:"Original packet", fields:[["VLAN","10"]]},
+    {id:"ip", name:"IP", group:"Original packet", fields:[["src","10.1.10.101"],["dst","10.1.20.50"],["TTL","64"]]},
+    {id:"l4", name:"TCP", group:"Original packet", fields:[["ports","51000 → 443"]]}];
+  const att = {switch:"dist1", port:"Te1/0/10", vlan:10, name:"WLC-1", mac:"8c85.9001.0001", ip:"10.1.10.101", trunk:{native:99}};
+  const up = SW.traceFrom(cfg, index, {protocol:"TCP", dstPort:443, destination:"prn1"}, {...att, as:"source", arrival});
+  assert.equal(up.outcome, "deliver");
+  assert.deepEqual(up.steps.map((s) => s.id + "@" + s.at), ["ingress@dist1","stp@dist1","gateway@dist1","route@dist1","rewrite@dist1","stp-2@dist1","mac-2@dist1","mac-3@dist2","mac-4@acc2","deliver@acc2"]);
+  assert.equal(up.steps[0].title, "Trunk Te1/0/10 · VLAN 10 (tagged)");
+  assert.equal(up.steps[0].check.cmd, "show interfaces Te1/0/10 trunk");
+  assert.deepEqual(up.packet, arrival, "the handed-over stack is the arrival");
+  const down = SW.traceFrom(cfg, index, {protocol:"TCP", dstPort:443, source:"prn1"}, {...att, as:"destination"});
+  assert.equal(down.steps.at(-1).title, "Out Te1/0/10 tagged VLAN 10 to WLC-1");
+  assert.deepEqual(down.steps.at(-1).packet.map((l) => l.id), ["eth","dot1q","ip","l4"]);
+  assert.ok(!index.switching.hosts.has("@source") && !index.switching.hosts.has("@destination"), "the lab's index is untouched");
+});
