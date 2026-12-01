@@ -350,6 +350,28 @@ Pick **Campus ▾ → Switching (VLAN · STP · HSRP)** (or open `?tech=campus&f
 
 Every step shows an IOS XE command (`show vlan brief`, `show spanning-tree vlan 10`, `show spanning-tree root`, `show spanning-tree interface … detail`, `show interfaces trunk`, `show mac address-table address …`, `show standby brief`, `show standby vlan 10`, `show ip route connected`, `show ip arp …`) and the packet x-ray adds and removes the 802.1Q tag on trunks and rewrites the MACs and TTL at the routed hop. MAC tables and ARP caches are assumed learned. Not modelled: MST, VTP, EtherChannel, GLBP/VRRP, UDLD, loop guard, BPDU guard (see the flavor's **Model scope** panel).
 
+## Firewall
+
+Pick **Firewall** in the header (or open `?tech=firewall`). The walk follows one Cisco ASA 9.x (routed, single context; FTD runs the same Lina data path) in the order `packet-tracer` reports it: connection lookup, UN-NAT, route lookup, ACCESS-LIST, NAT, inspection, NAT rpf-check, FLOW-CREATION, next hop. Every step shows the `packet-tracer input … detailed` command for the flow, the matching phase output, and the related `show nat detail`, `show xlate`, `show conn`, `show access-list`, `show route` or `show asp drop`.
+
+The sample is ASA-1: inside (Gi0/1, 10.1.1.1/24, security-level 100), dmz (Gi0/2, 172.16.1.1/24, 50) and outside (Gi0/0, 203.0.113.1/24, 0), default route via 203.0.113.254. Hosts: PC-1 10.1.1.10, Web-1 172.16.1.10, an Internet host 198.51.100.20 and a VPN partner 192.168.50.10 (both via outside). NAT: Section 1 twice NAT `nat (inside,outside) source static INSIDE-NET INSIDE-NET destination static VPN-NET VPN-NET no-proxy-arp route-lookup` (VPN exemption); Section 2 auto NAT `obj-web1` static to WEB1-PUBLIC (203.0.113.10) and `INSIDE-NET` dynamic interface PAT. ACL `outside_in` (`permit tcp any object obj-web1 eq https`, the real address) applied in on outside; no ACL on inside or dmz. `mistakenAcl` binds `outside_in_mapped` (the same entry written for 203.0.113.10) instead, with the **Apply the mistaken ACL** option. Two more options: **Reply in an existing connection** and **First packet took another path (asymmetric)**.
+
+| Source → destination | Input | Expected result in the sample |
+| --- | --- | --- |
+| PC-1 → Internet host | TCP/443 | No UN-NAT; route 0.0.0.0/0 → outside; no ACL on inside, 100 → 0 implicit permit; Section 2 line 2 dynamic PAT: 10.1.1.10:51000 → 203.0.113.1:51000 (port ≈); delivered |
+| PC-1 → Internet host | TCP/443, outside unavailable | No route to 198.51.100.20: dropped at the route lookup (no-route) |
+| Internet host → Web-1 | TCP/443 | Sent to 203.0.113.10; UN-NAT (Section 2 line 1, static) → 172.16.1.10, NAT divert to dmz (routing alone would say outside); `outside_in` line 1 permits the real address; inspection, then the NAT rpf-check (no source NAT); delivered |
+| Internet host → Web-1 | TCP/80 | Diverted to dmz, then `outside_in` has no entry: implicit deny (acl-drop) |
+| PC-1 → Web-1 | TCP/443 | No NAT rule: the routing table picks dmz (connected); 100 → 50 implicit permit; no translation; delivered |
+| PC-1 → VPN partner | TCP/443 | UN-NAT identity by Section 1 line 1, route-lookup → outside; implicit permit; NAT: Section 1 identity wins, the Section 2 PAT rule is never reached; source stays 10.1.1.10; delivered |
+| Internet host → Web-1 | TCP/443, mistaken ACL | `outside_in_mapped` names 203.0.113.10, but the ACL is checked after UN-NAT against 172.16.1.10: implicit deny |
+| Web-1 → PC-1 | TCP/443 | No ACL on dmz, 50 → 100: implicit deny |
+| Web-1 → Internet host | TCP 443 → 51000, reply | Connection hit (flags UIOB), fast path, no ACL; the static xlate reverses the source to 203.0.113.10; delivered |
+| Internet host → PC-1 | TCP 443 → 51000, reply | Sent to 203.0.113.1:51000; connection hit; the PAT xlate un-NATs it to 10.1.1.10:51000; delivered |
+| Internet host → PC-1 | TCP 443 → 51000, asymmetric | No connection and not a SYN: dropped (tcp-not-syn, syslog 106015) before NAT and the ACL |
+
+Phase numbers, flags and counters in the commands vary by release and are marked approximate. The pack's **Model scope** panel lists what is not modelled (contexts, transparent mode, failover, VPN crypto, Snort rules, object-groups, NAT64, and more).
+
 ## Files and scope
 
 | Path | Responsibility |
@@ -368,6 +390,7 @@ Every step shows an IOS XE command (`show vlan brief`, `show spanning-tree vlan 
 | `tech/sda/` | The Cisco SD-Access pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
 | `tech/mpls/` | The MPLS pack: `config.js`, `model.js`, `packs.js`, `pack.js`, the flavor registry `flavors.js`, the flavors (`te.js` SR-TE + TI-LFA, `rsvp.js` RSVP-TE + FRR, `l2vpn.js` L2VPN), and their tests |
 | `tech/campus/` | The Campus pack: the flavor registry `flavors.js`, `config.js` (the merged sample), `model.js`, `packs.js`, `pack.js`, the flavors (`switching.js` VLAN · STP · HSRP), and their tests |
+| `tech/firewall/` | The Firewall pack (Cisco ASA / FTD order of operations): `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
 | `tech/e2e/` | The end-to-end walk: the combined config, the stitching of the ACI and SD-WAN traces, use cases, and tests |
 
 The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing, bridging, and the contract behaviour described above. The editor reads the simulator's JSON format. The app has no APIC connector and makes no changes to lab switches. Compare a modelled flow with your own APIC and leaf evidence when testing real traffic.
@@ -378,7 +401,7 @@ The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing
 node --test
 ```
 
-Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/campus/switching.test.js` the Campus Switching table, `tech/evpn/trace.test.js` and `esi.test.js` encode the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/sda/trace.test.js` and `packs.test.js` the SD-Access table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table, and `tech/mpls/te.test.js`, `rsvp.test.js` and `l2vpn.test.js` its SR-TE, RSVP-TE and L2VPN tables, `tech/mpls/dialect.test.js` pins the IOS XR output to a baseline and checks the EOS dialect, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
+Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/campus/switching.test.js` the Campus Switching table, `tech/evpn/trace.test.js` and `esi.test.js` encode the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/sda/trace.test.js` and `packs.test.js` the SD-Access table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table, and `tech/mpls/te.test.js`, `rsvp.test.js` and `l2vpn.test.js` its SR-TE, RSVP-TE and L2VPN tables, `tech/firewall/trace.test.js` and `config.test.js` the Firewall table, `tech/mpls/dialect.test.js` pins the IOS XR output to a baseline and checks the EOS dialect, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
 
 ## License
 
