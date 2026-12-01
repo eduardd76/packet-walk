@@ -18,9 +18,11 @@ const EvpnPacks = (() => {
       {key:"routes",label:"Prefixes learned from the peer (Type-5)",type:"list"}],
     leaves:[{key:"name",label:"Name",type:"text"},{key:"vtep",label:"VTEP address (NVE source)",type:"text"},{key:"rmac",label:"Router MAC",type:"text"}],
     vpcPairs:[{key:"name",label:"Name",type:"text"},{key:"domain",label:"vPC domain",type:"int"},{key:"vip",label:"VIP (anycast VTEP, NVE secondary IP)",type:"text"},
-      {key:"peerLink",label:"Peer-link",type:"text",optional:true}]
+      {key:"peerLink",label:"Peer-link",type:"text",optional:true}],
+    ethernetSegments:[{key:"name",label:"Name",type:"text"},{key:"esi",label:"ESI (10 bytes, 00:00:00:00:00:00:00:00:01:01)",type:"text"},
+      {key:"port",label:"Port-channel",type:"text"}]
   };
-  const typeLabels = {endpoints:"Endpoint",vnis:"L2VNI",vrfs:"VRF",leaves:"Leaf",externals:"Border connection",vpcPairs:"vPC pair"};
+  const typeLabels = {endpoints:"Endpoint",vnis:"L2VNI",vrfs:"VRF",leaves:"Leaf",externals:"Border connection",vpcPairs:"vPC pair",ethernetSegments:"Ethernet segment"};
 
   const packs = [
     {id:"bridging",group:"Overlay forwarding",title:"Bridging across VTEPs (L2VNI)",
@@ -92,6 +94,20 @@ const EvpnPacks = (() => {
         "show ip route vrf {vrfs.t1.name} {endpoints.web4.ip}  ({leaves.leaf2.name}: /32 via {vpcPairs.vpc34.vip}, segid {vrfs.t1.l3vni}, encap VXLAN)",
         "show port-channel summary  ({leaves.leaf3.name}: {endpoints.web4.port} up)",
         "show vpc orphan-ports  ({leaves.leaf4.name}: {endpoints.web5.port})"]},
+    // es:true = needs a multihomed host (an endpoint on an Ethernet segment) in the active config.
+    {id:"esi",group:"Multihoming",title:"ESI all-active multihoming",
+      summary:"The standards-based alternative to vPC: a host on an Ethernet segment with a link to each of two leaves that keep their own VTEPs (no shared address, no peer-link). Remote leaves load-balance to both by aliasing, drop one at once by mass withdrawal, and BUM reaches the host once (DF election) and never loops back to it (local bias).",
+      presets:[
+        {id:"esi-alias",label:"ESI all-active (aliasing)",es:true,flow:{source:"web5",destination:"web6",protocol:"TCP",dstPort:443}},
+        {id:"esi-down",label:"ES link down (mass withdrawal)",es:true,flow:{source:"web5",destination:"web6",protocol:"TCP",dstPort:443,unavailableSpine:"es-link:leaf1"}},
+        {id:"esi-df",label:"Flooding toward the ES (DF)",es:true,flow:{source:"web5",destination:"web6",traffic:"arp",learned:false}},
+        {id:"esi-bias",label:"Flooding from the ES host (local bias)",es:true,flow:{source:"web6",destination:"web2",traffic:"arp",learned:false}}],
+      verify:["show nve ethernet-segment  ({leaves.leaf1.name}, {leaves.leaf2.name}: the segment on {ethernetSegments.es1.port} Up, DF List {leaves.leaf1.vtep} {leaves.leaf2.vtep})",
+        "show bgp l2vpn evpn route-type 1  ({leaves.leaf4.name}: per-ES and per-EVI A-D routes for ESI {ethernetSegments.es1.esi} from {leaves.leaf1.vtep} and {leaves.leaf2.vtep})",
+        "show bgp l2vpn evpn route-type 4  (either ES leaf: one Ethernet Segment route per member, the DF candidates)",
+        "show l2route evpn mac all  ({leaves.leaf4.name}: {endpoints.web6.mac} with next hops {leaves.leaf1.vtep} and {leaves.leaf2.vtep})",
+        "show nve peers  ({leaves.leaf4.name}: {leaves.leaf1.vtep} and {leaves.leaf2.vtep}, each its own VTEP)",
+        "show running-config interface {ethernetSegments.es1.port}  (both ES leaves: ethernet-segment and system-mac, with evpn esi multihoming global; NX-OS derives the ESI from them)"]},
   ];
 
   const find=(cfg,type,id)=>cfg[type]?.find((item)=>item.id===id);
@@ -114,11 +130,15 @@ const EvpnPacks = (() => {
     return {protocol:"TCP",dstPort:443,traffic:"unicast",...flow};
   }
   const side=(id,preset,cfg)=>id==="ext"?Boolean(outsideAddress(cfg,preset.flow.via,preset.flow.route)):Boolean(find(cfg,"endpoints",id));
+  const onSegment=(preset,cfg)=>[preset.flow.source,preset.flow.destination].some((id)=>{
+    const es=find(cfg,"endpoints",id)?.es;
+    return Boolean(es&&find(cfg,"ethernetSegments",es));
+  });
   const available=(preset,cfg)=>preset.flow.source!==preset.flow.destination&&
-    side(preset.flow.source,preset,cfg)&&side(preset.flow.destination,preset,cfg);
+    side(preset.flow.source,preset,cfg)&&side(preset.flow.destination,preset,cfg)&&(!preset.es||onSegment(preset,cfg));
   // The config a use case needs: its endpoints → their VNIs → VRFs, any border connection it uses, plus every leaf.
   function entitiesFor(pack,cfg) {
-    const ids={endpoints:new Set(),vnis:new Set(),vrfs:new Set(),externals:new Set(),vpcPairs:new Set()};
+    const ids={endpoints:new Set(),vnis:new Set(),vrfs:new Set(),externals:new Set(),vpcPairs:new Set(),ethernetSegments:new Set()};
     for (const preset of pack.presets.filter((p)=>available(p,cfg))) {
       if (preset.flow.via) ids.externals.add(preset.flow.via);
       for (const id of [preset.flow.source,preset.flow.destination]) {
@@ -127,6 +147,7 @@ const EvpnPacks = (() => {
         if (vni) { ids.vnis.add(vni.id); ids.vrfs.add(vni.vrf); }
         const pair=ep&&(cfg.vpcPairs??[]).find((p)=>p.leaves.includes(ep.leaf));
         if (pair) ids.vpcPairs.add(pair.id);
+        if (ep?.es&&find(cfg,"ethernetSegments",ep.es)) ids.ethernetSegments.add(ep.es);
       }
     }
     return [...Object.entries(ids).flatMap(([type,set])=>[...set].map((id)=>({type,id}))),...cfg.leaves.map(({id})=>({type:"leaves",id}))];
@@ -168,6 +189,14 @@ const EvpnPacks = (() => {
         "show ip route vrf {vrfs.t1.name} {endpoints.web4.ip}  ({leaves.leaf2.name}: B I /32 via VTEP {vpcPairs.vpc34.vip}, VNI {vrfs.t1.l3vni})",
         "show mlag interfaces  ({leaves.leaf3.name}: {endpoints.web4.port} active-full)",
         "show mlag interfaces  ({leaves.leaf4.name}: {endpoints.web5.port} is not listed: a single-attached port)"]},
+    esi:{title:"EVPN all-active multihoming (ESI)",
+      summary:"Arista’s preferred alternative to MLAG: a host on an Ethernet segment with a link to each of two leaves that keep their own VTEPs (no shared address, no peer-link). Remote leaves load-balance to both by aliasing, drop one at once by mass withdrawal, and BUM reaches the host once (DF election) and never loops back to it (local bias).",
+      verify:["show running-config interfaces {ethernetSegments.es1.port}  ({leaves.leaf1.name}, {leaves.leaf2.name}: evpn ethernet-segment, identifier and route-target import, the same on both)",
+        "show bgp evpn route-type auto-discovery  ({leaves.leaf4.name}: per-ES and per-EVI A-D routes for the segment from {leaves.leaf1.vtep} and {leaves.leaf2.vtep})",
+        "show bgp evpn route-type ethernet-segment  (either ES leaf: one Type-4 route per member, the DF candidates)",
+        "show bgp evpn instance vlan {vnis.v10.vlan}  (either ES leaf: DF election modulus, the designated forwarder for VLAN {vnis.v10.vlan})",
+        "show vxlan address-table vlan {vnis.v10.vlan}  ({leaves.leaf4.name}: {endpoints.web6.mac} behind {leaves.leaf1.vtep} and {leaves.leaf2.vtep})",
+        "show interfaces {ethernetSegments.es1.port}  ({leaves.leaf1.name}, {leaves.leaf2.name}: up, one member link each)"]},
   };
   const kit=(d)=>{
     if (d!=="eos") return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,outsideAddress,entitiesFor});

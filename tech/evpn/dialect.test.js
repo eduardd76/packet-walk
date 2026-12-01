@@ -19,7 +19,10 @@ const baselineFile = path.join(__dirname, "nxos-baseline.json");
 test("NX-OS runs are unchanged by the dialect work", () => {
   assert.ok(fs.existsSync(baselineFile), "tech/evpn/nxos-baseline.json is the NX-OS guard; regenerate it only for an intended NX-OS change");
   const base = JSON.parse(fs.readFileSync(baselineFile, "utf8"));
-  for (const [id, run] of runs(C.demo, "nxos")) {
+  const all = runs(C.demo, "nxos");
+  // Every baseline run still exists; presets added later (ESI multihoming) have their own goldens.
+  assert.deepEqual(Object.keys(base).filter((id) => !all.some(([k]) => k === id)), [], "baseline presets still run");
+  for (const [id, run] of all.filter(([k]) => k in base)) {
     const {dialect, ...rest} = run;
     assert.deepEqual(JSON.parse(JSON.stringify(rest)), base[id], id);
   }

@@ -56,7 +56,10 @@ const EvpnLab = (() => {
       encap:()=>({stack:[...vxlan(c.srcLeaf.vtep,c.flood&&!c.ir?c.srcVni.replication:
         c.dstLeaf.vtep+(c.flood&&c.floodCount>1?" (1 of "+c.floodCount+" head-end copies)":""),c.bridged?c.srcVni.vni:c.vrf.l3vni),...stack]}),
       transit:()=>({read:{"outer-ip":["dst"]}}),
+      // Local bias decides on the outer source (a VTEP on the same segment); DF on the frame's VLAN (a BUM frame).
+      "local-bias":()=>({read:{"outer-ip":["src"]}}),
       decap:()=>({stack:inner(stack)}),
+      df:()=>({read:{eth:["dst"]}}),
       "egress-lookup":()=>c.bridged?{read:{eth:["dst"]}}:{stack:swap(stack,"eth",eth(gwMac,c.dst.mac)),read:{ip:["dst"]}},
       // The peer-link is a trunk: the frame crosses it tagged.
       "peer-link":()=>({stack:addTag(stack,c.dstVni.vlan)}),
@@ -107,9 +110,16 @@ const EvpnLab = (() => {
     const members=(pair)=>pair.leaves.filter((id)=>id!==down);
     const srcPair=pairOf(src.leaf), dstPair=pairOf(dst.leaf);
     const samePair=Boolean(srcPair)&&srcPair===dstPair;
-    const srcAt=src.vpc?members(srcPair)[0]??src.leaf:src.leaf;
-    const srcDown=srcAt===down, dstDown=dst.vpc?!members(dstPair).length:dst.leaf===down;
-    const sameLeaf=samePair||srcAt===dst.leaf;
+    // Ethernet segments (all-active ESI multihoming): every member keeps its own VTEP; no shared address, no
+    // peer-link. flow.unavailableSpine "es-link:<leaf>" is that leaf's link to its segment; a member leaf may be down too.
+    // A multihomed source hashes onto the first member that is up (like a vPC host).
+    const segOf=(ep)=>ep.es?index.ethernetSegments?.get(ep.es):undefined;
+    const srcEs=segOf(src), dstEs=segOf(dst);
+    const esLink=typeof down==="string"&&down.startsWith("es-link:")?down.slice(8):undefined;
+    const esUp=(es)=>es.leaves.filter((id)=>id!==down&&id!==esLink);
+    const srcAt=src.vpc?members(srcPair)[0]??src.leaf:srcEs?esUp(srcEs)[0]??src.leaf:src.leaf;
+    const srcDown=srcAt===down, dstDown=dst.vpc?!members(dstPair).length:dstEs?!esUp(dstEs).length:dst.leaf===down;
+    const sameLeaf=dstEs?esUp(dstEs).includes(srcAt):samePair||srcAt===dst.leaf;
     // "Learned" means the destination's leaf has advertised it (Type-2), so every leaf knows it.
     const learned=gatewayArp||flow.learned!==false;
     const ir=src.vni.replication==="ingress";
@@ -124,24 +134,37 @@ const EvpnLab = (() => {
     // Packets that never leave the ingress leaf (a flood's remote copies are mentioned, not drawn).
     const local=gatewayArp||suppressed||sameLeaf||glean;
 
-    // The leaves that receive traffic for the destination's VTEP: both members of a pair (the VIP), or its leaf.
-    const receivers=dstPair&&!samePair?members(dstPair):[dst.leaf].filter((id)=>id!==down);
+    // DF election (modulo, RFC 7432): the segment's members that are up (they advertise a Type-4 route), sorted by
+    // VTEP IP; the DF for VLAN v is index v mod n. Only the DF sends BUM from the fabric to the segment.
+    const dfOf=(es,vlan)=>{
+      const list=esUp(es).map((id)=>index.leaves.get(id)).sort((a,b)=>Core.net.ipNumber(a.vtep)-Core.net.ipNumber(b.vtep));
+      return list.length?{list,at:vlan%list.length,leaf:list[vlan%list.length]}:null;
+    };
+    const esDf=dstEs&&flood&&!sameLeaf?dfOf(dstEs,dst.vni.vlan):null;
+    // Aliasing: a known unicast MAC/IP on a segment resolves to every member that is up (ECMP of the ingress leaf).
+    const aliasing=Boolean(dstEs)&&!sameLeaf&&!flood&&!arp&&learned;
+    // The leaves that receive traffic for the destination's VTEP: both members of a pair (the VIP), or its leaf;
+    // for a multihomed host, the segment's DF (BUM) or its members that are up, each at its own VTEP.
+    const receivers=esDf?[esDf.leaf.id]:dstEs&&!sameLeaf?esUp(dstEs):dstPair&&!samePair?members(dstPair):[dst.leaf].filter((id)=>id!==down);
     const candidates=cfg.spines.filter(({id})=>id!==down&&linked(srcAt,id)&&receivers.some((r)=>linked(r,id)));
     const crossesFabric=!local&&sameVrf&&!srcDown&&!dstDown;
     const spine=crossesFabric?candidates[0]?.id:undefined;
     const noPath=crossesFabric&&!spine;
     const rxAt=sameLeaf?srcAt:spine?receivers.find((r)=>linked(r,spine)):receivers[0]??dst.leaf;
-    const dstAt=dst.vpc?rxAt:dst.leaf, peerHop=dstAt!==rxAt;
+    const dstAt=dst.vpc||dstEs?rxAt:dst.leaf, peerHop=dstAt!==rxAt;
+    // Local bias (RFC 8365): BUM from a multihomed host reaches the other member from a VTEP on the same segment.
+    const localBias=Boolean(srcEs)&&flood&&!local&&rxAt!==srcAt&&esUp(srcEs).includes(rxAt);
     const leafDown=sameVrf&&!gatewayArp&&(srcDown||dstDown);
     const outcome=!sameVrf&&!gatewayArp?"unsupported":glean||noPath||leafDown?"unreachable":"deliver";
     // Leaf views: vtep is the address the overlay uses (the VIP on a vPC member). rmac on the destination side
     // is the router MAC the remote leaf uses: the advertising member's (for a vPC host, the member it lands on).
     const srcLeaf={...index.leaves.get(srcAt),vtep:vtepOf(srcAt)};
-    const dstLeaf={...index.leaves.get(rxAt),vtep:vtepOf(rxAt),rmac:index.leaves.get(dst.vpc?rxAt:dst.leaf).rmac};
+    const dstLeaf={...index.leaves.get(rxAt),vtep:vtepOf(rxAt),rmac:index.leaves.get(dst.vpc||dstEs?rxAt:dst.leaf).rmac};
     const outLeaf=index.leaves.get(dstAt);
 
     const answeredHere=gatewayArp||suppressed;
-    const pairLeaves=[...(src.vpc?srcPair.leaves:[]),...(dstPair&&!answeredHere?dstPair.leaves:[])];
+    const pairLeaves=[...(src.vpc?srcPair.leaves:[]),...(dstPair&&!answeredHere?dstPair.leaves:[]),
+      ...(srcEs?srcEs.leaves:[]),...(dstEs&&!answeredHere?dstEs.leaves:[])];
     const plan=placement(cfg,answeredHere?[srcAt]:[srcAt,rxAt,dstAt,...pairLeaves]), layout=plan.xyz;
     const nodes=Object.fromEntries(cfg.leaves.map((l)=>[l.id,leafNode(l,plan)]));
     // A member that is down: a plain device box (the scene marks unavailableSpine "down"), unless a step is on it.
@@ -149,15 +172,21 @@ const EvpnLab = (() => {
     for (const s of cfg.spines) nodes[s.id]={type:"Spine",label:s.name,xyz:layout[s.id]};
     const besideSrc=sameLeaf||answeredHere||glean;
     // A dual-attached host sits between its two members, with a link to each (the first one carries the port label).
-    const dual=(ep,at)=>ep.vpc&&pairOf(ep.leaf).leaves.every((id)=>!plan.compact.has(id))?pairOf(ep.leaf).leaves:null;
+    // A multihomed (ES) host is drawn the same way, between the segment's two leaves.
+    const dual=(ep,at)=>{
+      const group=ep.vpc?pairOf(ep.leaf).leaves:segOf(ep)?.leaves;
+      return group&&group.every((id)=>!plan.compact.has(id))?group:null;
+    };
     const hostX=(ep,at,shift)=>dual(ep)&&!besideSrc?dual(ep).reduce((x,id)=>x+layout[id][0]/2,0):layout[at][0]+shift;
-    const vpcPort=(ep,vni)=>ep.port+(ep.vpc?" ("+T.pair+")":"")+" · VLAN "+vni.vlan;
+    const vpcPort=(ep,vni)=>ep.port+(ep.vpc?" ("+T.pair+")":"")+(segOf(ep)?" · "+segOf(ep).name:"")+" · VLAN "+vni.vlan;
     nodes.web={type:"Endpoint",label:src.name,port:vpcPort(src,srcVni),xyz:[hostX(src,srcAt,besideSrc?-1.5:0),0,3.5]};
     nodes.app=answeredHere?{type:"Endpoint",label:src.name+" · ARP reply",port:vpcPort(src,srcVni),xyz:[layout[srcAt][0]+1.5,0,3.5]}:
       {type:"Endpoint",label:dst.name,port:vpcPort(dst,dstVni),xyz:[hostX(dst,dstAt,sameLeaf?1.5:0),0,3.5]};
     const other=(ep,at)=>dual(ep)&&!besideSrc?dual(ep).filter((id)=>id!==at):[];
-    const links=[...cfg.links,["web",srcAt],...other(src,srcAt).map((id)=>["web",id]),
-      ["app",answeredHere?srcAt:dstAt],...(answeredHere?[]:other(dst,dstAt).map((id)=>["app",id]))];
+    // A segment link that is down (es-link:<leaf>) is drawn as a failed link.
+    const esDownLink=(ep,id)=>segOf(ep)&&id===esLink?[{kind:"down",label:segOf(ep).name+" link down"}]:[];
+    const links=[...cfg.links,["web",srcAt],...other(src,srcAt).map((id)=>["web",id,...esDownLink(src,id)]),
+      ["app",answeredHere?srcAt:dstAt],...(answeredHere?[]:other(dst,dstAt).map((id)=>["app",id,...esDownLink(dst,id)]))];
     // The vPC peer-link, drawn as a styled, labelled leaf-to-leaf link (a generic scene capability).
     for (const pair of cfg.vpcPairs??[]) links.push([pair.leaves[0],pair.leaves[1],
       {kind:"peer",label:T.peerLinkLabel(pair)}]);
@@ -173,6 +202,25 @@ const EvpnLab = (() => {
     const pipsOf=(pair)=>pair.leaves.map((id)=>index.leaves.get(id).vtep).join(", ");
     const vpcNote=!remotePair?"":dst.vpc?T.dualNote(dst.name,remotePair,pipsOf(remotePair),ingress):T.orphanNote(dst.name,outLeaf.name,remotePair);
     const vpcFacts=remotePair?[["Next hop",T.nextHopFact(remotePair)]]:[];
+    // Ethernet segment text (empty for every host that is not multihomed).
+    const leafName=(id)=>index.leaves.get(id).name;
+    const esPort=(es)=>T.port(es.port);
+    const esVteps=aliasing?esUp(dstEs).map((id)=>index.leaves.get(id).vtep):[];
+    const esGone=dstEs?.leaves.find((id)=>id===down||id===esLink);
+    const esSurvivor=dstEs?esUp(dstEs).map(leafName)[0]:undefined;
+    // The member whose Type-2 route the remote leaf has: the leaf that learned the host, or the survivor if it is down.
+    const learner=dstEs?(dst.leaf===down?esSurvivor:leafName(dst.leaf)):undefined;
+    const nhFact=!aliasing?"":esVteps.length>1?esVteps.join(", ")+" (ECMP)":
+      esVteps[0]+" only · "+(esGone===esLink?"mass withdrawal (per-ES Type-1 withdrawn)":leafName(esGone)+" down: mass withdrawal (its per-ES Type-1 is gone)");
+    const massNote=!aliasing||!esGone?"":esGone===esLink?
+      " "+leafName(esGone)+"’s link to "+dstEs.name+" is down, so it withdrew its per-ES Type-1 route. Every remote leaf removes "+index.leaves.get(esGone).vtep+" as a next hop for all MACs on the segment at once (mass withdrawal), without waiting for one Type-2 withdrawal per host; "+dst.name+" stays reachable through "+esSurvivor+".":
+      " "+leafName(esGone)+" is down: its routes are withdrawn and its VTEP leaves the underlay, so remote leaves drop "+index.leaves.get(esGone).vtep+" for every MAC on the segment at once, as with a mass withdrawal; "+dst.name+" stays reachable through "+esSurvivor+".";
+    const esOthers=(es,at)=>esUp(es).filter((id)=>id!==at).map(leafName);
+    const esFlood=esDf?" "+dst.name+" is on Ethernet segment "+dstEs.name+(esDf.list.length>1?": "+dstEs.leaves.map(leafName).join(" and ")+" are in the flood list as separate VTEPs, so each receives a copy; only the designated forwarder (DF) for VLAN "+dstVni.vlan+" sends it to "+esPort(dstEs)+".":
+        ", and only "+esDf.leaf.name+" still has the segment up, so it is the designated forwarder (DF) and the one leaf that sends it to "+esPort(dstEs)+"."):
+      srcEs&&flood?" It arrived on "+src.port+", so "+leafName(srcAt)+" never sends it back out of that port"+
+        (esOthers(srcEs,srcAt).length?"; "+esOthers(srcEs,srcAt).join(", ")+" also gets a copy, and local bias keeps that copy off "+esPort(srcEs)+" too.":"."):"";
+    const esSync=dstEs&&!sameLeaf&&!flood&&rxAt!==dst.leaf&&dst.leaf!==down?" "+leafName(rxAt)+" did not learn "+dst.name+" on the wire: "+leafName(dst.leaf)+"’s Type-2 route carries ESI "+dstEs.esi+", a segment "+leafName(rxAt)+" is attached to, so it installs the host on its own "+dst.port+".":"";
 
     const steps=[];
     const add=(at,id,label,title,detail,facts)=>steps.push({id,label,title,at,detail,facts});
@@ -180,7 +228,11 @@ const EvpnLab = (() => {
     const view=(ep)=>({name:ep.name,ip:ep.ip,mac:ep.mac,port:ep.port,vpc:Boolean(ep.vpc)});
     const result=(extra)=>{
       const ctx={nodes,vrf,srcVni,dstVni,src:view(src),dst:view(dst),srcLeaf,dstLeaf,outLeaf,bridged,arp,local,flood,arpFlood,unknown,ir,
-        suppressed,localHit,glean,gatewayArp,outcome,srcPair,dstPair:samePair?undefined:dstPair,peerHop,down:index.leaves.get(down),leafDown};
+        suppressed,localHit,glean,gatewayArp,outcome,srcPair,dstPair:samePair?undefined:dstPair,peerHop,down:index.leaves.get(down),leafDown,
+        srcEs,dstEs,aliasing,esDf,localBias,esVteps,esGone:esGone&&index.leaves.get(esGone),esLink:esGone!==undefined&&esGone===esLink,
+        // A segment's members by VTEP IP (the DF candidate order).
+        esMembers:(es)=>es.leaves.map((id)=>index.leaves.get(id)).sort((a,b)=>Core.net.ipNumber(a.vtep)-Core.net.ipNumber(b.vtep)),
+        srcDf:localBias?dfOf(srcEs,srcVni.vlan):undefined};
       for (const s of steps) s.check=D.check(s,ctx);
       const packet=packetsFor(steps,{...ctx,gwMac:cfg.anycastGatewayMac,sameLeaf,protocol,srcPort,dstPort,floodCount:floodList.length,
         arpTarget:gatewayArp?gw(srcVni):dst.ip});
@@ -194,9 +246,13 @@ const EvpnLab = (() => {
       "There is no endpoint group as in ACI: the VLAN, and so the VNI, is the identity the packet gets."+
       (src.vpc?" "+src.name+" is dual-attached: "+src.port+" is a "+T.portChannel+" with one link to each "+T.memberWord+" of "+T.pairOf(srcPair.name)+
         ". The host’s port-channel hash picks the link, so a flow can enter on either member; the twin shows "+ingress+
-        (down&&srcPair.leaves.includes(down)?" (the other member, "+index.leaves.get(down).name+", is down, so every flow uses this one).":", the first member that is up."):""),
+        (down&&srcPair.leaves.includes(down)?" (the other member, "+index.leaves.get(down).name+", is down, so every flow uses this one).":", the first member that is up."):"")+
+      (srcEs?" "+src.name+" is multihomed: "+src.port+" is a port-channel on Ethernet segment "+srcEs.name+" (ESI "+srcEs.esi+"), with one link to each of "+srcEs.leaves.map(leafName).join(" and ")+
+        ". Both leaves are active (all-active) and each keeps its own VTEP: there is no shared address and no peer-link. The host’s hash picks the link, so a flow can enter on either leaf; the twin shows "+ingress+
+        (srcAt!==srcEs.leaves[0]?" ("+leafName(srcEs.leaves[0])+(esLink===srcEs.leaves[0]?"’s link to the segment is down":" is down")+", so every flow uses this one).":", the first leaf that is up.")+T.esConfig(srcEs):""),
       [["Attachment",vpcPort(src,srcVni)],["L2VNI",srcVni.vni+" ("+srcVni.name+")"],["VRF",vrf.name]]
-        .concat(src.vpc?[["Hashed to",ingress+" ("+T.hashedTo(srcPair,srcPair.leaves.map((id)=>index.leaves.get(id).name).join(" + "))+")"]]:[]));
+        .concat(src.vpc?[["Hashed to",ingress+" ("+T.hashedTo(srcPair,srcPair.leaves.map((id)=>index.leaves.get(id).name).join(" + "))+")"]]:[])
+        .concat(srcEs?[["Hashed to",ingress+" ("+srcEs.name+": "+srcEs.leaves.map(leafName).join(" + ")+")"],["ESI",srcEs.esi]]:[]));
 
     if (leafDown) {
       const gone=index.leaves.get(srcDown?srcAt:dst.leaf);
@@ -253,7 +309,7 @@ const EvpnLab = (() => {
       inStep("lookup","BUM flood","Flood the ARP request",
         (srcVni.suppressArp?T.supOn+", but the cache has no entry for "+dst.ip+", so the request is flooded. ":T.supOff+" for VNI "+srcVni.vni+", so the leaf does not look inside the request: it floods it. ")+
         "The broadcast goes to "+ingress+"’s other ports in VLAN "+srcVni.vlan+" and into the fabric. "+replicate(srcVni)+
-        (sameLeaf?" "+dst.name+" is on this leaf, so it receives the local copy.":""),
+        (sameLeaf?" "+dst.name+" is on this leaf, so it receives the local copy.":"")+esFlood,
         [[T.supFact,srcVni.suppressArp?"On, cache miss":"Off"],["Destination MAC",BCAST],["Replication",ir?"Ingress (head-end)":"Multicast "+srcVni.replication],
          ["Fabric copies",ir?floodList.join(", "):srcVni.replication]]);
     } else if (unknown) {
@@ -261,8 +317,15 @@ const EvpnLab = (() => {
         dst.mac+" is not in the MAC table: no leaf has learned it, typically because the host is silent or its entry aged out. "+
         T.unknownFlood+
         "The frame goes to "+ingress+"’s other ports in VLAN "+srcVni.vlan+" and into the fabric. "+replicate(srcVni)+
-        (sameLeaf?" "+dst.name+" is on this leaf, so it receives the local copy.":""),
+        (sameLeaf?" "+dst.name+" is on this leaf, so it receives the local copy.":"")+esFlood,
         [["Key","VLAN "+srcVni.vlan+" · "+dst.mac],["Result","Miss → flood"],["Replication",ir?"Ingress (head-end)":"Multicast "+srcVni.replication]]);
+    } else if (aliasing&&bridged) {
+      inStep("lookup","MAC lookup","Find "+dst.name+"’s MAC: aliasing",
+        dst.mac+" is behind Ethernet segment "+dstEs.name+" (ESI "+dstEs.esi+"). "+ingress+" learned it from a BGP EVPN Type-2 MAC route that "+learner+" advertised with that ESI. "+
+        "Every leaf on the segment also advertises Ethernet A-D (Type-1) routes for it: one per segment and one per EVI (here, VNI "+dstVni.vni+"). So the MAC resolves to the segment, and the segment to each member’s own VTEP, even a member that never learned the host: this is aliasing. "+
+        (esVteps.length>1?ingress+" load-balances flows across "+esVteps.join(" and ")+" (ECMP); the flow hash picks one, and the twin shows "+dstLeaf.vtep+" ("+egress+").":"")+massNote,
+        [["Key","VLAN "+srcVni.vlan+" · "+dst.mac],["Points to",T.vtepPort(esVteps.join(", "))],
+         ["Learned via","BGP EVPN Type-2 (MAC) from "+learner+" + Type-1 A-D from "+esUp(dstEs).map(leafName).join(" and ")],["ESI",dstEs.esi+" ("+dstEs.name+")"],["Next hops",nhFact]]);
     } else if (bridged) {
       inStep("lookup","MAC lookup","Find "+dst.name+"’s MAC",
         sameLeaf&&peerHop?dst.mac+" is "+T.orphan+" on "+outLeaf.name+", the "+T.pair+" peer. "+T.macSync+", so here the entry points to the "+T.peerLink+".":
@@ -270,6 +333,16 @@ const EvpnLab = (() => {
           dst.mac+" "+T.pointsTo(dstLeaf.vtep)+". "+ingress+" learned it from a BGP EVPN Type-2 MAC route that "+(remotePair?T.pairOf(dstPair.name):egress)+" advertised, not by flooding: EVPN is control-plane learning."+vpcNote,
         [["Key","VLAN "+srcVni.vlan+" · "+dst.mac],["Points to",sameLeaf&&peerHop?T.peerLinkPort(srcPair.peerLink??""):sameLeaf?dst.port:T.vtepPort(dstLeaf.vtep)],
          ["Learned via",sameLeaf&&peerHop?T.pair+" MAC sync from "+outLeaf.name:sameLeaf?"Local":"BGP EVPN Type-2 (MAC)"]].concat(vpcFacts));
+    } else if (aliasing) {
+      const peer=dstEs.leaves.filter((id)=>id!==dst.leaf).map(leafName)[0];
+      inStep("lookup","VRF lookup","Route to "+dst.name+": one path per segment leaf",
+        ingress+" looks up "+dst.ip+" in "+vrf.name+" and finds a /32 host route. "+dst.name+" is on Ethernet segment "+dstEs.name+" (ESI "+dstEs.esi+"). "+
+        (esGone?"":learner+" learned it and advertised a Type-2 MAC/IP route with that ESI; "+peer+" received the route, saw a segment it is attached to, installed "+dst.name+" on its own "+dst.port+", and advertised the host as well. ")+
+        "Each route carries L2VNI "+dstVni.vni+" and L3VNI "+vrf.l3vni+" (its two labels) and its own leaf’s router MAC; "+ingress+" imports them into "+vrf.name+" by route-target. "+
+        (esVteps.length>1?ingress+" installs both as ECMP paths ("+esVteps.join(" and ")+"): the flow hash picks one, and the twin shows "+dstLeaf.vtep+" with "+egress+"’s router MAC "+dstLeaf.rmac+". "+
+          "Some implementations instead resolve the /32 through the segment’s A-D routes (IP aliasing); the result, ECMP to both leaves, is the same. ":"")+
+        "This is symmetric IRB: the ingress leaf routes into the L3VNI, and the egress leaf routes again."+massNote,
+        [["Key",vrf.name+" · "+dst.ip],["Route",dst.ip+"/32 via "+nhFact],["Labels","L2VNI "+dstVni.vni+" · L3VNI "+vrf.l3vni],["Router MAC",dstLeaf.rmac],["ESI",dstEs.esi+" ("+dstEs.name+")"]]);
     } else if (glean) {
       inStep("lookup","VRF lookup","No host route: glean",
         ingress+" looks up "+dst.ip+" in "+vrf.name+". It has no /32, because no leaf has learned "+dst.name+" and advertised a Type-2 MAC/IP route. "+
@@ -312,9 +385,14 @@ const EvpnLab = (() => {
           "The inner Ethernet header is rewritten: destination MAC "+dstLeaf.rmac+" ("+(remotePair?"the router MAC of "+index.leaves.get(dst.vpc?rxAt:dst.leaf).name+", from the route":egress+"’s router MAC")+"), source MAC "+srcLeaf.rmac+". The VNI is the L3VNI "+vrf.l3vni+", which names the VRF. ")+
         "The outer IP header goes from "+srcLeaf.vtep+" to "+(flood&&!ir?"group "+srcVni.replication:dstLeaf.vtep)+", in UDP port 4789; the outer UDP source port is a hash of the inner headers, which spreads flows across ECMP paths. "+
         (srcPair?T.srcPairEncap(ingress,srcPair,pip):"")+
+        (aliasing?"The outer destination is "+egress+"’s own VTEP: an Ethernet segment has no shared address"+(esVteps.length>1?", and another flow may hash to "+esVteps.filter((v)=>v!==dstLeaf.vtep).join(", ")+" instead. ":". "):"")+
+        (srcEs&&!srcPair?ingress+" uses its own VTEP "+srcLeaf.vtep+" as outer source: the leaves of "+srcEs.name+" share the segment, not an address. ":"")+
+        (esDf?"The copy drawn goes to "+egress+", the segment’s DF for VLAN "+dstVni.vlan+
+          (esDf.list.length>1?"; the copy for the other leaf of "+dstEs.name+" is dropped there for "+esPort(dstEs)+". ":", the only leaf with "+dstEs.name+" up. "):"")+
         "Plain VXLAN (RFC 7348) carries only the 24-bit VNI. Unlike ACI’s iVXLAN it has no source group tag, so policy here means ACLs (the VXLAN Group Policy Option adds a tag, but is not modelled).",
         [["Outer source",srcLeaf.vtep+(srcPair?T.srcPairFact(pip):"")],["Outer destination",outerDst],["VNI",vni+(bridged?" (L2VNI)":" (L3VNI)")],
-         ["Inner destination MAC",bridged?dmacIn:dstLeaf.rmac+" (router MAC)"],["UDP port","4789"]]);
+         ["Inner destination MAC",bridged?dmacIn:dstLeaf.rmac+" (router MAC)"],["UDP port","4789"]]
+          .concat(aliasing?[["Aliasing",esVteps.length>1?"ECMP over "+esVteps.join(" and ")+"; the flow hash picks, the twin shows "+dstLeaf.vtep:"Only "+dstLeaf.vtep+" (the other leaf of "+dstEs.name+" is withdrawn)"]]:[]));
       const pairNames=remotePair?remotePair.leaves.map((id)=>index.leaves.get(id).name):[];
       const survivor=remotePair&&down&&remotePair.leaves.includes(down);
       if (flood&&!ir) add(spine,"transit","Replicate","Replicate to the group",
@@ -326,6 +404,17 @@ const EvpnLab = (() => {
         [["Outer destination",dstLeaf.vtep],["Lookup","Underlay route to the VTEP"],["Eligible spines",candidates.map((s)=>s.name).join(", ")],
          ["Path choice","ECMP hash of the outer header; the twin shows the first spine"]]
           .concat(remotePair?[[T.vipReached,survivor?egress+" only ("+index.leaves.get(down).name+" down)":pairNames.join(" or ")+" (ECMP; twin shows "+egress+")"]]:[]));
+      if (localBias) {
+        const df=dfOf(srcEs,srcVni.vlan), isDf=df.leaf.id===rxAt, p=esPort(srcEs);
+        outStep("local-bias","Local bias","Local bias: no copy back to "+srcEs.name,
+          egress+" receives this flooded frame from VTEP "+srcLeaf.vtep+" ("+ingress+"). "+ingress+" advertises Ethernet A-D and Ethernet Segment routes for "+srcEs.name+", a segment "+egress+" is attached to as well, so "+egress+" knows that a packet from that VTEP entered the fabric on "+srcEs.name+". "+
+          "This is local bias (RFC 8365): BUM from a VTEP that shares the segment is never sent to the segment’s port. VXLAN has no ESI label for split horizon, so the outer source IP decides. "+
+          egress+" floods the frame to its other ports in VLAN "+srcVni.vlan+" but not to "+p+
+          (isDf?", even though it is the DF for VLAN "+srcVni.vlan+": the DF rule is for BUM from VTEPs outside the segment.":"; it is not the DF for VLAN "+srcVni.vlan+" either ("+df.leaf.name+" is), but local bias alone keeps the copy off the segment.")+
+          " "+ingress+", where the frame entered, already flooded it to its own local ports (DF or not), so "+src.name+" never gets its own broadcast back.",
+          [["Outer source",srcLeaf.vtep+" = "+ingress+", on "+srcEs.name],["Rule","Local bias (RFC 8365), before the DF rule"],
+           ["DF for VLAN "+srcVni.vlan,df.leaf.name+(isDf?" (this leaf): local bias still applies":"")],["Copy to "+p,"None (local bias)"]]);
+      }
       const peerRmac=!bridged&&dstLeaf.rmac!==index.leaves.get(rxAt).rmac;
       outStep("decap","Decap","Unwrap at "+egress,
         egress+" receives the packet "+(flood&&!ir?"as a member of group "+srcVni.replication:remotePair?T.decapOn(remotePair):"on its VTEP address")+" and reads VNI "+vni+". "+
@@ -334,16 +423,30 @@ const EvpnLab = (() => {
         "It does not learn "+src.name+" from this packet: with BGP EVPN, remote hosts are learned only from routes.",
         bridged?[["VNI",vni],["Maps to","VLAN "+dstVni.vlan],["Learns from data plane","No"]]:
           [["VNI",vni],["Maps to","VRF "+vrf.name],["Inner destination MAC",dstLeaf.rmac+(peerRmac?T.peerRmacFact:" = own router MAC → route")],["Learns from data plane","No"]]);
+      if (esDf) {
+        const p=esPort(dstEs), non=dstEs.leaves.filter((id)=>id!==rxAt), gone=dstEs.leaves.filter((id)=>!esUp(dstEs).includes(id));
+        const n=esDf.list.length, v=dstVni.vlan;
+        outStep("df","DF","DF election: "+egress+" forwards to "+dstEs.name,
+          "Both leaves of "+dstEs.name+" are in the flood list. Each member that has the segment up advertises an Ethernet Segment (Type-4) route for ESI "+dstEs.esi+", so the members know each other. "+
+          (n>1?"With the default modulo election (RFC 7432 service carving) they sort the members by VTEP IP ("+esDf.list.map((l)=>l.vtep).join(", ")+"), and VLAN "+v+" mod "+n+" = "+esDf.at+" picks index "+esDf.at+": "+egress+" is the designated forwarder (DF) for VLAN "+v+
+            ". Only the DF sends BUM from the fabric to "+p+". "+non.map(leafName).join(", ")+", the non-DF, drops its copy for "+p+" (it still floods it to its other ports in VLAN "+v+"), so "+dst.name+" gets exactly one copy. The DF is chosen per VLAN, so the members share the BUM load across VLANs.":
+            gone.map(leafName).join(", ")+(gone[0]===esLink?"’s link to the segment is down":" is down")+", so its Type-4 route is withdrawn: "+egress+" is the only candidate and the DF for every VLAN on "+dstEs.name+". The election runs again (modulo over one member), and BUM keeps reaching "+dst.name+"."),
+          [["ES",dstEs.name+" · ESI "+dstEs.esi],["Candidates (Type-4)",esDf.list.map((l)=>l.vtep+" "+l.name).join(", ")],
+           ["Election","Modulo: VLAN "+v+" mod "+n+" = "+esDf.at+" → "+egress],["DF",egress+" ("+dstLeaf.vtep+"): sends to "+p],
+           ["Non-DF",n>1?non.map((id)=>leafName(id)+" ("+index.leaves.get(id).vtep+")").join(", ")+": drops its copy for "+p:"None ("+gone.map(leafName).join(", ")+" withdrew its Type-4 route)"]]);
+      }
       const toPeer=peerHop?" "+dst.name+" is "+T.orphan+" on "+outLeaf.name+": "+T.macSync+", so "+egress+"’s entry for "+dst.mac+" points to the "+T.peerLink+".":"";
+      const esEgress=(esDf?" As the DF for VLAN "+dstVni.vlan+", those ports include "+esPort(dstEs)+", "+dst.name+"’s link.":"")+(localBias?" Not "+esPort(srcEs)+": local bias (see the previous step).":"");
       outStep("egress-lookup",bridged?"MAC lookup":"VRF lookup",bridged?(flood?"Flood in the VLAN":peerHop?"Find the port: the peer-link":"Find the local port"):"Route to the host",
-        arpFlood?egress+" floods the request to its ports in VLAN "+dstVni.vlan+", which include "+dst.name+"’s.":
+        (arpFlood?egress+" floods the request to its ports in VLAN "+dstVni.vlan+", which include "+dst.name+"’s.":
           unknown?egress+" has no entry for "+dst.mac+" either, so it floods the frame to its ports in VLAN "+dstVni.vlan+", and "+dst.name+" receives it. "+
             "When "+dst.name+" sends anything, "+egress+" learns its MAC locally and advertises a Type-2 route, and the flooding stops.":
           bridged?(peerHop?toPeer.trim():dst.mac+" is a local entry on "+dst.port+(dst.vpc?", the "+T.portChannel+"; "+egress+" uses its own member link and never sends this frame across the peer-link.":".")):
           egress+" looks up "+dst.ip+" in "+vrf.name+" and finds its local ARP entry on Vlan"+dstVni.vlan+". It rewrites the frame: destination MAC "+dst.mac+", source MAC "+cfg.anycastGatewayMac+" (the anycast gateway)."+
-          (remotePair?T.arpSync:"")+toPeer,
-        bridged?[["Key","VLAN "+dstVni.vlan+" · "+(arp?BCAST:dst.mac)],["Port",flood?"All ports in VLAN "+dstVni.vlan:peerHop?T.peerLinkPort(remotePair.peerLink??""):vpcPort(dst,dstVni).split(" · ")[0]]]:
-          [["Key",vrf.name+" · "+dst.ip],["Next hop","Local, Vlan"+dstVni.vlan],["New source MAC",cfg.anycastGatewayMac]].concat(peerHop?[["Port",T.peerLinkPort(remotePair.peerLink??"")]]:[]));
+          (remotePair?T.arpSync:"")+toPeer)+esEgress+esSync,
+        (bridged?[["Key","VLAN "+dstVni.vlan+" · "+(arp?BCAST:dst.mac)],["Port",flood?"All ports in VLAN "+dstVni.vlan:peerHop?T.peerLinkPort(remotePair.peerLink??""):vpcPort(dst,dstVni).split(" · ")[0]]]:
+          [["Key",vrf.name+" · "+dst.ip],["Next hop","Local, Vlan"+dstVni.vlan],["New source MAC",cfg.anycastGatewayMac]].concat(peerHop?[["Port",T.peerLinkPort(remotePair.peerLink??"")]]:[]))
+          .concat(esDf?[["Includes",esPort(dstEs)+" (DF)"]]:[]).concat(localBias?[["Not to",esPort(srcEs)+" (local bias)"]]:[]));
     }
 
     if (peerHop) {
@@ -357,8 +460,9 @@ const EvpnLab = (() => {
 
     add(dstAt,"deliver","Deliver",arp?"Deliver the request to "+dst.name:"Deliver to "+dst.name,
       arp?dst.name+" owns "+dst.ip+" and answers with a unicast ARP reply.":
-        outLeaf.name+" sends the frame out of "+dst.port+(dst.vpc?T.memberLink:"")+" in VLAN "+dstVni.vlan+(bridged?", unchanged.":", with "+dst.mac+" as destination and the gateway MAC as source.")+
-        (dst.vpc&&down&&dstPair.leaves.includes(down)?T.upOnOne:""),
+        outLeaf.name+" sends the frame out of "+dst.port+(dst.vpc?T.memberLink:"")+(dstEs?" (its link of Ethernet segment "+dstEs.name+")":"")+" in VLAN "+dstVni.vlan+(bridged?", unchanged.":", with "+dst.mac+" as destination and the gateway MAC as source.")+
+        (dst.vpc&&down&&dstPair.leaves.includes(down)?T.upOnOne:"")+
+        (dstEs&&esGone?" The segment is up on this leaf only: "+dst.name+"’s port-channel keeps forwarding on its surviving link.":"")+(dstEs?T.esConfig(dstEs):""),
       [["Egress port",vpcPort(dst,dstVni).split(" · ")[0]+(dst.vpc?" via "+outLeaf.name:"")],["VLAN",dstVni.vlan],["Destination MAC",dmacIn],["Source MAC",bridged?src.mac:cfg.anycastGatewayMac]].concat(arp?[["Target IP",dst.ip]]:[]));
     return result(arp?{deliverText:"ARP request reached "+dst.name}:{});
   }
@@ -388,7 +492,11 @@ const EvpnLab = (() => {
     const route=matches[0];
     const ext0=inbound?outs[0]:route?.ext, ext=ext0&&{...ext0,port:T.port(ext0.port)};
     // A host on a vPC member is reached at (and sends from) the pair's VIP. Border leaves on a vPC pair are not modelled.
-    const border=ext?index.leaves.get(ext.leaf):null, compute={...host.leafObj,vtep:index.vpcOf?.get(ep.leaf)?.vip??host.leafObj.vtep};
+    // A multihomed (ES) host: inbound, a border leaf on its segment delivers locally; otherwise the first member that is up.
+    const seg=ep.es?index.ethernetSegments?.get(ep.es):null, border0=ext?index.leaves.get(ext.leaf):null;
+    const segUp=seg?seg.leaves.filter((id)=>id!==unavailableSpine&&"es-link:"+id!==unavailableSpine):[];
+    const hostLeaf=seg?index.leaves.get(inbound&&border0&&segUp.includes(border0.id)?border0.id:segUp[0]??ep.leaf):host.leafObj;
+    const border=border0, compute={...hostLeaf,vtep:index.vpcOf?.get(ep.leaf)?.vip??hostLeaf.vtep};
     const local=Boolean(border)&&border.id===compute.id;
     const candidates=cfg.spines.filter(({id})=>id!==unavailableSpine&&
       [border?.id,compute.id].every((leaf)=>cfg.links.some(([a,b])=>a===leaf&&b===id)));
