@@ -337,7 +337,7 @@ const CampusRouting = (() => {
     };
     const ebgpIn=new Map(bgpRouters.map((X)=>[X,I.peers.filter((p)=>p.router===X&&p.remoteAs!==cfg.bgpAs&&sessionUp(p)).flatMap((p)=>
       I.routes.filter((r)=>r.peer===p.id).map((r)=>{const x=I.ext.get(ownerOf(p.peer)?.id);return {prefix:r.prefix,asPath:r.asPath,origin:r.origin??"IGP",med:r.med??0,lp:r.localPref??100,
-        weight:r.weight??0,nh:p.peer,ebgp:true,peerIp:p.peer,fromRid:p.peer,from:(x?.name??p.peer),neighborAs:r.asPath[0],peerId:p.id};}))]));
+        weight:r.weight??0,nh:p.peer,ebgp:true,peerIp:p.peer,fromRid:x?.rid??p.peer,from:(x?.name??p.peer),neighborAs:r.asPath[0],peerId:p.id};}))]));
     const STEPS=[["weight","Weight (highest)"],["local-pref","Local preference (highest)"],["local","Locally originated"],["as-path","AS-path length (shortest)"],
       ["origin","Origin (IGP < EGP < incomplete)"],["med","MED (lowest, same neighbouring AS)"],["ebgp","eBGP over iBGP"],["igp","IGP metric to the next hop (lowest)"],
       ["router-id","Router ID (lowest)"],["neighbor","Neighbour address (lowest)"]];
@@ -478,7 +478,7 @@ const CampusRouting = (() => {
         for (const h of o.hidden??[]) rf.push(["Not used",(h.type==="inter"?"O IA":"O "+h.type)+" "+route.prefix+" · "+(h.type==="inter"?"inter-area loses to intra-area":"external loses to an intra/inter-area route")]);
       } else {
         why="BGP best path for "+route.prefix+" ("+(route.ad===20?"eBGP, AD 20":"iBGP, AD 200")+"), next hop "+route.nh+".";
-        cwhy="Known via \"bgp "+cfg.bgpAs+"\", distance "+route.ad+", metric "+route.metric+(route.ad===200?", type internal":"")+"; Routing Descriptor Blocks: * "+route.nh+", from "+route.bgp.best.peerIp+".";
+        cwhy="Known via \"bgp "+cfg.bgpAs+"\", distance "+route.ad+", metric "+route.metric+(route.ad===200?", type internal":"; Tag "+route.bgp.best.neighborAs+", type external")+"; Routing Descriptor Blocks: * "+route.nh+", from "+route.bgp.best.peerIp+".";
       }
       if (lessSpecific||others.some(([k])=>k==="Not installed")) { cmd="show ip route "+dstIp; cwhy="Longest match first: the router prints the entry for "+route.prefix+". "+cwhy; }
       add(X,lid,"Lookup","Look up "+dstIp+": "+route.code+" "+route.prefix,
@@ -500,7 +500,7 @@ const CampusRouting = (() => {
         const winText={"local-pref":"local preference "+d.best.lp,"as-path":"the shorter AS path ("+d.best.asPath.length+")",med:"the lower MED ("+d.best.med+") from AS "+d.best.neighborAs,ebgp:"eBGP over iBGP",igp:"the IGP metric to the next hop","router-id":"the lowest router ID",neighbor:"the lowest neighbour address",weight:"weight","only path":"the only usable path",origin:"origin"}[d.decided]??d.decided;
         add(X,"bestpath"+sfx(),"Best path","BGP best path: "+winText,
           name+" has "+d.paths.length+" path(s) for "+route.prefix+". The decision process runs in order (weight, local preference, locally originated, AS-path length, origin, MED, eBGP over iBGP, IGP metric to the next hop, router ID) and stops at the first step that leaves one path. Decided by "+winText+": "+lab(d.best)+". "+
-          (d.paths.some((p)=>!p.valid)?"Paths whose next hop is not in the RIB are inaccessible and never compared. ":"")+"MED is compared only between paths from the same neighbouring AS.",
+          (d.paths.some((p)=>!p.valid)?"Paths whose next hop is not in the RIB are inaccessible and never compared. ":"")+"MED (compared only between paths whose first AS is the same, unless bgp always-compare-med; a missing MED counts as 0). The twin groups paths by neighbouring AS, so its result does not depend on arrival order; IOS XE gives that result with bgp deterministic-med, while by default it compares paths in arrival order (newest first).",
           [...d.paths.map((p)=>["Path from "+lab(p),"LP "+p.lp+" · AS path "+asText(p)+" · MED "+p.med+" · next hop "+p.nh+(p===d.best?" · best":" · lost: "+(p.lost??""))]),["Decided by",d.decided]],
           {on:name,cmd:"show ip bgp "+route.prefix,why:"Paths: ("+d.paths.length+" available, best #"+(d.paths.indexOf(d.best)+1)+"). "+d.paths.map((p)=>p.asPath.join(" ")+", from "+p.peerIp+(p.valid?"":" (inaccessible)")+", localpref "+p.lp+(p.med?", metric "+p.med:"")).join(" | ")},{},{});
       }
@@ -669,11 +669,11 @@ const CampusRouting = (() => {
     options:[{key:"noNextHopSelf",label:"No next-hop-self on iBGP",default:false,title:"Remove neighbor … next-hop-self on both edges: iBGP paths keep the ISP's address as next hop"}],
     flowFacts:(run)=>[["Source",run.source.name+" · "+run.source.ip],["Destination",run.host+" · "+run.destination.ip],["Path",run.pathText],["Failure",run.failure],["iBGP next-hop-self",run.nhs]],
     notes:["Routing (OSPF · BGP) models one IPv4 routing table (global, no VRFs) per Cisco IOS XE router. Each router builds its RIB from connected routes (AD 0), static routes (AD 1, installed only while the next hop resolves; Null0 always), eBGP (20), OSPF (110) and iBGP (200). "+
-      "Forwarding is longest-prefix match first; administrative distance only chooses between routes to the same prefix. Next hops of static and BGP routes resolve recursively through the non-BGP RIB; CEF holds the result.",
+      "Forwarding is longest-prefix match first; administrative distance only chooses between routes to the same prefix. Next hops of static and BGP routes resolve recursively through the non-BGP RIB, a default route included (as on IOS XE unless bgp nexthop route-map restricts it; resolving through other BGP routes is not modelled); CEF holds the result.",
       "OSPF: one SPF per area on the interface costs (point-to-point links, no DR/BDR). Intra-area routes beat inter-area (Type-3 summaries: the ABR's cost plus the cost to the ABR; an ABR uses backbone summaries only), which beat E1, which beat E2. "+
       "E1 adds the cost to the ASBR (through Type-4 summaries when the ASBR is in another area); E2 keeps the external metric and uses the forwarding cost only to break ties. Equal costs give ECMP: CEF hashes each flow onto one next hop and the twin follows the first. Loopback0 (the router ID) is advertised as a /32.",
       "BGP: eBGP to directly connected neighbours, iBGP between Loopback0 addresses (up while each loopback is in the other's RIB). Only the best path is advertised to iBGP peers, and never an iBGP-learned one. "+
-      "Best path: next hop reachable, weight, local preference, locally originated, AS-path length, origin, MED (only between paths from the same neighbouring AS, as with bgp deterministic-med), eBGP over iBGP, IGP metric to the next hop, router ID, neighbour address. The oldest-eBGP-path step is skipped (the twin has no path age). Inbound route-maps appear only as the local preference, MED and weight a route arrives with.",
+      "Best path: next hop reachable, weight, local preference, locally originated, AS-path length, origin, MED (compared only between paths whose first AS is the same, unless bgp always-compare-med; a missing MED counts as 0). The twin groups paths by neighbouring AS, so its result does not depend on arrival order; IOS XE gives that result with bgp deterministic-med, while by default it compares paths in arrival order (newest first), eBGP over iBGP, IGP metric to the next hop, router ID, neighbour address. The oldest-eBGP-path step is skipped (the twin has no path age). Inbound route-maps appear only as the local preference, MED and weight a route arrives with.",
       "The x-ray rewrites the Ethernet header at each routed hop with one MAC per router (real routers use one per interface) and decrements the TTL (64 from the host, illustrative). ARP is assumed resolved. The twin stops at the ISP or partner router: nothing beyond it is modelled.",
       "Not modelled: EIGRP, IS-IS, RIP, stub/totally stubby/NSSA areas, virtual links, area summarisation, OSPF forwarding addresses, DR/BDR on broadcast segments, route maps beyond local preference/MED/weight, redistribution into BGP and redistribution loops, BGP multipath, route reflectors and confederations, PBR, uRPF, VRFs, IPv6. "+
       "Commands follow IOS XE; output differs between releases."],
