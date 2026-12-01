@@ -1,0 +1,34 @@
+"use strict";
+// Nokia SR Linux dialect: the same model and packets as NX-OS, SR Linux words (network-instances, system0.0, irb0.<n>,
+// vxlan1.<vni>, ethernet-1/<n>, lag<n>) and commands, the vPC/MLAG use case unavailable (SR Linux dual-homes with an
+// ethernet-segment), BUM by ingress replication only, symmetric IRB as Type-5 host routes, and the
+// show tunnel vxlan-tunnel all importer.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const C = require("./config.js"), M = require("./model.js"), P = require("./packs.js"), Topo = require("./topology.js"), D = require("./dialects.js");
+const PacketWalk = require("../../core/registry.js");
+require("./pack.js");
+
+const demo = C.demo, index = C.validate(demo);
+const step = (run, id) => run.steps.find((s) => s.id === id);
+const fact = (s, key) => s?.facts.find(([k]) => k === key)?.[1];
+
+test("the EVPN pack offers Nokia SR Linux, vendor Nokia", () => {
+  assert.deepEqual(PacketWalk.dialects("evpn").find(([d]) => d === "srl"), ["srl", "Nokia SR Linux", "Nokia"]);
+  assert.equal(PacketWalk.dialectFor("evpn", "Nokia"), "srl");
+  assert.equal(PacketWalk.vendorOfDialect("srl"), "Nokia");
+  assert.equal(PacketWalk.vendorOfDialect("nokia"), "Nokia");
+  assert.ok(PacketWalk.techsFor("Nokia").some((t) => t.id === "evpn"));
+  const t = PacketWalk.tech("evpn", "srl");
+  assert.equal(t.dialect, "srl");
+  assert.equal(t.trace(demo, index, {source: "web1", destination: "web2"}).dialect, "srl");
+});
+
+test("srlPort names SR Linux interfaces", () => {
+  const {srlPort} = D.util;
+  assert.equal(srlPort("Eth1/5"), "ethernet-1/5");
+  assert.equal(srlPort("Ethernet1/5"), "ethernet-1/5");
+  assert.equal(srlPort("Eth1/49.3001"), "ethernet-1/49.3001");
+  assert.equal(srlPort("Po20"), "lag20");
+  assert.equal(srlPort(undefined), undefined);
+});

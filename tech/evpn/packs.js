@@ -292,23 +292,36 @@ const EvpnPacks = (() => {
         "show interface vxlan vteps  ({leaves.leaf4.name}: {leaves.leaf1.vtep} and {leaves.leaf2.vtep}, each its own VTEP)"]},
   };
 
+  // ---- Nokia SR Linux: the same use cases, SR Linux words and verify commands. SR Linux has no MC-LAG and never shares one
+  // VTEP between two leaves, so the vPC/MLAG use case is unavailable (Call 1), as on Junos. ----
+  const SRL_REASON="SR Linux has no MC-LAG and never shares one VTEP between two leaves: it dual-homes a host with EVPN multihoming, an ethernet-segment on a LAG of both leaves (all-active). See the ESI card.";
+  const srlSchemaLabels={endpoints:{port:"Interface (Eth1/5 or Po20; shown as ethernet-1/5, lag20)",vpc:"Dual-attached to the lab’s shared-VTEP pair (not used on SR Linux)"},
+    vnis:{gateway:"Anycast gateway / prefix (irb0.<VLAN>, anycast-gw)"},
+    leaves:{vtep:"VTEP address (system0.0)"},
+    externals:{port:"Interface (Eth1/49 is shown as ethernet-1/49)",vlan:"Subinterface / VLAN ID"},
+    vpcPairs:{domain:"Pair domain",vip:"Shared VTEP (not used on SR Linux)",peerLink:"Pair link"},
+    ethernetSegments:{esi:"ESI (10 bytes, 00:00:00:00:00:00:00:00:01:01)",port:"LAG (Po20 is shown as lag20)"}};
+  const srl={};
+  // Dialects without shared-VTEP pairs: their vPC presets are unavailable, with a reason.
+  const noPairs={junos:{reason:JUNOS_REASON,typeLabel:"Shared-VTEP pair (not used on Junos)"},srl:{reason:SRL_REASON,typeLabel:"Shared-VTEP pair (not used on SR Linux)"}};
+
   const kit=(d)=>{
-    if (d!=="eos"&&d!=="junos"&&d!=="aoscx") return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,outsideAddress,entitiesFor});
-    const [labels,over]=d==="eos"?[eosSchemaLabels,eos]:d==="aoscx"?[aoscxSchemaLabels,aoscx]:[junosSchemaLabels,junos];
+    if (d!=="eos"&&d!=="junos"&&d!=="aoscx"&&d!=="srl") return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,outsideAddress,entitiesFor});
+    const [labels,over]=d==="eos"?[eosSchemaLabels,eos]:d==="aoscx"?[aoscxSchemaLabels,aoscx]:d==="srl"?[srlSchemaLabels,srl]:[junosSchemaLabels,junos];
     const dSchema=Object.fromEntries(Object.entries(schema).map(([type,fields])=>[type,fields.map((f)=>({...f,label:labels[type]?.[f.key]??f.label}))]));
     const dPacks=packs.map((u)=>{
       const o=over[u.id]??{};
       return {...u,title:o.title??u.title,summary:o.summary??u.summary,verify:o.verify??u.verify,
         presets:u.presets.map((p)=>({...p,label:o.labels?.[p.id]??p.label}))};
     });
-    // Verify lines name ports the vendor's way (EOS: Eth1/5 → Ethernet5; Junos: xe-0/0/5, ae20; AOS-CX: 1/1/5, lag10; MACs in colon form for both), like the walk itself.
+    // Verify lines name ports the vendor's way (EOS: Eth1/5 → Ethernet5; Junos: xe-0/0/5, ae20; AOS-CX: 1/1/5, lag10; SR Linux: ethernet-1/5, lag20; MACs in colon form but on EOS), like the walk itself.
     const Dialects=typeof EvpnDialects!=="undefined"?EvpnDialects:require("./dialects.js");
-    const junosMode=d==="junos";
-    const dAvailable=junosMode?(preset,cfg)=>!vpcPresets.has(preset.id)&&available(preset,cfg):available;
-    const base=Core.useCaseKit({schema:dSchema,typeLabels:{...typeLabels,vpcPairs:junosMode?"Shared-VTEP pair (not used on Junos)":d==="aoscx"?"VSX pair":"MLAG pair"},packs:dPacks,
+    const np=noPairs[d];
+    const dAvailable=np?(preset,cfg)=>!vpcPresets.has(preset.id)&&available(preset,cfg):available;
+    const base=Core.useCaseKit({schema:dSchema,typeLabels:{...typeLabels,vpcPairs:np?np.typeLabel:d==="aoscx"?"VSX pair":"MLAG pair"},packs:dPacks,
       available:dAvailable,resolveFlow,outsideAddress,entitiesFor,
-      ...(junosMode?{unavailableReason:(preset)=>vpcPresets.has(preset.id)?JUNOS_REASON:undefined}:{})});
-    const portOf=junosMode?Dialects.util.junosPort:d==="aoscx"?Dialects.util.cxPort:Dialects.util.eosPort, colonMacs=junosMode||d==="aoscx";
+      ...(np?{unavailableReason:(preset)=>vpcPresets.has(preset.id)?np.reason:undefined}:{})});
+    const portOf={junos:Dialects.util.junosPort,aoscx:Dialects.util.cxPort,srl:Dialects.util.srlPort}[d]??Dialects.util.eosPort, colonMacs=d!=="eos";
     const resolve=(template,cfg)=>base.resolve(template.replace(/\{(\w+\.\w+\.(?:port|peerLink))\}/g,(m)=>{
       const v=base.resolve(m,cfg); return v===m?m:portOf(v);
     }).replace(/\{((?:\w+\.\w+\.(?:mac|rmac))|anycastGatewayMac)\}/g,(m)=>{
@@ -317,7 +330,7 @@ const EvpnPacks = (() => {
     }),cfg);
     return {...base,resolve};
   };
-  const kits={nxos:kit("nxos"),eos:kit("eos"),junos:kit("junos"),aoscx:kit("aoscx")};
+  const kits={nxos:kit("nxos"),eos:kit("eos"),junos:kit("junos"),aoscx:kit("aoscx"),srl:kit("srl")};
   return {...kits.nxos,forDialect:(d)=>kits[d]??kits.nxos};
 })();
 

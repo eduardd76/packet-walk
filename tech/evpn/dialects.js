@@ -26,7 +26,11 @@ const EvpnDialects = (() => {
   // 00:00:…:01:01 → 0000.0000.0000.0000.0101 (type 0, 00XX.XXXX.XXXX.XXXX.XXXX).
   const cxPort=(p)=>typeof p!=="string"?p:p.replace(/^Eth(?:ernet)?1\/(\d+)/i,"1/1/$1").replace(/^Po(?:rt-?channel)?(\d+)/i,"lag$1");
   const cxEsi=(esi)=>esi.split(":").join("").replace(/(....)(?!$)/g,"$1.");
-  const Util={subnet,eosPort,eosEsi,esRt,junosPort,colon,cxPort,cxEsi};
+  // Nokia SR Linux names: Eth1/5 → ethernet-1/5, Eth1/49.3001 → ethernet-1/49.3001, Po20 → lag20. Derived, never stored:
+  // mac-vrf-<vlan> (EVI = VLAN), vxlan1.<vni>, irb0.<vlan>, and the bridged subinterface <port>.0.
+  const srlPort=(p)=>typeof p!=="string"?p:p.replace(/^Eth(?:ernet)?1\/(\d+)/i,"ethernet-1/$1").replace(/^Po(?:rt-?channel)?(\d+)/i,"lag$1");
+  const srlNames={macvrf:(vni)=>"mac-vrf-"+vni.vlan,vxif:(vni)=>"vxlan1."+vni,irb:(vlan)=>"irb0."+vlan,sub:(port)=>srlPort(port)+".0"};
+  const Util={subnet,eosPort,eosEsi,esRt,junosPort,colon,cxPort,cxEsi,srlPort,srlNames};
 
   // ---- Words: every vendor-specific phrase the model's step text uses. NX-OS values are today's text. ----
   const NX={
@@ -583,11 +587,63 @@ const EvpnDialects = (() => {
     }
   }
 
+  // ---- Nokia SR Linux (7220 IXR-D/H, 7250 IXR leaves): the same steps, SR Linux words and commands. Every forwarding
+  // context is a network-instance: a mac-vrf per L2VNI (mac-vrf-<vlan>, EVI = VLAN), an ip-vrf per VRF, the default one for
+  // the underlay. VXLAN is tunnel-interface vxlan1 with one vxlan-interface per VNI (vxlan1.<vni>), sourced from system0.0.
+  // SR Linux never shares a VTEP between two leaves (noPairs: it dual-homes with an ethernet-segment), has no underlay
+  // multicast for VXLAN BUM (irOnly) and routes symmetric IRB as EVPN IFL: hosts are Type-5 /32 routes (rt5Hosts). ----
+  const srlIrb=(v)=>"irb0."+v, srlMacvrf=(vlan)=>"mac-vrf-"+vlan;
+  const SRL={
+    noPairs:true, macText:(m)=>colon(m), lagWord:"LAG", islWord:"pair link", islLabel:"Pair link",
+    esiPort:(es,ips)=>"ES destination "+es.esi+" → vteps "+ips,
+    dfShare:(es,vlan)=>" SR Linux elects per EVI (each mac-vrf"+(vlan!==undefined?"; here evi "+vlan+" = VLAN "+vlan:"")+"), so the members share BUM across mac-vrfs.",
+    pair:"shared-VTEP pair", member:"pair member", memberWord:"member", orphanParen:" (single-homed)", members:"pair members", pairOf:(n)=>"the lab’s shared-VTEP pair "+n, peerLink:"pair link",
+    peerLinkPort:(p)=>"pair link "+srlPort(p), portChannel:"pair LAG", vtepWord:"shared VTEP",
+    vniMap:(vlan,vni)=>" (a bridged subinterface in "+srlMacvrf(vlan)+", whose vxlan-interface vxlan1."+vni+" has ingress vni "+vni+")", hashedTo:(pair,names)=>"lab pair "+pair.name+", "+names,
+    gatewayMacSrc:"anycast-gw anycast-mac on every leaf’s irb0 subinterface",
+    unknownFlood:"Unknown unicast is flooded like BUM traffic to the mac-vrf’s flooding list, the SR Linux default. ",
+    macSync:"the lab’s pair shares MAC entries between its members (not an SR Linux design)",
+    vtepPort:(ip)=>"vxlan-interface (vtep "+ip+")", pointsTo:(ip)=>"points to the mac-vrf’s vxlan-interface, vtep "+ip,
+    survivingMember:"other leaf of its ethernet-segment",
+    dualNote:(dst,pair,pips,ingress)=>" "+dst+" is dual-attached to the lab’s pair "+pair.name+", which shares VTEP "+pair.vip+" (members "+pips+"). SR Linux never shares a VTEP between leaves: it dual-homes hosts with an ethernet-segment, where each leaf keeps its own system0.0 address (see the ESI card).",
+    orphanNote:(dst,leaf,pair)=>" "+dst+" is single-homed to "+leaf+", a member of the lab’s pair "+pair.name+" (an SR Linux leaf advertises its own system0.0 address).",
+    nextHopFact:(pair)=>pair.vip+" = shared VTEP of the lab’s pair "+pair.name,
+    rmacNote:(leaf,rmac)=>" The twin uses "+leaf+"’s router MAC "+rmac+".",
+    survivorTransit:(down,egress,pair)=>" "+down+" is down, so only "+egress+" still advertises the lab pair’s shared VTEP "+pair.vip+" into the underlay.",
+    ecmpTransit:(pair,names,egress)=>" Both members of the lab’s pair "+pair.name+" advertise its shared VTEP "+pair.vip+" into the underlay; the twin shows "+egress+".",
+    vipReached:"Shared VTEP reached via",
+    decapOn:(pair)=>"on the lab pair’s shared VTEP "+pair.vip,
+    peerRmac:(rmac)=>", the other pair member’s router MAC; the twin assumes the member routes it. ",
+    peerRmacFact:" = pair member’s router MAC → route",
+    arpSync:" The twin assumes the pair members share ARP entries.",
+    peerLinkTitle:(leaf)=>"Cross the pair link to "+leaf,
+    peerLinkWhy:(from,pair)=>"The packet landed on "+from+" because the route’s next hop is the pair’s shared VTEP "+pair.vip+". ",
+    peerLinkEnd:"SR Linux fabrics avoid this: with an ethernet-segment each leaf keeps its own VTEP and there is no link between them.",
+    memberLink:" (its link of the pair LAG)", upOnOne:" The LAG keeps forwarding on the surviving member.",
+    peerLinkLabel:(pair)=>"pair link "+srlPort(pair.peerLink??"")+" · lab design, not SR Linux",
+    orphan:"single-homed", orphanOn:(leaf)=>"a single-homed port on "+leaf,
+    port:srlPort, supOn:"Proxy-ARP is on (bridge-table proxy-arp in the mac-vrf, filled from EVPN MAC/IP routes)", supOff:"Proxy-ARP is off",
+    cache:"proxy-ARP table", cacheTitle:"Proxy-ARP table", supLabel:"Proxy-ARP", supFact:"Proxy-ARP",
+    underlay:"underlay routing in the default network-instance (eBGP in most SR Linux designs)",
+    svi:srlIrb, sviIf:(v)=>srlIrb(v)+" (the anycast-gw subinterface)", sviNamed:(vni)=>srlIrb(vni.vlan)+" subinterface (in "+srlMacvrf(vni.vlan)+" and the ip-vrf)",
+    esi:(es)=>"ESI "+es.esi, esiFact:(es)=>es.esi+" (type 0)",
+    dfTimer:"≈ after the ES activation timer (df-election timers activation-timer, 3 s by default)",
+    esConfig:(es)=>" The segment is configured on both leaves as ethernet-segment "+es.name+" (system network-instance protocols evpn ethernet-segments bgp-instance 1) with esi "+es.esi+", multi-homing-mode all-active and interface "+srlPort(es.port)+", the LAG with the same lacp system-id on both leaves, so the host’s LACP sees one partner and bundles both links.",
+  };
+
+  function srlCheck(s,c) {
+    return {on:c.nodes[s.at]?.label??"Leaf",cmd:"show version",why:"placeholder",approx:true};
+  }
+  function srlExternal(s,c) {
+    return {on:c.nodes[s.at]?.label??"Leaf",cmd:"show version",why:"placeholder",approx:true};
+  }
+
   return {util:Util,
     nxos:{id:"nxos",label:"Cisco NX-OS",terms:NX,check:nxCheck,externalCheck:nxExternal},
     eos:{id:"eos",label:"Arista EOS",terms:EOS,check:eosCheck,externalCheck:eosExternal},
     junos:{id:"junos",label:"Juniper Junos",terms:JUNOS,check:junosCheck,externalCheck:junosExternal},
-    aoscx:{id:"aoscx",label:"HPE Aruba AOS-CX",terms:AOSCX,check:aoscxCheck,externalCheck:aoscxExternal}};
+    aoscx:{id:"aoscx",label:"HPE Aruba AOS-CX",terms:AOSCX,check:aoscxCheck,externalCheck:aoscxExternal},
+    srl:{id:"srl",label:"Nokia SR Linux",terms:SRL,check:srlCheck,externalCheck:srlExternal}};
 })();
 
 if (typeof module!=="undefined") module.exports=EvpnDialects;

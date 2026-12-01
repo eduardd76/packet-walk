@@ -20,11 +20,13 @@
     "EVPN multihoming (ESI, RFC 7432 and RFC 8365) is the other way AOS-CX dual-homes a host, on the 8325 and 10000 series: a LAG (no routing, then evpn-ethernet-segment esi type-0 with the ESI, or evpn-ethernet-segment esi type-1 auto from LACP) on two leaves that keep their own VTEPs: no logical VTEP, no ISL. EVPN multihoming and VSX are mutually exclusive on a switch, so a segment’s leaves are never VSX members (as in the sample). The leaf that learns the host advertises its Type-2 route with the ESI, and both leaves advertise Ethernet A-D (Type-1) routes, so a remote leaf load-balances to both VTEPs (aliasing) and drops one at once when a leaf withdraws its per-segment route (mass withdrawal). BUM from the fabric reaches both leaves; the designated forwarder for the VLAN, elected over the Type-4 routes by the default modulo rule, is the only one that sends it to the segment, and BUM from the host is never sent back to the segment by the other leaf (local bias). Edit segments in the JSON (ethernetSegments; a multihomed host has es), and pick an ES link under Unavailable switch. Platform and release support for multihoming varies (interop with remote segments came first, on the 8325 and 10000): check the EVPN VXLAN guide for your release. Not modelled: single-active mode, preference-based DF election, MAC mobility and a segment on more than two leaves."];
 
   // Vendor dialects: the same model, config and use cases; the words, commands and importer change.
-  const eos=(d)=>d==="eos", junos=(d)=>d==="junos", aoscx=(d)=>d==="aoscx";
+  const eos=(d)=>d==="eos", junos=(d)=>d==="junos", aoscx=(d)=>d==="aoscx", srl=(d)=>d==="srl";
+  // Dialects without shared-VTEP pairs (they dual-home with an ethernet-segment): the pair's members are ordinary leaves.
+  const noPairs=(d)=>junos(d)||srl(d);
   const make=(dialect)=>({
     id:"evpn",
     dialect,
-    dialects:[["nxos","Cisco NX-OS","Cisco"],["eos","Arista EOS","Arista"],["junos","Juniper Junos","Juniper"],["aoscx","HPE Aruba AOS-CX","HPE Aruba"]],
+    dialects:[["nxos","Cisco NX-OS","Cisco"],["eos","Arista EOS","Arista"],["junos","Juniper Junos","Juniper"],["aoscx","HPE Aruba AOS-CX","HPE Aruba"],["srl","Nokia SR Linux","Nokia"]],
     name:"VXLAN EVPN",
     title:"VXLAN EVPN Fabric",
     sample:Config.demo,
@@ -93,6 +95,6 @@
         ["RFC 9136 · IP prefix advertisement in EVPN (Type-5)","https://datatracker.ietf.org/doc/html/rfc9136"]],
     },
   });
-  const variants={nxos:make("nxos"),eos:make("eos"),junos:make("junos"),aoscx:make("aoscx")};
+  const variants={nxos:make("nxos"),eos:make("eos"),junos:make("junos"),aoscx:make("aoscx"),srl:make("srl")};
   Core.registerTech({...variants.nxos,forDialect:(d)=>variants[d]??variants.nxos});
 })();
