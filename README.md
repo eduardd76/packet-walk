@@ -204,6 +204,23 @@ With equal TLOC preference a real edge load-shares across the tunnels; the twin 
 
 The SD-WAN config also accepts optional service-side BGP `neighbors` (a router on a LAN sub-interface): their routes are advertised into OMP, so the other edges reach them over the overlay, and an outside address behind one can be a source or destination.
 
+## Fortinet SD-WAN
+
+Pick vendor **Fortinet**, then **SD-WAN** (or open `?tech=fortisdwan`). The sample is ACME-FortiSDWAN: FortiGates Branch-1 (LAN 10.10.1.0/24), Branch-2 (10.10.2.0/24) and Hub-1 (DC 10.100.0.0/16). Each has SD-WAN zone `virtual-wan-link` with members `port1` on MPLS (cost 10) and `port2` on the Internet (cost 1); each spoke member carries an IPsec overlay to the hub over its own transport (H1_MPLS, H1_INET), and port2 also breaks out to the Internet with source NAT. Performance SLA DC-SLA pings 10.100.0.1 with thresholds latency 150 ms, jitter 30 ms, loss 2 %; the measured values are in the config (Branch-1 port1 20 ms, port2 45 ms), so you can push a member out of SLA. SD-WAN rules, in order: 1 VoIP (UDP/5060 to the DC, best quality on latency), 2 CRM (TCP/443 to the DC, lowest cost (SLA)), 3 Office365 (TCP/443 to 52.96.0.0/14, manual port2). Firewall policy 1 accepts LAN → virtual-wan-link.
+
+| Source → destination | Input | Expected result in the sample |
+| --- | --- | --- |
+| Phone-1 → PBX | UDP/5060 | Rule 1 VoIP, best quality: port1 (20 ms) beats port2 (45 ms); H1_MPLS to Hub-1; delivered |
+| PC-1 → CRM | TCP/443 | Rule 2 CRM, lowest cost (SLA): port2 is cost 1 and in SLA; ESP 198.51.100.1 → 203.0.113.100 over H1_INET |
+| PC-1 → Office365 | TCP/443 | Rule 3 manual: port2 underlay, SNAT to 198.51.100.1, Internet breakout |
+| PC-1 → CRM | TCP/22 | No rule matches: implicit rule, the routing table (ECMP over both overlays); the twin shows port1 |
+| PC-1 → CRM | TCP/443, port2 out of SLA | Only port1 is in SLA: H1_MPLS |
+| PC-1 → CRM | TCP/443, Branch-1 port2 unavailable | port2 is dead and leaves the candidates: H1_MPLS |
+| PC-1 → PC-2 | TCP/443 | Implicit rule, H1_MPLS to Hub-1, the hub routes into EDGE_MPLS to Branch-2 and sends an ADVPN shortcut offer |
+| PC-1 → PC-2 | TCP/443, shortcut up | H1_MPLS_0 straight from 172.16.1.1 to 172.16.2.1; the hub is not on the path |
+
+A dead member is removed from a rule and a rule with no member alive is skipped; with members alive but none in SLA, FortiOS keeps the rule and uses them by cost. The **Model scope** panel lists what is not modelled (ISDB applications, BGP on the overlay, NAT-T, the receiving FortiGate's policy, and more).
+
 ## End to end
 
 Pick **End to end** in the header (or open `?tech=e2e`). One packet crosses both domains: a host in the ACI data centre, the fabric, an L3Out, Cisco SD-WAN at the DC edge, the overlay, and a branch host, or the other way round. Each segment is the ACI or SD-WAN pack's own trace, with its own facts, commands and headers; the packet x-ray is one continuous packet across the hand-off.
@@ -429,6 +446,7 @@ NAT rules: `vpn-no-nat` (trust → untrust to VPN-NET, no translation), `web1-dn
 | `tech/aci/pack.js` | Registers ACI with the core |
 | `tech/evpn/` | The VXLAN EVPN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, `trace.test.js`, `esi.test.js` |
 | `tech/sdwan/` | The Cisco SD-WAN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
+| `tech/fortisdwan/` | The Fortinet SD-WAN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and `trace.test.js` |
 | `tech/sda/` | The Cisco SD-Access pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
 | `tech/mpls/` | The MPLS pack: `config.js`, `model.js`, `packs.js`, `pack.js`, the flavor registry `flavors.js`, the flavors (`te.js` SR-TE + TI-LFA, `rsvp.js` RSVP-TE + FRR, `l2vpn.js` L2VPN), and their tests |
 | `tech/campus/` | The Campus pack: the flavor registry `flavors.js`, `config.js` (the merged sample), `model.js`, `packs.js`, `pack.js`, the flavors (`switching.js` VLAN · STP · HSRP), and their tests |
@@ -443,7 +461,7 @@ The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing
 node --test
 ```
 
-Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/campus/switching.test.js` the Campus Switching table, `tech/evpn/trace.test.js` and `esi.test.js` encode the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/sda/trace.test.js` and `packs.test.js` the SD-Access table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table, and `tech/mpls/te.test.js`, `rsvp.test.js` and `l2vpn.test.js` its SR-TE, RSVP-TE and L2VPN tables, `tech/firewall/trace.test.js` and `config.test.js` the Firewall table, `tech/firewall/panos.test.js` its PAN-OS table, `tech/mpls/dialect.test.js` pins the IOS XR output to a baseline and checks the EOS dialect, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
+Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/campus/switching.test.js` the Campus Switching table, `tech/evpn/trace.test.js` and `esi.test.js` encode the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/fortisdwan/trace.test.js` the Fortinet SD-WAN table, `tech/sda/trace.test.js` and `packs.test.js` the SD-Access table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table, and `tech/mpls/te.test.js`, `rsvp.test.js` and `l2vpn.test.js` its SR-TE, RSVP-TE and L2VPN tables, `tech/firewall/trace.test.js` and `config.test.js` the Firewall table, `tech/firewall/panos.test.js` its PAN-OS table, `tech/mpls/dialect.test.js` pins the IOS XR output to a baseline and checks the EOS dialect, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
 
 ## License
 
