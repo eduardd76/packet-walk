@@ -24905,7 +24905,7 @@
     "label": "AC",
     "title": "Frame in on ge-0/0/4.100",
     "at": "pe1",
-    "detail": "E1 sends an Ethernet frame from 0050.5600.0101 to 0050.5600.0102. It arrives on PE1 ge-0/0/4.100. The logical unit has encapsulation vlan-ccc and vlan-id 100, with input-vlan-map pop and output-vlan-map push (without them the tag would ride the pseudowire ≈); vlan-ccc signals Ethernet VLAN (type 4) by default, so encapsulation-type ethernet under the l2circuit interface makes it the lab's type 5: it takes frames tagged 100 and pops the tag, so the pseudowire carries an untagged frame and the far side may use another VLAN. The AC is bound to l2circuit XC-100: no MAC learning, no MAC lookup and no IP lookup; PE1 never reads the customer's addresses.",
+    "detail": "E1 sends an Ethernet frame from 00:50:56:00:01:01 to 00:50:56:00:01:02. It arrives on PE1 ge-0/0/4.100. The logical unit has encapsulation vlan-ccc and vlan-id 100, with input-vlan-map pop and output-vlan-map push (without them the tag would ride the pseudowire ≈); vlan-ccc signals Ethernet VLAN (type 4) by default, so encapsulation-type ethernet under the l2circuit interface makes it the lab's type 5: it takes frames tagged 100 and pops the tag, so the pseudowire carries an untagged frame and the far side may use another VLAN. The AC is bound to l2circuit XC-100: no MAC learning, no MAC lookup and no IP lookup; PE1 never reads the customer's addresses.",
     "facts": [
      [
       "Interface",
@@ -24921,7 +24921,7 @@
      ],
      [
       "Source MAC",
-      "0050.5600.0101"
+      "00:50:56:00:01:01"
      ]
     ],
     "check": {
@@ -24938,11 +24938,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0102"
+        "00:50:56:00:01:02"
        ],
        [
         "src",
-        "0050.5600.0101"
+        "00:50:56:00:01:01"
        ]
       ],
       "read": [
@@ -25027,11 +25027,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0102"
+        "00:50:56:00:01:02"
        ],
        [
         "src",
-        "0050.5600.0101"
+        "00:50:56:00:01:01"
        ]
       ]
      },
@@ -25179,11 +25179,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0102"
+        "00:50:56:00:01:02"
        ],
        [
         "src",
-        "0050.5600.0101"
+        "00:50:56:00:01:01"
        ]
       ]
      },
@@ -25331,11 +25331,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0102"
+        "00:50:56:00:01:02"
        ],
        [
         "src",
-        "0050.5600.0101"
+        "00:50:56:00:01:01"
        ]
       ]
      },
@@ -25453,11 +25453,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0102"
+        "00:50:56:00:01:02"
        ],
        [
         "src",
-        "0050.5600.0101"
+        "00:50:56:00:01:01"
        ]
       ]
      },
@@ -25528,11 +25528,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0102"
+        "00:50:56:00:01:02"
        ],
        [
         "src",
-        "0050.5600.0101"
+        "00:50:56:00:01:01"
        ]
       ]
      },
@@ -25569,7 +25569,7 @@
     "label": "Deliver",
     "title": "Deliver to E2",
     "at": "pe2",
-    "detail": "PE2 sends the frame out of ge-0/0/4.200, pushing tag 200 (output-vlan-map push puts the unit's own VLAN back on the way out). E2 (0050.5600.0102) receives the frame E1 sent, unchanged: across the core nobody read anything inside it.",
+    "detail": "PE2 sends the frame out of ge-0/0/4.200, pushing tag 200 (output-vlan-map push puts the unit's own VLAN back on the way out). E2 (00:50:56:00:01:02) receives the frame E1 sent, unchanged: across the core nobody read anything inside it.",
     "facts": [
      [
       "Interface",
@@ -25581,7 +25581,7 @@
      ],
      [
       "Host",
-      "E2 · 0050.5600.0102"
+      "E2 · 00:50:56:00:01:02"
      ]
     ],
     "check": {
@@ -25598,11 +25598,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0102"
+        "00:50:56:00:01:02"
        ],
        [
         "src",
-        "0050.5600.0101"
+        "00:50:56:00:01:01"
        ]
       ]
      },
@@ -25659,11 +25659,11 @@
     "fields": [
      [
       "dst",
-      "0050.5600.0102"
+      "00:50:56:00:01:02"
      ],
      [
       "src",
-      "0050.5600.0101"
+      "00:50:56:00:01:01"
      ]
     ]
    },
@@ -25882,7 +25882,7 @@
     "label": "AC",
     "title": "Frame in on ge-0/0/4.200",
     "at": "pe2",
-    "detail": "E2 sends an Ethernet frame from 0050.5600.0102 to 0050.5600.0101. It arrives on PE2 ge-0/0/4.200. The logical unit has encapsulation vlan-ccc and vlan-id 200, with input-vlan-map pop and output-vlan-map push (without them the tag would ride the pseudowire ≈); vlan-ccc signals Ethernet VLAN (type 4) by default, so encapsulation-type ethernet under the l2circuit interface makes it the lab's type 5: it takes frames tagged 200 and pops the tag, so the pseudowire carries an untagged frame and the far side may use another VLAN. The AC is bound to l2circuit XC-100: no MAC learning, no MAC lookup and no IP lookup; PE2 never reads the customer's addresses.",
+    "detail": "E2 sends an Ethernet frame from 00:50:56:00:01:02 to 00:50:56:00:01:01. It arrives on PE2 ge-0/0/4.200. The logical unit has encapsulation vlan-ccc and vlan-id 200, with input-vlan-map pop and output-vlan-map push (without them the tag would ride the pseudowire ≈); vlan-ccc signals Ethernet VLAN (type 4) by default, so encapsulation-type ethernet under the l2circuit interface makes it the lab's type 5: it takes frames tagged 200 and pops the tag, so the pseudowire carries an untagged frame and the far side may use another VLAN. The AC is bound to l2circuit XC-100: no MAC learning, no MAC lookup and no IP lookup; PE2 never reads the customer's addresses.",
     "facts": [
      [
       "Interface",
@@ -25898,7 +25898,7 @@
      ],
      [
       "Source MAC",
-      "0050.5600.0102"
+      "00:50:56:00:01:02"
      ]
     ],
     "check": {
@@ -25915,11 +25915,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0101"
+        "00:50:56:00:01:01"
        ],
        [
         "src",
-        "0050.5600.0102"
+        "00:50:56:00:01:02"
        ]
       ],
       "read": [
@@ -26004,11 +26004,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0101"
+        "00:50:56:00:01:01"
        ],
        [
         "src",
-        "0050.5600.0102"
+        "00:50:56:00:01:02"
        ]
       ]
      },
@@ -26156,11 +26156,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0101"
+        "00:50:56:00:01:01"
        ],
        [
         "src",
-        "0050.5600.0102"
+        "00:50:56:00:01:02"
        ]
       ]
      },
@@ -26308,11 +26308,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0101"
+        "00:50:56:00:01:01"
        ],
        [
         "src",
-        "0050.5600.0102"
+        "00:50:56:00:01:02"
        ]
       ]
      },
@@ -26430,11 +26430,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0101"
+        "00:50:56:00:01:01"
        ],
        [
         "src",
-        "0050.5600.0102"
+        "00:50:56:00:01:02"
        ]
       ]
      },
@@ -26505,11 +26505,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0101"
+        "00:50:56:00:01:01"
        ],
        [
         "src",
-        "0050.5600.0102"
+        "00:50:56:00:01:02"
        ]
       ]
      },
@@ -26546,7 +26546,7 @@
     "label": "Deliver",
     "title": "Deliver to E1",
     "at": "pe1",
-    "detail": "PE1 sends the frame out of ge-0/0/4.100, pushing tag 100 (output-vlan-map push puts the unit's own VLAN back on the way out). E1 (0050.5600.0101) receives the frame E2 sent, unchanged: across the core nobody read anything inside it.",
+    "detail": "PE1 sends the frame out of ge-0/0/4.100, pushing tag 100 (output-vlan-map push puts the unit's own VLAN back on the way out). E1 (00:50:56:00:01:01) receives the frame E2 sent, unchanged: across the core nobody read anything inside it.",
     "facts": [
      [
       "Interface",
@@ -26558,7 +26558,7 @@
      ],
      [
       "Host",
-      "E1 · 0050.5600.0101"
+      "E1 · 00:50:56:00:01:01"
      ]
     ],
     "check": {
@@ -26575,11 +26575,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0101"
+        "00:50:56:00:01:01"
        ],
        [
         "src",
-        "0050.5600.0102"
+        "00:50:56:00:01:02"
        ]
       ]
      },
@@ -26636,11 +26636,11 @@
     "fields": [
      [
       "dst",
-      "0050.5600.0101"
+      "00:50:56:00:01:01"
      ],
      [
       "src",
-      "0050.5600.0102"
+      "00:50:56:00:01:02"
      ]
     ]
    },
@@ -26859,7 +26859,7 @@
     "label": "AC",
     "title": "Frame in on ge-0/0/5.0",
     "at": "pe1",
-    "detail": "F1 sends an Ethernet frame from 0050.5600.0201 to 0050.5600.0202. It arrives on PE1 ge-0/0/5.0. The whole port belongs to the service (encapsulation ethernet-ccc, unit 0, port mode): every frame, tagged or not, is carried as it is. The AC is bound to l2circuit XC-200: no MAC learning, no MAC lookup and no IP lookup; PE1 never reads the customer's addresses.",
+    "detail": "F1 sends an Ethernet frame from 00:50:56:00:02:01 to 00:50:56:00:02:02. It arrives on PE1 ge-0/0/5.0. The whole port belongs to the service (encapsulation ethernet-ccc, unit 0, port mode): every frame, tagged or not, is carried as it is. The AC is bound to l2circuit XC-200: no MAC learning, no MAC lookup and no IP lookup; PE1 never reads the customer's addresses.",
     "facts": [
      [
       "Interface",
@@ -26875,7 +26875,7 @@
      ],
      [
       "Source MAC",
-      "0050.5600.0201"
+      "00:50:56:00:02:01"
      ]
     ],
     "check": {
@@ -26892,11 +26892,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0202"
+        "00:50:56:00:02:02"
        ],
        [
         "src",
-        "0050.5600.0201"
+        "00:50:56:00:02:01"
        ]
       ],
       "read": [
@@ -26981,11 +26981,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0202"
+        "00:50:56:00:02:02"
        ],
        [
         "src",
-        "0050.5600.0201"
+        "00:50:56:00:02:01"
        ]
       ]
      },
@@ -27051,11 +27051,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0202"
+        "00:50:56:00:02:02"
        ],
        [
         "src",
-        "0050.5600.0201"
+        "00:50:56:00:02:01"
        ]
       ]
      },
@@ -27101,11 +27101,11 @@
     "fields": [
      [
       "dst",
-      "0050.5600.0202"
+      "00:50:56:00:02:02"
      ],
      [
       "src",
-      "0050.5600.0201"
+      "00:50:56:00:02:01"
      ]
     ]
    },
@@ -27314,7 +27314,7 @@
     "label": "AC",
     "title": "Frame in on ge-0/0/6.300",
     "at": "pe1",
-    "detail": "R1 sends an Ethernet frame from 0050.5600.0301 to 0050.5600.0302. It arrives on PE1 ge-0/0/6.300. The logical unit has encapsulation vlan-vpls and vlan-id 300, with input-vlan-map pop and output-vlan-map push (without them the tag would ride the pseudowire ≈): it takes frames tagged 300 and pops the tag, so the pseudowire carries an untagged frame and the far side may use another VLAN. The AC is in VPLS instance VPLS-RED: PE1 learns 0050.5600.0301 on this AC (data-plane MAC learning: no protocol carries MAC addresses in VPLS).",
+    "detail": "R1 sends an Ethernet frame from 00:50:56:00:03:01 to 00:50:56:00:03:02. It arrives on PE1 ge-0/0/6.300. The logical unit has encapsulation vlan-vpls and vlan-id 300, with input-vlan-map pop and output-vlan-map push (without them the tag would ride the pseudowire ≈): it takes frames tagged 300 and pops the tag, so the pseudowire carries an untagged frame and the far side may use another VLAN. The AC is in VPLS instance VPLS-RED: PE1 learns 00:50:56:00:03:01 on this AC (data-plane MAC learning: no protocol carries MAC addresses in VPLS).",
     "facts": [
      [
       "Interface",
@@ -27330,7 +27330,7 @@
      ],
      [
       "Source MAC",
-      "0050.5600.0301"
+      "00:50:56:00:03:01"
      ]
     ],
     "check": {
@@ -27347,11 +27347,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ],
       "read": [
@@ -27389,9 +27389,9 @@
    {
     "id": "mac-lookup",
     "label": "MAC lookup",
-    "title": "MAC 0050.5600.0302 → PW to PE2",
+    "title": "MAC 00:50:56:00:03:02 → PW to PE2",
     "at": "pe1",
-    "detail": "PE1 looks up 0050.5600.0302 in the MAC table of VPLS-RED. 0050.5600.0302 was learned on the PW to PE2 (10.0.0.4, vpls-id 300): PE2 forwarded a frame from R2 earlier, and PE1 learned its source MAC on that PW.",
+    "detail": "PE1 looks up 00:50:56:00:03:02 in the MAC table of VPLS-RED. 00:50:56:00:03:02 was learned on the PW to PE2 (10.0.0.4, vpls-id 300): PE2 forwarded a frame from R2 earlier, and PE1 learned its source MAC on that PW.",
     "facts": [
      [
       "VPLS instance",
@@ -27399,11 +27399,11 @@
      ],
      [
       "Destination MAC",
-      "0050.5600.0302"
+      "00:50:56:00:03:02"
      ],
      [
       "Result",
-      "0050.5600.0302 → PW to PE2 (10.0.0.4, vpls-id 300)"
+      "00:50:56:00:03:02 → PW to PE2 (10.0.0.4, vpls-id 300)"
      ]
     ],
     "check": {
@@ -27420,11 +27420,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ],
       "read": [
@@ -27556,11 +27556,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ]
      },
@@ -27689,11 +27689,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ]
      },
@@ -27792,11 +27792,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ]
      },
@@ -27833,7 +27833,7 @@
     "label": "PW label",
     "title": "Pop PW label 24202",
     "at": "pe2",
-    "detail": "PE2 receives the PW label 24202 alone (the transport label was popped by P2). It allocated 24202 for its PW to PE1 in VPLS-RED, so it pops the label and the frame enters VPLS-RED on that PW. It learns 0050.5600.0301 on the PW to PE1 (10.0.0.1, vpls-id 300): replies will go back on that PW.",
+    "detail": "PE2 receives the PW label 24202 alone (the transport label was popped by P2). It allocated 24202 for its PW to PE1 in VPLS-RED, so it pops the label and the frame enters VPLS-RED on that PW. It learns 00:50:56:00:03:01 on the PW to PE1 (10.0.0.1, vpls-id 300): replies will go back on that PW.",
     "facts": [
      [
       "PW label",
@@ -27845,7 +27845,7 @@
      ],
      [
       "Learned",
-      "0050.5600.0301 on the PW to PE1"
+      "00:50:56:00:03:01 on the PW to PE1"
      ]
     ],
     "check": {
@@ -27867,11 +27867,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ]
      },
@@ -27906,17 +27906,17 @@
    {
     "id": "egress-lookup",
     "label": "MAC lookup",
-    "title": "Look up 0050.5600.0302 in VPLS-RED",
+    "title": "Look up 00:50:56:00:03:02 in VPLS-RED",
     "at": "pe2",
-    "detail": "PE2 looks up 0050.5600.0302 in VPLS-RED: learned on AC ge-0/0/6.300. A frame from a PW only ever leaves on an AC.",
+    "detail": "PE2 looks up 00:50:56:00:03:02 in VPLS-RED: learned on AC ge-0/0/6.300. A frame from a PW only ever leaves on an AC.",
     "facts": [
      [
       "Destination MAC",
-      "0050.5600.0302"
+      "00:50:56:00:03:02"
      ],
      [
       "Result",
-      "0050.5600.0302 → ge-0/0/6.300"
+      "00:50:56:00:03:02 → ge-0/0/6.300"
      ]
     ],
     "check": {
@@ -27933,11 +27933,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ],
       "read": [
@@ -27977,7 +27977,7 @@
     "label": "Deliver",
     "title": "Deliver to R2",
     "at": "pe2",
-    "detail": "PE2 sends the frame out of ge-0/0/6.300, pushing tag 300 (output-vlan-map push puts the unit's own VLAN back on the way out). R2 (0050.5600.0302) receives the frame R1 sent, unchanged: across the core nobody read anything inside it.",
+    "detail": "PE2 sends the frame out of ge-0/0/6.300, pushing tag 300 (output-vlan-map push puts the unit's own VLAN back on the way out). R2 (00:50:56:00:03:02) receives the frame R1 sent, unchanged: across the core nobody read anything inside it.",
     "facts": [
      [
       "Interface",
@@ -27989,7 +27989,7 @@
      ],
      [
       "Host",
-      "R2 · 0050.5600.0302"
+      "R2 · 00:50:56:00:03:02"
      ]
     ],
     "check": {
@@ -28006,11 +28006,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ]
      },
@@ -28067,11 +28067,11 @@
     "fields": [
      [
       "dst",
-      "0050.5600.0302"
+      "00:50:56:00:03:02"
      ],
      [
       "src",
-      "0050.5600.0301"
+      "00:50:56:00:03:01"
      ]
     ]
    },
@@ -28290,7 +28290,7 @@
     "label": "AC",
     "title": "Frame in on ge-0/0/6.300",
     "at": "pe1",
-    "detail": "R1 sends an Ethernet frame from 0050.5600.0301 to 0050.5600.0302. It arrives on PE1 ge-0/0/6.300. The logical unit has encapsulation vlan-vpls and vlan-id 300, with input-vlan-map pop and output-vlan-map push (without them the tag would ride the pseudowire ≈): it takes frames tagged 300 and pops the tag, so the pseudowire carries an untagged frame and the far side may use another VLAN. The AC is in VPLS instance VPLS-RED: PE1 learns 0050.5600.0301 on this AC (data-plane MAC learning: no protocol carries MAC addresses in VPLS).",
+    "detail": "R1 sends an Ethernet frame from 00:50:56:00:03:01 to 00:50:56:00:03:02. It arrives on PE1 ge-0/0/6.300. The logical unit has encapsulation vlan-vpls and vlan-id 300, with input-vlan-map pop and output-vlan-map push (without them the tag would ride the pseudowire ≈): it takes frames tagged 300 and pops the tag, so the pseudowire carries an untagged frame and the far side may use another VLAN. The AC is in VPLS instance VPLS-RED: PE1 learns 00:50:56:00:03:01 on this AC (data-plane MAC learning: no protocol carries MAC addresses in VPLS).",
     "facts": [
      [
       "Interface",
@@ -28306,7 +28306,7 @@
      ],
      [
       "Source MAC",
-      "0050.5600.0301"
+      "00:50:56:00:03:01"
      ]
     ],
     "check": {
@@ -28323,11 +28323,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ],
       "read": [
@@ -28365,9 +28365,9 @@
    {
     "id": "mac-lookup",
     "label": "MAC lookup",
-    "title": "Unknown MAC 0050.5600.0302: flood",
+    "title": "Unknown MAC 00:50:56:00:03:02: flood",
     "at": "pe1",
-    "detail": "PE1 looks up 0050.5600.0302 in the MAC table of VPLS-RED. 0050.5600.0302 is not in the table yet (aged out, or R2 has not sent anything): unknown unicast.",
+    "detail": "PE1 looks up 00:50:56:00:03:02 in the MAC table of VPLS-RED. 00:50:56:00:03:02 is not in the table yet (aged out, or R2 has not sent anything): unknown unicast.",
     "facts": [
      [
       "VPLS instance",
@@ -28375,7 +28375,7 @@
      ],
      [
       "Destination MAC",
-      "0050.5600.0302"
+      "00:50:56:00:03:02"
      ],
      [
       "Result",
@@ -28396,11 +28396,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ],
       "read": [
@@ -28481,11 +28481,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ],
       "read": [
@@ -28617,11 +28617,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ]
      },
@@ -28750,11 +28750,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ]
      },
@@ -28853,11 +28853,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ]
      },
@@ -28894,7 +28894,7 @@
     "label": "PW label",
     "title": "Pop PW label 24202",
     "at": "pe2",
-    "detail": "PE2 receives the PW label 24202 alone (the transport label was popped by P2). It allocated 24202 for its PW to PE1 in VPLS-RED, so it pops the label and the frame enters VPLS-RED on that PW. It learns 0050.5600.0301 on the PW to PE1 (10.0.0.1, vpls-id 300): replies will go back on that PW.",
+    "detail": "PE2 receives the PW label 24202 alone (the transport label was popped by P2). It allocated 24202 for its PW to PE1 in VPLS-RED, so it pops the label and the frame enters VPLS-RED on that PW. It learns 00:50:56:00:03:01 on the PW to PE1 (10.0.0.1, vpls-id 300): replies will go back on that PW.",
     "facts": [
      [
       "PW label",
@@ -28906,7 +28906,7 @@
      ],
      [
       "Learned",
-      "0050.5600.0301 on the PW to PE1"
+      "00:50:56:00:03:01 on the PW to PE1"
      ]
     ],
     "check": {
@@ -28928,11 +28928,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ]
      },
@@ -28969,7 +28969,7 @@
     "label": "Flood ACs",
     "title": "Split horizon: flood to local ACs only",
     "at": "pe2",
-    "detail": "PE2 does not know 0050.5600.0302 either, so it floods, but only to its ACs (ge-0/0/6.300). The frame came from a PW, and the instance's PWs are all in its default mesh group: a frame received on a PW is never sent on another PW, not back to PE1 and not on to PE3. PE1 already sent every remote PE it could reach its own copy; relaying would loop frames around the full mesh, which runs no spanning tree.",
+    "detail": "PE2 does not know 00:50:56:00:03:02 either, so it floods, but only to its ACs (ge-0/0/6.300). The frame came from a PW, and the instance's PWs are all in its default mesh group: a frame received on a PW is never sent on another PW, not back to PE1 and not on to PE3. PE1 already sent every remote PE it could reach its own copy; relaying would loop frames around the full mesh, which runs no spanning tree.",
     "facts": [
      [
       "To ACs",
@@ -28981,7 +28981,7 @@
      ],
      [
       "Learned",
-      "0050.5600.0301 on the PW to PE1"
+      "00:50:56:00:03:01 on the PW to PE1"
      ]
     ],
     "check": {
@@ -29002,11 +29002,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ],
       "read": [
@@ -29046,7 +29046,7 @@
     "label": "Deliver",
     "title": "Deliver to R2",
     "at": "pe2",
-    "detail": "PE2 sends the frame out of ge-0/0/6.300, pushing tag 300 (output-vlan-map push puts the unit's own VLAN back on the way out). R2 (0050.5600.0302) receives the frame R1 sent, unchanged: across the core nobody read anything inside it.",
+    "detail": "PE2 sends the frame out of ge-0/0/6.300, pushing tag 300 (output-vlan-map push puts the unit's own VLAN back on the way out). R2 (00:50:56:00:03:02) receives the frame R1 sent, unchanged: across the core nobody read anything inside it.",
     "facts": [
      [
       "Interface",
@@ -29058,7 +29058,7 @@
      ],
      [
       "Host",
-      "R2 · 0050.5600.0302"
+      "R2 · 00:50:56:00:03:02"
      ]
     ],
     "check": {
@@ -29075,11 +29075,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ]
      },
@@ -29136,11 +29136,11 @@
     "fields": [
      [
       "dst",
-      "0050.5600.0302"
+      "00:50:56:00:03:02"
      ],
      [
       "src",
-      "0050.5600.0301"
+      "00:50:56:00:03:01"
      ]
     ]
    },
@@ -29378,7 +29378,7 @@
     "label": "AC",
     "title": "Frame in on ge-0/0/6.300",
     "at": "pe1",
-    "detail": "R1 sends an Ethernet frame from 0050.5600.0301 to 0050.5600.0303. It arrives on PE1 ge-0/0/6.300. The logical unit has encapsulation vlan-vpls and vlan-id 300, with input-vlan-map pop and output-vlan-map push (without them the tag would ride the pseudowire ≈): it takes frames tagged 300 and pops the tag, so the pseudowire carries an untagged frame and the far side may use another VLAN. The AC is in VPLS instance VPLS-RED: PE1 learns 0050.5600.0301 on this AC (data-plane MAC learning: no protocol carries MAC addresses in VPLS).",
+    "detail": "R1 sends an Ethernet frame from 00:50:56:00:03:01 to 00:50:56:00:03:03. It arrives on PE1 ge-0/0/6.300. The logical unit has encapsulation vlan-vpls and vlan-id 300, with input-vlan-map pop and output-vlan-map push (without them the tag would ride the pseudowire ≈): it takes frames tagged 300 and pops the tag, so the pseudowire carries an untagged frame and the far side may use another VLAN. The AC is in VPLS instance VPLS-RED: PE1 learns 00:50:56:00:03:01 on this AC (data-plane MAC learning: no protocol carries MAC addresses in VPLS).",
     "facts": [
      [
       "Interface",
@@ -29394,7 +29394,7 @@
      ],
      [
       "Source MAC",
-      "0050.5600.0301"
+      "00:50:56:00:03:01"
      ]
     ],
     "check": {
@@ -29411,11 +29411,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0303"
+        "00:50:56:00:03:03"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ],
       "read": [
@@ -29453,9 +29453,9 @@
    {
     "id": "mac-lookup",
     "label": "MAC lookup",
-    "title": "Unknown MAC 0050.5600.0303: flood",
+    "title": "Unknown MAC 00:50:56:00:03:03: flood",
     "at": "pe1",
-    "detail": "PE1 looks up 0050.5600.0303 in the MAC table of VPLS-RED. 0050.5600.0303 is not in the table yet (aged out, or R3 has not sent anything): unknown unicast.",
+    "detail": "PE1 looks up 00:50:56:00:03:03 in the MAC table of VPLS-RED. 00:50:56:00:03:03 is not in the table yet (aged out, or R3 has not sent anything): unknown unicast.",
     "facts": [
      [
       "VPLS instance",
@@ -29463,7 +29463,7 @@
      ],
      [
       "Destination MAC",
-      "0050.5600.0303"
+      "00:50:56:00:03:03"
      ],
      [
       "Result",
@@ -29484,11 +29484,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0303"
+        "00:50:56:00:03:03"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ],
       "read": [
@@ -29569,11 +29569,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0303"
+        "00:50:56:00:03:03"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ],
       "read": [
@@ -29642,11 +29642,11 @@
       "fields": [
        [
         "dst",
-        "0050.5600.0303"
+        "00:50:56:00:03:03"
        ],
        [
         "src",
-        "0050.5600.0301"
+        "00:50:56:00:03:01"
        ]
       ]
      },
@@ -29692,11 +29692,11 @@
     "fields": [
      [
       "dst",
-      "0050.5600.0303"
+      "00:50:56:00:03:03"
      ],
      [
       "src",
-      "0050.5600.0301"
+      "00:50:56:00:03:01"
      ]
     ]
    },
@@ -29929,7 +29929,7 @@
     "label": "AC",
     "title": "Frame in on ge-0/0/6.300",
     "at": "pe2",
-    "detail": "R2 sends an Ethernet frame from 0050.5600.0302 to ffff.ffff.ffff (broadcast: an ARP request for 192.168.30.1). It arrives on PE2 ge-0/0/6.300. The logical unit has encapsulation vlan-vpls and vlan-id 300, with input-vlan-map pop and output-vlan-map push (without them the tag would ride the pseudowire ≈): it takes frames tagged 300 and pops the tag, so the pseudowire carries an untagged frame and the far side may use another VLAN. The AC is in VPLS instance VPLS-RED: PE2 learns 0050.5600.0302 on this AC (data-plane MAC learning: no protocol carries MAC addresses in VPLS).",
+    "detail": "R2 sends an Ethernet frame from 00:50:56:00:03:02 to ff:ff:ff:ff:ff:ff (broadcast: an ARP request for 192.168.30.1). It arrives on PE2 ge-0/0/6.300. The logical unit has encapsulation vlan-vpls and vlan-id 300, with input-vlan-map pop and output-vlan-map push (without them the tag would ride the pseudowire ≈): it takes frames tagged 300 and pops the tag, so the pseudowire carries an untagged frame and the far side may use another VLAN. The AC is in VPLS instance VPLS-RED: PE2 learns 00:50:56:00:03:02 on this AC (data-plane MAC learning: no protocol carries MAC addresses in VPLS).",
     "facts": [
      [
       "Interface",
@@ -29945,7 +29945,7 @@
      ],
      [
       "Source MAC",
-      "0050.5600.0302"
+      "00:50:56:00:03:02"
      ]
     ],
     "check": {
@@ -29962,11 +29962,11 @@
       "fields": [
        [
         "dst",
-        "ffff.ffff.ffff"
+        "ff:ff:ff:ff:ff:ff"
        ],
        [
         "src",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ]
       ],
       "read": [
@@ -29995,7 +29995,7 @@
     "label": "MAC lookup",
     "title": "Broadcast: flood in VPLS-RED",
     "at": "pe2",
-    "detail": "PE2 looks up ffff.ffff.ffff in the MAC table of VPLS-RED. A broadcast is flooded in the VPLS instance.",
+    "detail": "PE2 looks up ff:ff:ff:ff:ff:ff in the MAC table of VPLS-RED. A broadcast is flooded in the VPLS instance.",
     "facts": [
      [
       "VPLS instance",
@@ -30003,7 +30003,7 @@
      ],
      [
       "Destination MAC",
-      "ffff.ffff.ffff"
+      "ff:ff:ff:ff:ff:ff"
      ],
      [
       "Result",
@@ -30024,11 +30024,11 @@
       "fields": [
        [
         "dst",
-        "ffff.ffff.ffff"
+        "ff:ff:ff:ff:ff:ff"
        ],
        [
         "src",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ]
       ],
       "read": [
@@ -30098,11 +30098,11 @@
       "fields": [
        [
         "dst",
-        "ffff.ffff.ffff"
+        "ff:ff:ff:ff:ff:ff"
        ],
        [
         "src",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ]
       ],
       "read": [
@@ -30223,11 +30223,11 @@
       "fields": [
        [
         "dst",
-        "ffff.ffff.ffff"
+        "ff:ff:ff:ff:ff:ff"
        ],
        [
         "src",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ]
       ]
      },
@@ -30345,11 +30345,11 @@
       "fields": [
        [
         "dst",
-        "ffff.ffff.ffff"
+        "ff:ff:ff:ff:ff:ff"
        ],
        [
         "src",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ]
       ]
      },
@@ -30437,11 +30437,11 @@
       "fields": [
        [
         "dst",
-        "ffff.ffff.ffff"
+        "ff:ff:ff:ff:ff:ff"
        ],
        [
         "src",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ]
       ]
      },
@@ -30467,7 +30467,7 @@
     "label": "PW label",
     "title": "Pop PW label 24102",
     "at": "pe1",
-    "detail": "PE1 receives the PW label 24102 alone (the transport label was popped by P1). It allocated 24102 for its PW to PE2 in VPLS-RED, so it pops the label and the frame enters VPLS-RED on that PW. It learns 0050.5600.0302 on the PW to PE2 (10.0.0.4, vpls-id 300): replies will go back on that PW.",
+    "detail": "PE1 receives the PW label 24102 alone (the transport label was popped by P1). It allocated 24102 for its PW to PE2 in VPLS-RED, so it pops the label and the frame enters VPLS-RED on that PW. It learns 00:50:56:00:03:02 on the PW to PE2 (10.0.0.4, vpls-id 300): replies will go back on that PW.",
     "facts": [
      [
       "PW label",
@@ -30479,7 +30479,7 @@
      ],
      [
       "Learned",
-      "0050.5600.0302 on the PW to PE2"
+      "00:50:56:00:03:02 on the PW to PE2"
      ]
     ],
     "check": {
@@ -30501,11 +30501,11 @@
       "fields": [
        [
         "dst",
-        "ffff.ffff.ffff"
+        "ff:ff:ff:ff:ff:ff"
        ],
        [
         "src",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ]
       ]
      },
@@ -30543,7 +30543,7 @@
      ],
      [
       "Learned",
-      "0050.5600.0302 on the PW to PE2"
+      "00:50:56:00:03:02 on the PW to PE2"
      ]
     ],
     "check": {
@@ -30564,11 +30564,11 @@
       "fields": [
        [
         "dst",
-        "ffff.ffff.ffff"
+        "ff:ff:ff:ff:ff:ff"
        ],
        [
         "src",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ]
       ],
       "read": [
@@ -30597,7 +30597,7 @@
     "label": "Deliver",
     "title": "Deliver to R1",
     "at": "pe1",
-    "detail": "PE1 sends the frame out of ge-0/0/6.300, pushing tag 300 (output-vlan-map push puts the unit's own VLAN back on the way out). R1 (0050.5600.0301) receives the frame R2 sent, unchanged: across the core nobody read anything inside it.",
+    "detail": "PE1 sends the frame out of ge-0/0/6.300, pushing tag 300 (output-vlan-map push puts the unit's own VLAN back on the way out). R1 (00:50:56:00:03:01) receives the frame R2 sent, unchanged: across the core nobody read anything inside it.",
     "facts": [
      [
       "Interface",
@@ -30609,7 +30609,7 @@
      ],
      [
       "Host",
-      "R1 · 0050.5600.0301"
+      "R1 · 00:50:56:00:03:01"
      ]
     ],
     "check": {
@@ -30626,11 +30626,11 @@
       "fields": [
        [
         "dst",
-        "ffff.ffff.ffff"
+        "ff:ff:ff:ff:ff:ff"
        ],
        [
         "src",
-        "0050.5600.0302"
+        "00:50:56:00:03:02"
        ]
       ]
      },
@@ -30676,11 +30676,11 @@
     "fields": [
      [
       "dst",
-      "ffff.ffff.ffff"
+      "ff:ff:ff:ff:ff:ff"
      ],
      [
       "src",
-      "0050.5600.0302"
+      "00:50:56:00:03:02"
      ]
     ]
    },
@@ -30834,35 +30834,35 @@
   "endpoints": [
    [
     "e1",
-    "E1 · 0050.5600.0101 (PE1 ge-0/0/4.100, XC-100)"
+    "E1 · 00:50:56:00:01:01 (PE1 ge-0/0/4.100, XC-100)"
    ],
    [
     "e2",
-    "E2 · 0050.5600.0102 (PE2 ge-0/0/4.200, XC-100)"
+    "E2 · 00:50:56:00:01:02 (PE2 ge-0/0/4.200, XC-100)"
    ],
    [
     "f1",
-    "F1 · 0050.5600.0201 (PE1 ge-0/0/5.0, XC-200)"
+    "F1 · 00:50:56:00:02:01 (PE1 ge-0/0/5.0, XC-200)"
    ],
    [
     "f2",
-    "F2 · 0050.5600.0202 (PE2 ge-0/0/5.0, XC-200)"
+    "F2 · 00:50:56:00:02:02 (PE2 ge-0/0/5.0, XC-200)"
    ],
    [
     "r1",
-    "R1 · 0050.5600.0301 (PE1 ge-0/0/6.300, VPLS-RED)"
+    "R1 · 00:50:56:00:03:01 (PE1 ge-0/0/6.300, VPLS-RED)"
    ],
    [
     "r2",
-    "R2 · 0050.5600.0302 (PE2 ge-0/0/6.300, VPLS-RED)"
+    "R2 · 00:50:56:00:03:02 (PE2 ge-0/0/6.300, VPLS-RED)"
    ],
    [
     "r3",
-    "R3 · 0050.5600.0303 (PE3 ge-0/0/6.300, VPLS-RED)"
+    "R3 · 00:50:56:00:03:03 (PE3 ge-0/0/6.300, VPLS-RED)"
    ],
    [
     "r4",
-    "R4 · 0050.5600.0304 (PE1 ge-0/0/7.300, VPLS-RED)"
+    "R4 · 00:50:56:00:03:04 (PE1 ge-0/0/7.300, VPLS-RED)"
    ]
   ],
   "typeLabels": {
@@ -31033,7 +31033,7 @@
     "summary": "VPLS-RED is a VPLS instance on PE1, PE2 and PE3 (instance-type vpls, vpls-id 300) with a full mesh of LDP-signalled PWs. R2's MAC is already learned on PE1's PW to PE2, so R1's frame goes on that one PW: push PE2's SR label and the PW label PE2 allocated for PE1; PE2 looks the MAC up and sends it on its interface.",
     "verify": [
      "show vpls connections instance VPLS-RED  (PE1: its interfaces and the PWs to 10.0.0.4 and 10.0.0.5)",
-     "show vpls mac-table instance VPLS-RED  (PE1: 0050.5600.0302 learned on the lsi interface of the PW to 10.0.0.4)",
+     "show vpls mac-table instance VPLS-RED  (PE1: 00:50:56:00:03:02 learned on the lsi interface of the PW to 10.0.0.4)",
      "show ldp neighbor  (PE1: targeted sessions to the other members)"
     ],
     "presets": [
@@ -31051,7 +31051,7 @@
     "summary": "R2's MAC is not learned yet, so PE1 floods: one copy to its other interface (R4) and one per remote PE over the full mesh. PE3 has no prefix-SID, so there is no LSP to it in inet.3 and its PWs stay down: it gets no copy, and R3 is unreachable. PE2 delivers its copy on its local interfaces only.",
     "verify": [
      "show vpls connections instance VPLS-RED  (PE1: the PW to 10.0.0.4 Up, the PW to 10.0.0.5 not)",
-     "show vpls mac-table instance VPLS-RED  (PE1: no entry for 0050.5600.0302 yet)",
+     "show vpls mac-table instance VPLS-RED  (PE1: no entry for 00:50:56:00:03:02 yet)",
      "show route table inet.3 10.0.0.5/32  (PE1: no route: no LSP for the PWs to PE3)"
     ],
     "presets": [
@@ -31074,7 +31074,7 @@
     "summary": "R2 broadcasts an ARP request. PE2 sends one copy per remote PE; PE1 receives it on a PW and floods it to its two local interfaces, never to another PW: all the instance's PWs are in its default mesh group, every PE already got its own copy, and relaying between PWs would loop frames around a mesh that runs no spanning tree.",
     "verify": [
      "show vpls connections instance VPLS-RED extensive  (PE1: every PW in the default mesh group)",
-     "show vpls mac-table instance VPLS-RED  (PE1: 0050.5600.0302 learned on the lsi interface of the PW to 10.0.0.4)"
+     "show vpls mac-table instance VPLS-RED  (PE1: 00:50:56:00:03:02 learned on the lsi interface of the PW to 10.0.0.4)"
     ],
     "presets": [
      [

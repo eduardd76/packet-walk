@@ -10,7 +10,7 @@ const EvpnDialects = (() => {
   };
   // EOS names: Eth1/5 → Ethernet5, Po10 → Port-Channel10 (sub-interfaces keep their suffix). Router MACs in colon form.
   const eosPort=(p)=>typeof p!=="string"?p:p.replace(/^Eth(?:ernet)?1\/(\d+)/i,"Ethernet$1").replace(/^Po(?:rt-?channel)?(\d+)/i,"Port-Channel$1");
-  const colon=(mac)=>String(mac).replace(/\./g,"").replace(/(..)(?!$)/g,"$1:").toLowerCase();
+  const colon=Core.net.colonMac;
   // Ethernet segments: the NX-OS ethernet-segment number (digits of the name, else 1), the EOS identifier
   // (00:00:…:01:01 → 0000:0000:0000:0000:0101) and the ES-Import route target (the ESI's last six bytes).
   const esNumber=(es)=>Number(String(es.name).match(/\d+/)?.[0]??1);

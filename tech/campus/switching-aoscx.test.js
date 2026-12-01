@@ -56,13 +56,14 @@ test("every available AOS-CX preset walks the IOS XE steps (ID, switch, outcome)
   }
 });
 
-test("packets equal IOS XE except the gateway frames' destination MAC: the VRRP virtual MAC 0000.5e00.01XX", () => {
-  const swap = (r, from, to) => JSON.parse(JSON.stringify([r.packet, r.steps.map((s) => s.packet)]).split(from).join(to));
+test("packets equal IOS XE in colon form except the gateway frames' destination MAC: the VRRP virtual MAC 00:00:5e:00:01:XX", () => {
+  const colon = PacketWalk.net.colonMac;
+  const swap = (r, from, to) => JSON.parse(PacketWalk.net.colonMacs(JSON.stringify([r.packet, r.steps.map((s) => s.packet)])).split(from).join(to));
   for (const [name, p] of presets) {
     if (!kit.available(p, cfg)) continue;
     const a = run(cx, p), b = run(xe, p), host = index.switching.hosts.get(p.flow.source), g = cfg.hsrp.find((x) => x.vlan === host.vlan);
     const routed = host.vlan !== index.switching.hosts.get(p.flow.destination).vlan;
-    const vrrp = "0000.5e00.01" + g.group.toString(16).padStart(2, "0"), hsrp = "0000.0c9f.f" + g.group.toString(16).padStart(3, "0");
+    const vrrp = colon("0000.5e00.01" + g.group.toString(16).padStart(2, "0")), hsrp = colon("0000.0c9f.f" + g.group.toString(16).padStart(3, "0"));
     if (routed && a.outcome === "deliver") {
       assert.equal(a.packet.find((l) => l.id === "eth").fields.find(([k]) => k === "dst")[1], vrrp, name);
       assert.ok(!JSON.stringify(a.steps.map((s) => s.packet)).includes(hsrp), name);
@@ -137,12 +138,13 @@ test("the 802.1D preset is unavailable on AOS-CX with its reason, and the legacy
   assert.equal(xe.ui.options[0].key, "legacyStp");
 });
 
-test("AOS-CX names: 1/1/x ports, colon MACs in prose, facts and commands (packets keep the lab's values)", () => {
+test("AOS-CX names: 1/1/x ports, colon MACs in prose, facts, commands and the x-ray", () => {
   const dotted = /\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b/;
   for (const [name, p] of presets) {
     if (!kit.available(p, cfg)) continue;
     const r = run(cx, p);
     assert.doesNotMatch(JSON.stringify(runTexts(r)), dotted, name);
+    assert.doesNotMatch(JSON.stringify([r.packet, r.steps.map((s) => s.packet)]), dotted, name);
     assert.match(r.nodes.web.port, /^1\/1\/\d+ · VLAN/, name);
   }
   for (const u of kit.packs) for (const v of u.verify) assert.doesNotMatch(kit.resolve(v, cfg), dotted, u.id);

@@ -52,7 +52,8 @@ const runTexts = (run) => [run.stopText, run.deliverText, run.host, run.tunnel, 
 // Where Junos walks differently from IOS XR on purpose: LDP ordered control. With an LDP hole on the path IOS XR
 // shows an Unlabelled hop (or an Unlabelled first hop at resolve); Junos has no inet.3 route at all.
 const junosDiffers = (flow, xr) => Boolean(flow.ldp) && xr.steps.some((s) => s.id === "unlabelled" || s.id === "resolve" && /Unlabelled/.test(s.detail));
-const bare = (stack) => stack.map(({name, ...layer}) => layer);
+// Layer names are Junos words, and Junos prints MACs in colon form: compare the headers without either.
+const bare = (stack) => stack.map(({name, ...layer}) => ({...layer, fields: layer.fields.map(([k, v]) => [k, PacketWalk.net.colonMacs(v)])}));
 const sameAsXr = (flavor) => {
   const xr = new Map(runsOf(variant("iosxr", flavor), false));
   const jn = runsOf(variant("junos", flavor), true);

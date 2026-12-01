@@ -182,7 +182,9 @@ const FortiosLab = (() => {
     })[s.id]?.());
   }
 
-  function trace(cfg,index,flow) {
+  // FortiOS prints MACs in colon form (get system arp): prose, facts, commands and the x-ray.
+  function trace(cfg,index,flow) { return Core.net.colonRun(walk(cfg,index,flow)); }
+  function walk(cfg,index,flow) {
     if (!index.ports) index=validate(cfg);
     const F=cfg.fortios, fw=F.name, protocol=flow.protocol??"TCP", down=flow.unavailableSpine;
     const central=flow.centralNat??Boolean(F.centralNat);
@@ -474,7 +476,7 @@ const FortiosLab = (() => {
     viewLabel:"FIREWALL",
     tagline:"Follow a packet through a FortiGate in the order diagnose debug flow prints it: session lookup, VIP destination NAT before routing, route and reverse path check, firewall policy (the VIP, not the real address), then source NAT on the way out.",
     summary:(cfg)=>({title:cfg.fortios.name+" · "+cfg.interfaces.length+" ports · "+(cfg.fortios.centralNat?"central NAT":"policy NAT")+" mode",
-      cards:cfg.interfaces.map((i)=>({title:cfg.fortios.interfaces[i.id],info:i.ip+" · "+(i.mac??"")+" · VDOM root"}))}),
+      cards:cfg.interfaces.map((i)=>({title:cfg.fortios.interfaces[i.id],info:i.ip+" · "+(Core.net.colonMac(i.mac)??"")+" · VDOM root"}))}),
     focusTargets:(cfg)=>[["fg1",cfg.fortios.name]],
     endpoints:(cfg)=>[...cfg.hosts.map((h)=>[h.id,h.name+" · "+h.ip+" ("+cfg.fortios.interfaces[h.interface]+")"]),["ext","Another address (any port, by route)…"]],
     failable:{label:"Port down",choices:(cfg)=>cfg.interfaces.map(({id})=>[id,cfg.fortios.interfaces[id]])},

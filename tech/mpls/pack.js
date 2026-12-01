@@ -100,7 +100,8 @@
   const variant=(id)=>{
     const f=Flavors.get(id);
     if (!f) return {...base,flavor:"l3vpn",flavorLabel:"L3VPN + SR",flavors,forFlavor:variant};
-    const named=eos?Dialects.eosText:junos?Dialects.junosText:null, texts=eos?f.eos:junos?f.junos:null;
+    // Endpoint labels name interfaces the dialect's way, and on Junos MACs in colon form.
+    const named=eos?Dialects.eosText:junos?(t)=>Core.net.colonMacs(Dialects.junosText(t)):null, texts=eos?f.eos:junos?f.junos:null;
     const endpoints=f.endpoints&&named?(cfg,index)=>f.endpoints(cfg,index).map(([k,label])=>[k,named(label)]):f.endpoints??base.ui.endpoints;
     const links=f.links?[...vendorLinks,...f.links]:base.ui.links;
     const ui={...base.ui,tagline:f.tagline??base.ui.tagline,notes:texts?.notes??f.notes??base.ui.notes,links,

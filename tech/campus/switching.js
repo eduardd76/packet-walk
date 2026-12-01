@@ -24,7 +24,7 @@ const CampusSwitching = (() => {
   const vmacOf=(group)=>"0000.0c9f.f"+group.toString(16).padStart(3,"0");
   // AOS-CX reads the lab's HSRP groups as VRRP: VRID = group, virtual MAC 00:00:5e:00:01:XX (RFC 5798).
   const vrrpMacOf=(vrid)=>"0000.5e00.01"+vrid.toString(16).padStart(2,"0");
-  const colon=(mac)=>String(mac).replace(/\./g,"").replace(/(..)(?=.)/g,"$1:");
+  const colon=net.colonMac;
   // VRRPv3 master down interval: 3 × advertisement interval + skew time ((256 − priority) × interval / 256), in seconds.
   const downInterval=(adv,prio)=>Math.round((3*adv+(256-prio)*adv/256)*100)/100;
   const ipOf=(cidr)=>String(cidr).split("/")[0];
@@ -244,7 +244,7 @@ const CampusSwitching = (() => {
   function trace(cfg,index,flow) {
     const cx=flow.dialect==="aoscx", dx=(xe,aoscx)=>cx?aoscx:xe;
     const I=index.switching, {protocol="TCP",dstPort=443}=flow, srcPort=flow.srcPort??51000, legacy=!cx&&Boolean(flow.legacyStp);
-    // Words that differ by dialect (MACs in colon form on AOS-CX; the packets keep the lab's values).
+    // Words that differ by dialect (MACs in colon form on AOS-CX; CampusLab.trace also puts the x-ray in colon form).
     const M=(mac)=>cx?colon(mac):mac, T=cx?{fhrp:"VRRP",act:"master",Act:"Master",sby:"backup",Sby:"Backup",grp:"VRID",dist:"aggregation",rstp:"RPVST+",vl:(v)=>"vlan"+v,svi:(v)=>"interface vlan "+v}:
       {fhrp:"HSRP",act:"active",Act:"Active",sby:"standby",Sby:"Standby",grp:"group",dist:"distribution",rstp:"Rapid PVST+",vl:(v)=>"Vlan"+v,svi:(v)=>"SVI Vlan"+v};
     const roleName=(role)=>cx?{Root:"Root",Desg:"Designated",Altn:"Alternate"}[role]??role:role, stateName=(role)=>cx?(role==="Altn"?"Blocking":"Forwarding"):role==="Altn"?"BLK":"FWD";

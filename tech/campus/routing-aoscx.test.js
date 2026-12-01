@@ -34,12 +34,13 @@ test("the routing flavor keeps its label in AOS-CX; the notes say the distances 
   assert.match(notes, /nullroute/);
 });
 
-test("every AOS-CX preset equals IOS XE step for step, outcome and packet, with an AOS-CX command on every step", () => {
+test("every AOS-CX preset equals IOS XE step for step, outcome and packet (MACs in colon form), with an AOS-CX command on every step", () => {
+  const colon = (stack) => stack && stack.map((l) => ({...l, fields: l.fields.map(([k, v]) => [k, PacketWalk.net.colonMacs(v)])}));
   for (const [name, p] of presets) {
     const a = run(cx, p), b = run(xe, p);
     assert.equal(a.outcome, b.outcome, name);
     assert.deepEqual(ids(a), ids(b), name);
-    assert.deepEqual(JSON.parse(JSON.stringify([a.packet, a.steps.map((s) => s.packet)])), JSON.parse(JSON.stringify([b.packet, b.steps.map((s) => s.packet)])), name);
+    assert.deepEqual(JSON.parse(JSON.stringify([a.packet, a.steps.map((s) => s.packet)])), JSON.parse(JSON.stringify([colon(b.packet), b.steps.map((s) => colon(s.packet))])), name);
     assert.deepEqual(a.hops, b.hops, name);
     for (const s of a.steps) assert.ok(s.check?.cmd && s.check.on && typeof s.check.why === "string", name + " " + s.id);
   }
@@ -93,12 +94,13 @@ test("a discard static is a nullroute in AOS-CX", () => {
   leaks("nullroute", runTexts(r));
 });
 
-test("colon MACs in prose, facts and commands; the packets keep the lab's values", () => {
+test("colon MACs in prose, facts, commands and the x-ray", () => {
   const dotted = /\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b/;
   for (const [name, p] of presets) assert.doesNotMatch(JSON.stringify(runTexts(run(cx, p))), dotted, name);
   const r = run(cx, byId["intra/a-b"]);
   assert.equal(step(r, "deliver").facts.find(([k]) => k === "Host")[1], "PC-B · 10.1.20.10 · 00:50:56:a1:20:10");
-  assert.equal(r.packet.find((l) => l.id === "eth").fields[0][1], "0050.56a1.1010");
+  assert.equal(r.packet.find((l) => l.id === "eth").fields[0][1], "00:50:56:a1:10:10");
+  assert.equal(cfg.rhosts.find((h) => h.id === "pc-a").mac, "0050.56a1.1010", "the lab keeps its values");
 });
 
 test("no other vendor's word in AOS-CX run texts, use cases, notes, verify lines, labels or the mapping form", () => {

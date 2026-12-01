@@ -27,7 +27,7 @@ test("trust → Internet: route to untrust, NAT rule trust-dipp, rule trust-to-i
   for (const id of ["nat-lookup", "policy", "setup", "app-id"]) assert.deepEqual(ip(step(run, id)), {src: "10.1.1.10", dst: "198.51.100.20"}, id + " sees the original source");
   assert.deepEqual(ip(step(run, "nat")), {src: "203.0.113.1", dst: "198.51.100.20"}, "DIPP to the ethernet1/1 address, applied at egress");
   assert.ok(step(run, "nat").packet.find((l) => l.id === "l4").approx.includes("ports"), "the DIPP port is illustrative");
-  assert.equal(step(run, "egress").packet[0].fields[0][1], "5000.0001.0000");
+  assert.equal(step(run, "egress").packet[0].fields[0][1], "50:00:00:01:00:00", "MACs in colon form");
   assert.equal(step(run, "nat-lookup").check.cmd, "test nat-policy-match from trust to untrust source 10.1.1.10 destination 198.51.100.20 destination-port 443 protocol 6");
   assert.equal(step(run, "policy").check.cmd, "test security-policy-match from trust to untrust source 10.1.1.10 destination 198.51.100.20 protocol 6 destination-port 443");
   assert.equal(step(run, "ingress").check.on, "PA-1");

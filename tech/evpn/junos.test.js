@@ -17,6 +17,8 @@ const REASON = "Junos EVPN-VXLAN fabrics do not share one VTEP between two leave
 const presets = kit.packs.flatMap((u) => u.presets.map((p) => [u.id + "/" + p.id, p, u]));
 const available = presets.filter(([, p]) => kit.available(p, demo));
 const run = (p, dialect, cfg = demo) => M.trace(cfg, C.validate(cfg), {...P.resolveFlow(p, cfg), dialect});
+// NX-OS packets as this vendor prints them: the same headers, MACs in colon form.
+const colonPackets = (stack) => stack && stack.map((l) => ({...l, fields: l.fields.map(([k, v]) => [k, PacketWalk.net.colonMacs(v)])}));
 
 // Words only NX-OS or Arista EOS use.
 const FORBIDDEN = [/\bnve\d?\b/i, /vPC/, /\bVIP\b/, /\bPIP\b/, /NX-OS/, /anycast-gateway/, /fabric forwarding/, /l2route/, /Vxlan1/, /MLAG/,
@@ -51,8 +53,8 @@ test("every available Junos preset has the same steps and outcome as NX-OS and a
       assert.ok(!JSON.stringify(jn).includes(SHARED), id + " never mentions the shared VTEP");
       for (const a of outerAddrs(jn)) assert.ok(OWN.has(a) || /^2\d\d\./.test(a), id + ": outer address " + a + " is a leaf's own lo0.0 (or a group)");
     } else {
-      assert.deepEqual(jn.steps.map((s) => s.packet), nx.steps.map((s) => s.packet), id);
-      assert.deepEqual(jn.packet, nx.packet, id);
+      assert.deepEqual(jn.steps.map((s) => s.packet), nx.steps.map((s) => colonPackets(s.packet)), id);
+      assert.deepEqual(jn.packet, colonPackets(nx.packet), id);
     }
   }
   assert.ok(touched >= 3);
