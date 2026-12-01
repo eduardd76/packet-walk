@@ -126,7 +126,9 @@ const EvpnLab = (() => {
     const sameLeaf=dstEs?esUp(dstEs).includes(srcAt):samePair||srcAt===dst.leaf;
     // "Learned" means the destination's leaf has advertised it (Type-2), so every leaf knows it.
     const learned=gatewayArp||flow.learned!==false;
-    const ir=src.vni.replication==="ingress";
+    // A dialect with no underlay multicast for VXLAN BUM (irOnly: SR Linux) floods every VNI by ingress replication.
+    const irOf=(vni)=>Boolean(T.irOnly)||vni.replication==="ingress";
+    const ir=irOf(src.vni);
     // ARP suppression: a remote hit is answered by the ingress leaf; a local hit goes to the local port only.
     const suppressed=arp&&bridged&&!sameLeaf&&src.vni.suppressArp===true&&learned;
     const localHit=arp&&bridged&&sameLeaf&&src.vni.suppressArp===true&&learned;
@@ -198,8 +200,9 @@ const EvpnLab = (() => {
     const gw=(vni)=>vni.gateway.split("/")[0];
     // The flood list holds one entry per remote VTEP address: a vPC pair's Type-3 route carries its VIP once.
     const floodList=[...new Set(cfg.leaves.filter((l)=>l.id!==srcAt&&!srcPair?.leaves.includes(l.id)).map((l)=>vtepOf(l.id)))];
-    const replicate=(vni)=>vni.replication==="ingress"?
-      "With ingress replication, "+ingress+" sends one unicast copy to every other VTEP in the VNI’s flood list ("+floodList.join(", ")+"), built from their BGP EVPN Type-3 (inclusive multicast) routes.":
+    const replicate=(vni)=>irOf(vni)?
+      "With ingress replication, "+ingress+" sends one unicast copy to every other VTEP in the VNI’s flood list ("+floodList.join(", ")+"), built from their BGP EVPN Type-3 (inclusive multicast) routes."+
+        (T.irOnly&&vni.replication!=="ingress"?T.groupNote(vni):""):
       "VNI "+vni.vni+" uses multicast group "+vni.replication+(typeof T.groupNote==="function"?T.groupNote(vni):T.groupNote??"")+": "+ingress+" sends one copy to the group, and the underlay replicates it to every VTEP that joined.";
     const dmacIn=arp?BCAST+" (broadcast)":dst.mac;
     const remotePair=dstPair&&!samePair?dstPair:null;
@@ -359,7 +362,7 @@ const EvpnLab = (() => {
       inStep("lookup","VRF lookup","No host route: glean",
         ingress+" looks up "+dst.ip+" in "+vrf.name+". It has no /32, because no leaf has learned "+dst.name+" and advertised a Type-2 MAC/IP route. "+
         "Every leaf has the "+T.sviNamed(dstVni)+", so the subnet is directly connected here: "+ingress+" sends an ARP request for "+dst.ip+" from the anycast gateway (glean). "+
-        "It goes to its own ports in VLAN "+dstVni.vlan+" and into VNI "+dstVni.vni+" by that VNI’s replication ("+(dstVni.replication==="ingress"?"ingress replication":"group "+dstVni.replication)+"). "+
+        "It goes to its own ports in VLAN "+dstVni.vlan+" and into VNI "+dstVni.vni+" by that VNI’s replication ("+(irOf(dstVni)?"ingress replication":"group "+dstVni.replication)+"). "+
         "The packet that triggered it is typically dropped (some platforms hold it briefly), and glean ARPs are rate-limited.",
         [["Key",vrf.name+" · "+dst.ip],["Best route",subnet(dstVni.gateway)+" · direct, "+T.svi(dstVni.vlan)],["Host route","None"],["Action","Glean ARP, drop"]]);
       inStep("stop","Glean","The first packet is dropped",

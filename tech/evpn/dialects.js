@@ -594,7 +594,8 @@ const EvpnDialects = (() => {
   // multicast for VXLAN BUM (irOnly) and routes symmetric IRB as EVPN IFL: hosts are Type-5 /32 routes (rt5Hosts). ----
   const srlIrb=(v)=>"irb0."+v, srlMacvrf=(vlan)=>"mac-vrf-"+vlan;
   const SRL={
-    noPairs:true, macText:(m)=>colon(m), lagWord:"LAG", islWord:"pair link", islLabel:"Pair link",
+    noPairs:true, irOnly:true, macText:(m)=>colon(m), lagWord:"LAG", islWord:"pair link", islLabel:"Pair link",
+    groupNote:(vni)=>" The lab’s group "+vni.replication+" is not used: SR Linux has no underlay multicast for VXLAN BUM and replicates at the ingress VTEP.",
     esiPort:(es,ips)=>"ES destination "+es.esi+" → vteps "+ips,
     dfShare:(es,vlan)=>" SR Linux elects per EVI (each mac-vrf"+(vlan!==undefined?"; here evi "+vlan+" = VLAN "+vlan:"")+"), so the members share BUM across mac-vrfs.",
     pair:"shared-VTEP pair", member:"pair member", memberWord:"member", orphanParen:" (single-homed)", members:"pair members", pairOf:(n)=>"the lab’s shared-VTEP pair "+n, peerLink:"pair link",
