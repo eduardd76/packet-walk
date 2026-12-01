@@ -395,6 +395,19 @@ Every router shows its RIB entry (code, AD/metric) and what it beat; BGP routers
 
 **HPE Aruba AOS-CX.** Under **HPE Aruba** (`?vendor=aoscx&tech=campus&flavor=routing`) every router is an AOS-CX switch and the walks are the same step for step and packet for packet: the AOS-CX default distances equal the model's (connected 0, static 1, eBGP 20, OSPF 110, iBGP 200). Only words, names and commands change: route types as words (OSPF intra-area, inter-area, external type 1/2, eBGP, iBGP) instead of IOS codes, dotted areas (0.0.0.1), `loopback0`, `vlan10`, ports 1/1/x (a router's Gi0/0/1 is 1/1/2), a discard static as `nullroute`, colon MACs; commands `show ip route <prefix>`, `show ip ospf lsdb`, `show ip ospf border-routers`, `show ip ospf neighbors`, `show ip ospf interface`, `show bgp ipv4 unicast <prefix>`, `show bgp ipv4 unicast summary`, `show arp`.
 
+### Multicast
+
+Pick **Campus ▾ → Multicast (PIM · IGMP)** (or open `?tech=campus&flavor=multicast`). The Routing flavor's routers run PIM sparse mode with a static RP on Core-2 (Loopback0 10.255.0.4, `ip pim rp-address 10.255.0.4 MCAST-ASM` for 239.1.0.0/16) and `ip pim ssm default` (232/8); RPF uses the Routing flavor's unicast table. Sources sit on DC-1 Vlan100: Video-1 10.2.10.20 (TTL 32) → 239.1.1.1, Ticker 10.2.10.21 (TTL 1) → 239.1.1.2, Trainer 10.2.10.22 (TTL 8) → 239.1.1.3, Feed-1 10.2.10.23 → 232.1.1.1 (SSM) and Lab-Cam 10.2.10.24 → 239.2.2.2 (outside the RP's range). Receivers hang off the Switching flavor's access switches: PC-A 10.1.10.10 (Acc-1 Gi1/0/7, VLAN 10, IGMPv2), PC-C 10.1.10.13 (Acc-1 Gi1/0/8, IGMPv2) and PC-B 10.1.20.10 (Acc-2 Gi1/0/9, VLAN 20, IGMPv3); Dist-2 has `ip multicast ttl-threshold 16` on Vlan20. One run carries every copy: the main receiver's branch ends at the destination, the other copies branch off the router (or switch) that made them.
+
+| Source → group | Input | Expected result in the sample |
+| --- | --- | --- |
+| Video-1 → 239.1.1.1 | Multicast data | Steady state after the SPT switchover: DC-1 (S,G) flags FT, OIL Te1/1/1 only; Core-1 RPF Te1/0/4, OIL ×2 (Te1/0/1, Te1/0/2); Dist-1 and Dist-2 RPF(S) = Core-1 (O IA 10.2.10.0/24 [110/21]); Acc-1 snooping → Gi1/0/7 and Gi1/0/8; PC-A, PC-C and PC-B get TTL 29 (32 → 31 → 30 → 29), destination MAC 0100.5e01.0101 |
+| Video-1 → 239.1.1.1 | First packet | DC-1 registers to the RP (outer 10.0.0.30 → 10.255.0.4, the inner packet untouched); Core-2 decapsulates and forwards down (*,G), OIL ×2 (RPF(RP) on the dists = Te1/1/2, Core-2); then each last-hop router joins (S,G) via Core-1 to DC-1, prunes (S,G,rpt) toward Core-2, and Core-2 sends Register-Stop |
+| Video-1 → 239.1.1.1 | spt-threshold infinity | The data stays on the shared tree: DC-1 → Core-2 (the RP joined the source) → both dists, RPF on the RP (Te1/1/2) |
+| Ticker → 239.1.1.2 | Multicast data | TTL 1 from the source: dropped on DC-1, nothing leaves (`show ip mfib`) |
+| Trainer → 239.1.1.3 | Multicast data | TTL 8: PC-A gets it with TTL 5; Dist-2 does not forward out Vlan20 (TTL 5 below the threshold 16, `show ip multicast interface Vlan20`); delivered to PC-A only |
+| Video-1 → 239.1.1.1 | IGMP snooping off | Acc-1 floods the frame to every port of VLAN 10 (Gi1/0/5 PC-1, Gi1/0/7, Gi1/0/8, and the trunk to Dist-2 if spanning tree forwards it) |
+
 ## Firewall
 
 Pick **Firewall** in the header (or open `?tech=firewall`). The walk follows one Cisco ASA 9.x (routed, single context; FTD runs the same Lina data path) in the order `packet-tracer` reports it: connection lookup, UN-NAT, route lookup, ACCESS-LIST, NAT, inspection, NAT rpf-check, FLOW-CREATION, next hop. Every step shows the `packet-tracer input … detailed` command for the flow, the matching phase output, and the related `show nat detail`, `show xlate`, `show conn`, `show access-list`, `show route` or `show asp drop`.
