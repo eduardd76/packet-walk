@@ -206,20 +206,20 @@ The SD-WAN config also accepts optional service-side BGP `neighbors` (a router o
 
 ## Fortinet SD-WAN
 
-Pick vendor **Fortinet**, then **SD-WAN** (or open `?tech=fortisdwan`). The sample is ACME-FortiSDWAN: FortiGates Branch-1 (LAN 10.10.1.0/24), Branch-2 (10.10.2.0/24) and Hub-1 (DC 10.100.0.0/16). Each has SD-WAN zone `virtual-wan-link` with members `port1` on MPLS (cost 10) and `port2` on the Internet (cost 1); each spoke member carries an IPsec overlay to the hub over its own transport (H1_MPLS, H1_INET), and port2 also breaks out to the Internet with source NAT. Performance SLA DC-SLA pings 10.100.0.1 with thresholds latency 150 ms, jitter 30 ms, loss 2 %; the measured values are in the config (Branch-1 port1 20 ms, port2 45 ms), so you can push a member out of SLA. SD-WAN rules, in order: 1 VoIP (UDP/5060 to the DC, best quality on latency), 2 CRM (TCP/443 to the DC, lowest cost (SLA)), 3 Office365 (TCP/443 to 52.96.0.0/14, manual port2). Firewall policy 1 accepts LAN → virtual-wan-link.
+Pick vendor **Fortinet**, then **SD-WAN** (or open `?tech=fortisdwan`). The sample is ACME-FortiSDWAN: FortiGates Branch-1 (LAN 10.10.1.0/24), Branch-2 (10.10.2.0/24) and Hub-1 (DC 10.100.0.0/16). Each has members `port1` (MPLS), `port2` (Internet) (zone underlay) and the overlays H1_MPLS (cost 10), H1_INET (cost 1) (zone overlay), IPsec tunnels to the hub over each port; port2 also breaks out to the Internet with source NAT. Performance SLA DC-SLA pings 10.100.0.1 through H1_MPLS and H1_INET with thresholds latency 150 ms, jitter 30 ms, loss 2 %; the measured values are in the config (Branch-1 H1_MPLS 20 ms, H1_INET 45 ms), so you can push a member out of SLA. SD-WAN rules, in order: 1 VoIP (UDP/5060 to the DC, best quality on latency, H1_MPLS and H1_INET), 2 CRM (TCP/443 to the DC, lowest cost (SLA), H1_INET then H1_MPLS), 3 Office365 (TCP/443 to 52.96.0.0/14, manual port2). Policy 1 LAN-to-Overlay accepts port5 → overlay; policy 2 LAN-to-Internet accepts port5 → underlay with NAT.
 
 | Source → destination | Input | Expected result in the sample |
 | --- | --- | --- |
-| Phone-1 → PBX | UDP/5060 | Rule 1 VoIP, best quality: port1 (20 ms) beats port2 (45 ms); H1_MPLS to Hub-1; delivered |
-| PC-1 → CRM | TCP/443 | Rule 2 CRM, lowest cost (SLA): port2 is cost 1 and in SLA; ESP 198.51.100.1 → 203.0.113.100 over H1_INET |
-| PC-1 → Office365 | TCP/443 | Rule 3 manual: port2 underlay, SNAT to 198.51.100.1, Internet breakout |
-| PC-1 → CRM | TCP/22 | No rule matches: implicit rule, the routing table (ECMP over both overlays); the twin shows port1 |
-| PC-1 → CRM | TCP/443, port2 out of SLA | Only port1 is in SLA: H1_MPLS |
-| PC-1 → CRM | TCP/443, Branch-1 port2 unavailable | port2 is dead and leaves the candidates: H1_MPLS |
+| Phone-1 → PBX | UDP/5060 | Rule 1 VoIP, best quality: H1_MPLS (20 ms) beats H1_INET (45 ms); delivered |
+| PC-1 → CRM | TCP/443 | Rule 2 CRM, lowest cost (SLA): H1_INET is cost 1 and in SLA; ESP 198.51.100.1 → 203.0.113.100 over H1_INET |
+| PC-1 → Office365 | TCP/443 | Rule 3 manual: port2 (underlay), policy 2 SNAT to 198.51.100.1, Internet breakout |
+| PC-1 → CRM | TCP/22 | No rule matches: implicit rule, the routing table (ECMP over both overlays); the twin shows H1_MPLS |
+| PC-1 → CRM | TCP/443, H1_INET out of SLA | Only H1_MPLS is in SLA |
+| PC-1 → CRM | TCP/443, Branch-1 port2 unavailable | the port takes H1_INET down with it; it leaves the candidates: H1_MPLS |
 | PC-1 → PC-2 | TCP/443 | Implicit rule, H1_MPLS to Hub-1, the hub routes into EDGE_MPLS to Branch-2 and sends an ADVPN shortcut offer |
 | PC-1 → PC-2 | TCP/443, shortcut up | H1_MPLS_0 straight from 172.16.1.1 to 172.16.2.1; the hub is not on the path |
 
-A dead member is removed from a rule and a rule with no member alive is skipped; with members alive but none in SLA, FortiOS keeps the rule and uses them by cost. The **Model scope** panel lists what is not modelled (ISDB applications, BGP on the overlay, NAT-T, the receiving FortiGate's policy, and more).
+A dead member is removed from a rule and a rule with no member alive is skipped; with members alive but none in SLA, 7.x keeps the rule and orders them by cost (≈). The **Model scope** panel lists what is not modelled (ISDB applications, BGP on the overlay, NAT-T, the receiving FortiGate's policy, and more).
 
 ## End to end
 

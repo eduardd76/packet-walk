@@ -1,5 +1,5 @@
 "use strict";
-// Fortinet SD-WAN pack: sample network and validation. FortiGates (FortiOS 7.x) with one SD-WAN zone (virtual-wan-link),
+// Fortinet SD-WAN pack: sample network and validation. FortiGates (FortiOS 7.x) with SD-WAN zones underlay (WAN ports) and overlay (IPsec tunnels),
 // members on two transports, an IPsec overlay from each member to the hub (ADVPN), one performance SLA with measured
 // values per member, SD-WAN rules (services) in order, and firewall policies whose dstintf is the SD-WAN zone.
 const FortisdwanConfig = (() => {
@@ -7,11 +7,12 @@ const FortisdwanConfig = (() => {
   const {ipNumber,parsePrefix,inPrefix}=Core.net;
 
   const demo = {
-    version:1, name:"ACME-FortiSDWAN", zone:"virtual-wan-link",
+    version:1, name:"ACME-FortiSDWAN",
     sites:[{id:"br1",name:"Branch-1",role:"spoke"},{id:"br2",name:"Branch-2",role:"spoke"},{id:"hub1",name:"Hub-1",role:"hub"}],
     transports:[{id:"mpls",name:"MPLS",internet:false},{id:"inet",name:"Internet",internet:true}],
-    // SD-WAN members: the underlay interface, its overlay tunnel to the hub (spokes) or the dial-up tunnel (hub), the cost and
-    // the values DC-SLA measures on it (latency and jitter in ms, loss in %).
+    // Each entry is an underlay port (SD-WAN member in zone underlay) and its overlay tunnel over it (SD-WAN member in zone overlay):
+    // the underlay interface, its overlay tunnel to the hub (spokes) or the dial-up tunnel (hub), the cost and
+    // the values DC-SLA measures through the overlay (latency and jitter in ms, loss in %).
     members:[
       {id:"br1-p1",site:"br1",seq:1,interface:"port1",transport:"mpls",ip:"172.16.1.1",overlay:"H1_MPLS",cost:10,measured:{latency:20,jitter:2,loss:0}},
       {id:"br1-p2",site:"br1",seq:2,interface:"port2",transport:"inet",ip:"198.51.100.1",overlay:"H1_INET",cost:1,measured:{latency:45,jitter:6,loss:0.5}},
@@ -30,14 +31,15 @@ const FortisdwanConfig = (() => {
       {id:"crm1",name:"CRM",lan:"dc",ip:"10.100.1.10"},
       {id:"pbx1",name:"PBX",lan:"dc",ip:"10.100.1.20"},
       {id:"o365",name:"Office365",internet:true,ip:"52.96.1.10"}],
-    healthChecks:[{id:"dc-sla",name:"DC-SLA",server:"10.100.0.1",protocol:"ping",members:["port1","port2"],thresholds:{latency:150,jitter:30,loss:2}}],
+    healthChecks:[{id:"dc-sla",name:"DC-SLA",server:"10.100.0.1",protocol:"ping",members:["H1_MPLS","H1_INET"],thresholds:{latency:150,jitter:30,loss:2}}],
     // SD-WAN rules (config system sdwan / config service), checked in order. mode: manual | priority (best quality) |
     // sla (lowest cost) | load-balance (maximize bandwidth). dst: LAN IDs; dstAddr: prefixes (an address object or ISDB entry).
     rules:[
-      {id:1,name:"VoIP",dst:["dc"],protocol:"UDP",dstPort:5060,mode:"priority",healthCheck:"dc-sla",linkCostFactor:"latency",members:["port1","port2"]},
-      {id:2,name:"CRM",dst:["dc"],protocol:"TCP",dstPort:443,mode:"sla",healthCheck:"dc-sla",members:["port2","port1"]},
+      {id:1,name:"VoIP",dst:["dc"],protocol:"UDP",dstPort:5060,mode:"priority",healthCheck:"dc-sla",linkCostFactor:"latency",members:["H1_MPLS","H1_INET"]},
+      {id:2,name:"CRM",dst:["dc"],protocol:"TCP",dstPort:443,mode:"sla",healthCheck:"dc-sla",members:["H1_INET","H1_MPLS"]},
       {id:3,name:"Office365",dstAddr:["52.96.0.0/14"],protocol:"TCP",dstPort:443,mode:"manual",members:["port2"]}],
-    policies:[{id:1,name:"LAN-to-SDWAN",srcintf:"lan",dstintf:"virtual-wan-link",action:"accept"}]
+    policies:[{id:1,name:"LAN-to-Overlay",srcintf:"port5",dstintf:"overlay",action:"accept",nat:false},
+      {id:2,name:"LAN-to-Internet",srcintf:"port5",dstintf:"underlay",action:"accept",nat:true}]
   };
 
   function validate(cfg) {
@@ -46,7 +48,7 @@ const FortisdwanConfig = (() => {
     const num=(v,min,max)=>typeof v==="number"&&Number.isFinite(v)&&v>=min&&v<=max;
     const integer=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
     const unique=(values,label)=>check(new Set(values).size===values.length,"Duplicate "+label+".");
-    check(cfg&&cfg.version===1&&text(cfg.name)&&text(cfg.zone),"Use version 1, a name and the SD-WAN zone name.");
+    check(cfg&&cfg.version===1&&text(cfg.name),"Use version 1 and a name.");
     const groups={sites:[2,24],transports:[1,4],members:[2,96],lans:[1,64],endpoints:[2,100],healthChecks:[0,8],rules:[0,64],policies:[0,64]};
     const index={};
     for (const [key,[min,max]] of Object.entries(groups)) {
@@ -91,12 +93,13 @@ const FortisdwanConfig = (() => {
         check(inPrefix(parsePrefix(lan.prefix),ipNumber(ep.ip)),ep.name+": "+ep.ip+" must be inside "+lan.prefix+"."); }
     }
     unique(cfg.endpoints.map(({ip})=>ip),"host address");
-    const spokeIfs=new Set(cfg.members.filter((m)=>index.sites.get(m.site).role==="spoke").map((m)=>m.interface));
+    const spokeIfs=new Set(cfg.members.filter((m)=>index.sites.get(m.site).role==="spoke").flatMap((m)=>[m.interface,m.overlay]));
+    const overlays=new Set(cfg.members.map((m)=>m.overlay));
     for (const h of cfg.healthChecks) {
       const t=h.thresholds??{};
       check(ipNumber(h.server)!==null&&["ping","http","tcp-echo","udp-echo","dns","twamp"].includes(h.protocol),"Health check "+h.id+" needs a server (IPv4) and a protocol (ping, http, …).");
       check(num(t.latency,1,10000000)&&num(t.jitter,1,10000000)&&num(t.loss,0,100),"Health check "+h.id+": the SLA thresholds are latency and jitter (ms) and loss (%).");
-      check(Array.isArray(h.members)&&h.members.every((i)=>spokeIfs.has(i)),"Health check "+h.id+": every member is an SD-WAN interface.");
+      check(Array.isArray(h.members)&&h.members.every((i)=>overlays.has(i)),"Health check "+h.id+": every member is an overlay (the probes go through the tunnels).");
     }
     const modes=["manual","priority","sla","load-balance"];
     for (const r of cfg.rules) {
@@ -111,6 +114,7 @@ const FortisdwanConfig = (() => {
     for (const p of cfg.policies) {
       check(["accept","deny"].includes(p.action),"Policy "+p.id+": action is accept or deny.");
       check(text(p.srcintf)&&text(p.dstintf),"Policy "+p.id+" needs srcintf and dstintf.");
+      check(["overlay","underlay","any"].includes(p.dstintf),"Policy "+p.id+": dstintf is the SD-WAN zone overlay or underlay.");
       check(p.dstPort===undefined||integer(p.dstPort,1,65535),"Policy "+p.id+": dstPort is 1–65535.");
     }
     return index;

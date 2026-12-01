@@ -18,10 +18,10 @@ const FortisdwanLab = (() => {
   const modeName={manual:"Manual",priority:"Best quality",sla:"Lowest cost (SLA)","load-balance":"Maximize bandwidth (SLA)"};
   const factorKey={latency:"latency",jitter:"jitter","packet-loss":"loss"};
 
-  // A member's SLA view: the measured values (flow.slaFail = an interface pushed over the latency threshold for this trace).
-  function sla(cfg,hc,m,flow) {
+  // A member's SLA view: the measured values (flow.slaFail = a member name pushed over the latency threshold for this trace).
+  function sla(cfg,hc,m,flow,name) {
     const v={...m.measured};
-    const degraded=flow.slaFail===m.interface;
+    const degraded=flow.slaFail===name;
     if (degraded&&hc) v.latency=hc.thresholds.latency+70;
     const ok=!hc||v.latency<=hc.thresholds.latency&&v.jitter<=hc.thresholds.jitter&&v.loss<=hc.thresholds.loss;
     return {...v,ok,degraded};
@@ -33,13 +33,14 @@ const FortisdwanLab = (() => {
   };
 
   // Rule and member: returns {rule, mode, chosen, candidates:[{m, s, usable}], skipped:[rule], noSla}
-  function select(cfg,index,site,dstIp,protocol,dstPort,usable,flow) {
+  function select(cfg,index,site,dstIp,protocol,dstPort,usable,flow,internet) {
     const skipped=[], checked=[];
     for (const r of cfg.rules) {
       checked.push(r);
       if (!ruleMatches(cfg,r,dstIp,protocol,dstPort)) continue;
       const hc=index.healthChecks.get(r.healthCheck);
-      const cands=r.members.map((i)=>index.membersOf.get(site.id).find((m)=>m.interface===i)).filter(Boolean).map((m)=>({m,s:sla(cfg,hc,m,flow),usable:usable(m)}));
+      const cands=r.members.map((i)=>{const m=index.membersOf.get(site.id).find((x)=>x.interface===i||x.overlay===i);return m&&{m,name:i,zone:m.overlay===i?"overlay":"underlay"};}).filter(Boolean)
+        .map((c)=>({...c,s:sla(cfg,hc,c.m,flow,c.name),usable:usable(c.m,c.zone)}));
       const up=cands.filter((c)=>c.usable);
       if (!up.length) { skipped.push(r); continue; }
       let chosen, noSla=false, spread;
@@ -54,14 +55,15 @@ const FortisdwanLab = (() => {
       return {rule:r,hc,mode:r.mode,chosen,candidates:cands,skipped,checked,noSla,spread};
     }
     // Implicit rule: the routing table. Equal routes over every usable member (ECMP, source-ip-based by default).
-    const cands=index.membersOf.get(site.id).map((m)=>({m,s:{...m.measured,ok:true},usable:usable(m)}));
+    const zone=internet?"underlay":"overlay";
+    const cands=index.membersOf.get(site.id).map((m)=>({m,name:zone==="overlay"?m.overlay:m.interface,zone,s:{...m.measured,ok:true},usable:usable(m,zone)}));
     const up=cands.filter((c)=>c.usable);
     return {rule:null,mode:"implicit",chosen:up[0],candidates:cands,skipped,checked,spread:up};
   }
 
-  function decidePolicy(cfg,lan,flow) {
+  function decidePolicy(cfg,lan,flow,zone) {
     for (const p of cfg.policies) {
-      const src=[lan.interface,"lan","any"].includes(p.srcintf), dst=[cfg.zone,"any"].includes(p.dstintf);
+      const src=[lan.interface,"any"].includes(p.srcintf), dst=[zone,"any"].includes(p.dstintf);
       if (src&&dst&&(!p.protocol||p.protocol==="any"||p.protocol===flow.protocol)&&(p.dstPort===undefined||p.dstPort===flow.dstPort)) return p;
     }
     return null;
@@ -72,15 +74,17 @@ const FortisdwanLab = (() => {
     const ck=(cmd,why,approx=false,where=on)=>({on:where,cmd,why,approx});
     const pn=protoNo[c.protocol]??0;
     switch (s.id) {
-      case "ingress": return ck("diagnose debug flow filter addr "+c.dstIp+" ; diagnose debug flow trace start 10","\"received a packet (proto="+pn+", "+c.srcIp+":"+c.srcPort+"->"+c.dstIp+":"+c.dstPort+") from "+c.lan.interface+"\"",true);
-      case "rule": return c.sel.rule?ck("diagnose sys sdwan service4 "+c.sel.rule.id,"Service("+c.sel.rule.id+"): the members in their current order, the first is selected; the hit counter of "+c.sel.rule.name+" grows",true)
+      case "ingress": return ck("diagnose debug flow filter addr "+c.dstIp+" ; diagnose debug enable ; diagnose debug flow trace start 10","\"received a packet(proto="+pn+", "+c.srcIp+":"+c.srcPort+"->"+c.dstIp+":"+c.dstPort+") from "+c.lan.interface+".\"",true);
+      case "rule": return c.sel.rule?ck("diagnose sys sdwan service4 "+c.sel.rule.id,"(7.2+; 7.0: diagnose sys sdwan service "+c.sel.rule.id+") Service("+c.sel.rule.id+"): the members in their current order, the first is selected; the hit counter of "+c.sel.rule.name+" grows",true)
         :ck("diagnose sys sdwan service4","no rule lists "+c.dstIp+" for "+c.protocol+"/"+c.dstPort+", so the implicit rule (routing table) applies",true);
       case "member": return c.sel.hc?ck("diagnose sys sdwan health-check status "+c.sel.hc.name,"per member: state alive/dead, latency, jitter, packet-loss and sla_map (0x1 = in SLA)",true)
         :c.sel.mode==="implicit"?ck("get router info routing-table all","the route to "+c.dstIp+" with one next hop per member (ECMP)"):ck("diagnose sys sdwan member","the members, their seq-num, interface, gateway and cost");
       case "policy": return ck("diagnose firewall iprope lookup "+c.srcIp+" "+c.srcPort+" "+c.dstIp+" "+c.dstPort+" "+pn+" "+c.lan.interface,"\"matches policy id: "+(c.policy?.id??0)+"\"",true);
       case "nat": return ck("diagnose sys session list","the session shows hook=post dir=org act=snat "+c.srcIp+":"+c.srcPort+"->"+c.dstIp+":"+c.dstPort+"("+c.member.ip+":<port>)",true);
       case "encap": return ck("diagnose vpn tunnel list name "+c.tunnel,"the tunnel's SAs, with enc/dec packet counters going up");
-      case "transit": case "transit-2": return ck("diagnose vpn tunnel list name "+(s.id==="transit-2"?c.hubTunnel:c.tunnel),"the outer addresses of the tunnel are the member addresses",false,on);
+      case "transit": if (!c.overlay) return ck("diagnose sniffer packet "+c.member.interface+" 'host "+c.dstIp+"' 4","packets leave "+c.member.interface+" from "+c.member.ip+" to "+c.dstIp);
+      // falls through
+      case "transit-2": return ck("diagnose vpn tunnel list name "+(s.id==="transit-2"?c.hubTunnel:c.tunnel),"the outer addresses of the tunnel are the member addresses",false,on);
       case "hub": return ck("get router info routing-table all","on "+c.hub.name+": "+c.dstIp+" via "+c.hubTunnel+" (the spoke's overlay); with ADVPN the hub also sends a shortcut offer");
       case "decap": return ck("get router info routing-table all","the connected route "+(c.dstLan?.prefix??"")+" on "+(c.dstLan?.interface??""));
       case "deliver": return ck("diagnose sys session list","a session for "+c.srcIp+" → "+c.dstIp+":"+c.dstPort,true);
@@ -116,13 +120,14 @@ const FortisdwanLab = (() => {
     const shortcut=Boolean(flow.shortcut)&&toSpoke;
     const transportOf=(id)=>index.transports.get(id);
     // A member can carry this packet when it is alive and so is the far end of its tunnel (or, for the Internet, it is an Internet transport).
-    const usable=(m)=>{
+    const usable=(m,zone)=>{
       if (isDown(m)) return false;
-      if (dst.internet) return transportOf(m.transport).internet;
+      if (dst.internet) return zone==="underlay"&&transportOf(m.transport).internet;
+      if (zone!=="overlay") return false;
       const p=peerOn(shortcut?dstSite.id:hub.id,m.transport);
       return Boolean(p)&&!isDown(p);
     };
-    const sel=site.id===down||!dstSite&&!dst.internet||dstSite?.id===site.id?null:select(cfg,index,site,dst.ip,protocol,dstPort,usable,flow);
+    const sel=site.id===down||!dstSite&&!dst.internet||dstSite?.id===site.id?null:select(cfg,index,site,dst.ip,protocol,dstPort,usable,flow,dst.internet);
     const member=sel?.chosen?.m;
     const peer=member&&!dst.internet?peerOn(shortcut?dstSite.id:hub.id,member.transport):null;
     // Via the hub to another spoke: the hub's tunnel toward it (same transport first).
@@ -133,7 +138,7 @@ const FortisdwanLab = (() => {
       if (t) { hubOut=peerOn(hub.id,t); dstMember=peerOn(dstSite.id,t); }
     }
     if (shortcut&&member) dstMember=peer;
-    const policy=member?decidePolicy(cfg,lan,{protocol,dstPort}):null;
+    const policy=member?decidePolicy(cfg,lan,{protocol,dstPort},sel.chosen.zone):null;
 
     // ---- Nodes and links ----
     const focus=[site.id,hub.id,...(dstSite?[dstSite.id]:[])];
@@ -176,46 +181,47 @@ const FortisdwanLab = (() => {
     add(site.id,"rule","SD-WAN rule",r?"Match SD-WAN rule "+r.id+" ("+r.name+")":"No rule matches: implicit rule",
       (r?"SD-WAN rules (config service) are checked top-down, like policies: the first one whose destination, protocol and port match the packet wins. Rule "+r.id+" "+r.name+" matches "+
         (r.dst?.length?"destination "+r.dst.map((id)=>index.lans.get(id).prefix).join(", "):"destination "+(r.dstAddr??[]).join(", "))+(r.protocol?" "+r.protocol:"")+(r.dstPort?"/"+r.dstPort:"")+" and uses strategy "+modeName[r.mode]+"."
-        :"No rule lists this destination, protocol and port, so the implicit rule (sd-wan rule 0) applies: the FortiGate follows its routing table, with equal-cost routes over the SD-WAN members.")+
+        :"No rule lists this destination, protocol and port, so the implicit rule (shown as sd-wan in the GUI) applies: the FortiGate follows its routing table, with equal-cost routes over the SD-WAN members.")+
       (sel.skipped.length?" Rule "+sel.skipped.map((x)=>x.id).join(", ")+" matched too, but none of its members is alive, so FortiOS skips it and keeps looking.":""),ruleFacts);
 
     const hc=sel.hc;
-    const desc=(c)=>!c.usable?(isDown(c.m)?"dead (health check down)":"no tunnel to the far end"):
+    const desc=(c)=>!c.usable?(isDown(c.m)?(c.zone==="overlay"?"dead ("+c.m.interface+" down, health check fails)":"down"):"no tunnel to the far end"):
       "latency "+c.s.latency+" ms · jitter "+c.s.jitter+" ms · loss "+c.s.loss+" % · cost "+c.m.cost+(hc?(c.s.ok?" · in SLA":" · out of SLA")+(c.s.degraded?" (degraded for this trace)":""):"");
     const strategy=sel.mode==="implicit"?"Implicit rule: routing table (ECMP, source-ip-based)":sel.mode==="priority"?"Best quality ("+r.linkCostFactor+")":modeName[sel.mode];
     if (!member) return stop(site.id,"No SD-WAN member can reach "+dst.ip,"Every member that could carry this packet is dead or has no tunnel to the far end, so the routes through them are gone and no SD-WAN route is left.",
-      [["Strategy",strategy],...sel.candidates.map((c)=>[c.m.interface,desc(c)])]);
+      [["Strategy",strategy],...sel.candidates.map((c)=>[c.name,desc(c)])]);
     const how={manual:"Manual: the first member listed in the rule that is alive.",
-      priority:"Best quality: the alive member with the lowest "+r?.linkCostFactor+" measured by "+hc?.name+".",
-      sla:sel.noSla?"Lowest cost (SLA): no alive member meets "+hc?.name+", so FortiOS keeps the rule and uses the alive members by cost.":"Lowest cost (SLA): among the members that meet "+hc?.name+", the one with the lowest cost (then the order listed).",
+      priority:"Best quality: the alive member with the lowest "+r?.linkCostFactor+" measured by "+hc?.name+"; it switches only when another member is better by more than link-cost-threshold (default 10 %).",
+      sla:sel.noSla?"Lowest cost (SLA): no alive member meets "+hc?.name+"; 7.x keeps the rule and orders the out-of-SLA members by cost (≈, verify on your release).":"Lowest cost (SLA): among the members that meet "+hc?.name+", the one with the lowest cost (equal cost: the rule's set tie-break {zone|cfg-order|fib-best-match|input-device}).",
       "load-balance":"Maximize bandwidth (SLA): sessions are spread over every member in SLA; the twin shows the first.",
-      implicit:"The routing table has one route per member (same distance and priority), so sessions are spread by source IP; the twin shows the first member by seq-num."}[sel.mode];
-    add(site.id,"member","Member",(member.interface)+" ("+transportOf(member.transport).name+") is chosen",how+(hc?" "+hc.name+" probes "+hc.server+" ("+hc.protocol+") with thresholds latency "+hc.thresholds.latency+" ms, jitter "+hc.thresholds.jitter+" ms, loss "+hc.thresholds.loss+" %.":""),
-      [["Strategy",strategy],...sel.candidates.map((c)=>[c.m.interface,desc(c)]),["Chosen",member.interface+" · "+(dst.internet?"underlay":tunnelName)]]);
+      implicit:"The routing table has one route per member (same distance and priority), so sessions are spread by source IP; the twin shows the first member by seq-num (the order is not guaranteed; inside a rule, set tie-break {zone|cfg-order|fib-best-match|input-device} decides between equals)."}[sel.mode];
+    const over=(c)=>c.zone==="overlay"?c.name+" (over "+c.m.interface+", "+transportOf(c.m.transport).name+")":c.name+" (underlay, "+transportOf(c.m.transport).name+")";
+    add(site.id,"member","Member",over(sel.chosen)+" is chosen",how+(hc?" "+hc.name+" probes "+hc.server+" ("+hc.protocol+") with thresholds latency "+hc.thresholds.latency+" ms, jitter "+hc.thresholds.jitter+" ms, loss "+hc.thresholds.loss+" %.":""),
+      [["Strategy",strategy],...sel.candidates.map((c)=>[c.name,desc(c)]),["Chosen",over(sel.chosen)]]);
 
     const accept=policy?.action==="accept";
     add(site.id,"policy","Policy",policy?"Firewall policy "+policy.id+" "+(accept?"accepts":"denies"):"Implicit deny",
-      "With the egress interface known (a member of "+cfg.zone+"), the FortiGate looks up the firewall policy from "+lan.interface+" to the SD-WAN zone, top-down, first match. "+
+      "With the egress member known ("+sel.chosen.name+", in SD-WAN zone "+sel.chosen.zone+"), the FortiGate looks up the firewall policy from "+lan.interface+" to that zone, top-down, first match. "+
       (policy?"Policy "+policy.id+" ("+policy.name+") matches: "+policy.action+".":"No policy matches, so the implicit deny (policy 0) drops it."),
-      [["Policy",policy?policy.id+" "+policy.name:"0 implicit deny"],["srcintf → dstintf",lan.interface+" → "+cfg.zone],["Action",policy?.action??"deny"]],accept?undefined:{drop:true});
+      [["Policy",policy?policy.id+" "+policy.name:"0 implicit deny"],["srcintf → dstintf",lan.interface+" → "+sel.chosen.zone],["Action",policy?.action??"deny"]],accept?undefined:{drop:true});
     if (!accept) { outcome="deny"; return result(); }
 
     const t=member.transport;
     if (dst.internet) {
-      add(site.id,"nat","SNAT","Source NAT to "+member.interface,"Direct Internet breakout: the packet leaves through "+member.interface+" without a tunnel, and the policy's NAT rewrites the source to the interface address "+member.ip+" (port translation as needed).",
-        [["Source",src.ip+" → "+member.ip],["Egress",member.interface]]);
+      add(site.id,"nat","SNAT","Source NAT to "+member.interface,"Direct Internet breakout: the packet leaves through "+member.interface+" without a tunnel, and policy "+policy.id+" ("+policy.name+", nat enable) rewrites the source to the interface address "+member.ip+" (port translation as needed).",
+        [["Source",src.ip+" → "+member.ip],["Egress",member.interface],["Policy",policy.id+" "+policy.name]]);
       add(t,"transit","Internet","Across "+transportOf(t).name,"The packet crosses the "+transportOf(t).name+" underlay in clear (the application's own TLS protects it).",[["Transport",transportOf(t).name]]);
       add(t,"deliver","Deliver","Delivered to "+dst.name,dst.name+" ("+dst.ip+") receives the packet from "+member.ip+". The reply comes back to the same address and matches the session.",[["Destination",dst.ip]]);
       return result();
     }
     add(site.id,"encap","IPsec",(shortcut?"Encrypt into shortcut ":"Encrypt into ")+tunnelName,
-      (shortcut?"An ADVPN shortcut is up: after the first packets went through the hub, the hub sent a shortcut offer, "+site.name+" a shortcut query, and the two spokes built "+tunnelName+" straight between "+member.ip+" and "+peer.ip+". Its route to "+dstLan.prefix+" wins over the hub's. "
+      (shortcut?"An ADVPN shortcut is up: after the first packets went through the hub, the hub sent a shortcut offer, "+site.name+" a shortcut query, and the two spokes built "+tunnelName+" straight between "+member.ip+" and "+peer.ip+". The BGP route to "+dstLan.prefix+" keeps "+dstSite.name+"'s overlay address as next hop (the hub reflects it unchanged); with the shortcut up, that next hop resolves through "+tunnelName+" instead of the hub. "
         :"The route for "+dst.ip+" points into the overlay "+tunnelName+", an IPsec tunnel from "+member.interface+" ("+member.ip+") to "+hub.name+" ("+peer.ip+"). ")+"ESP encrypts the original packet; the outer header carries the member addresses.",
       [["Tunnel",tunnelName],["Outer",member.ip+" → "+peer.ip]]);
     add(t,"transit",transportOf(t).name,"Across "+transportOf(t).name,"The ESP packet crosses the "+transportOf(t).name+" underlay between "+member.ip+" and "+peer.ip+". NAT traversal (UDP 4500) is not modelled.",[["Transport",transportOf(t).name]]);
     if (toSpoke&&!shortcut) {
       if (!hubOut) return stop(hub.id,"No tunnel from "+hub.name+" to "+dstSite.name,"The hub has no tunnel to "+dstSite.name+" that is alive.",[["Destination",dstLan.prefix]]);
-      add(hub.id,"hub","Hub route",hub.name+" routes to "+dstSite.name,hub.name+" decrypts, looks up "+dst.ip+" (learned from "+dstSite.name+" over the overlay) and encrypts it again into "+hubTunnel+" toward "+dstMember.ip+
+      add(hub.id,"hub","Hub route",hub.name+" routes to "+dstSite.name,hub.name+" decrypts, looks up "+dst.ip+" (learned by BGP from "+dstSite.name+" over the overlay) and encrypts it again into "+hubTunnel+" toward "+dstMember.ip+
         ". Because both spokes are on the same ADVPN, the hub also sends "+site.name+" a shortcut offer: the next packets can go straight (try the shortcut option).",
         [["Route",dstLan.prefix+" via "+hubTunnel],["Outer",hubOut.ip+" → "+dstMember.ip],["ADVPN","shortcut offer sent"]]);
       add(hubOut.transport,"transit-2",transportOf(hubOut.transport).name,"Across "+transportOf(hubOut.transport).name+" to "+dstSite.name,"The hub's ESP packet crosses the underlay to "+dstSite.name+".",[["Transport",transportOf(hubOut.transport).name]],{via:hubOut.transport});
