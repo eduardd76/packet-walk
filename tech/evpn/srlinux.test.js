@@ -202,6 +202,48 @@ test("irOnly is inert without the term", () => {
   assert.equal(fact(step(nx, "encap"), "Outer destination"), "239.1.1.20");
 });
 
+// ---- Leak test: no NX-OS, EOS, Junos, AOS-CX or generic Cisco word in SR Linux text ----
+const FORBIDDEN_SRL = [/\bnve\d?\b/i, /vPC/, /\bVIP\b/, /\bPIP\b/, /NX-OS/, /anycast-gateway/, /fabric forwarding/, /l2route/, /suppression-cache/, /CFSoE/, /advertise-pip/, /show nve/, /show bgp l2vpn/, /vn-segment/,
+  /Vxlan1/, /MLAG/, /ip address virtual/, /virtual-router(?!-id)/, /Ethernet\d/, /Port-Channel/, /show vxlan/, /\bEOS\b/, /Arista/,
+  /lo0\.0/, /\birb\.\d/, /xe-0\//, /\bae\d/, /show ethernet-switching/, /show route table/, /show evpn/, /vtep\.327/, /esi\.17/, /Junos/,
+  /interface vxlan 1/, /active-gateway/, /\bVSX\b/, /\bISL\b/, /\b1\/1\/\d/, /show interface vxlan/, /show mac-address-table/, /AOS-CX/, /Aruba/, /loopback0/i,
+  /\bVlan\d/, /\bEth\d/, /\bPo\d/, /\bSVI\b/, /show ip route/, /show ip arp/, /show mac address-table/, /show interfaces/, /port-channel/i, /peer-link/i, /Loopback\d/];
+const DOTTED = /\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b/i;
+const leaks = (t) => [...FORBIDDEN_SRL, DOTTED].filter((re) => re.test(t)).map(String);
+const texts = (r) => [r.stopText, r.deliverText, r.host, ...Object.values(r.nodes).flatMap((n) => [n.label, n.port]),
+  ...r.links.map((l) => l[2]?.label), ...r.steps.flatMap((s) => [s.label, s.title, s.detail, s.check?.cmd, s.check?.why, ...s.facts.flat().map(String)])].filter(Boolean);
+test("no SR Linux run says another vendor's word (demo and a lab without the pair)", () => {
+  const noPair = clone(demo);
+  delete noPair.vpcPairs;
+  for (const ep of noPair.endpoints) delete ep.vpc;
+  let n = 0;
+  for (const cfg of [demo, noPair, lab3]) for (const [id, p] of presets.filter(([, p]) => kit.available(p, cfg))) {
+    for (const t of texts(run(p, "srl", cfg))) assert.deepEqual(leaks(t), [], id + ": " + t);
+    n++;
+  }
+  for (const x of [{}, {unavailableSpine: "es-link:leaf1"}, {unavailableSpine: "leaf2"}])
+    for (const t of texts(M.trace(lab3, C.validate(lab3), {source: "app3", destination: "web6", protocol: "TCP", dstPort: 8080, ...x, dialect: "srl"}))) assert.deepEqual(leaks(t), [], t);
+  for (const t of texts(M.trace(demo, index, {source: "web1", destination: "web2", protocol: "TCP", dstPort: 443, unavailableSpine: "leaf2", dialect: "srl"}))) assert.deepEqual(leaks(t), [], t);
+  assert.ok(n >= 60);
+});
+test("SR Linux use-case texts, labels, notes and verify commands never use another vendor's word (except the Call-1 reason and the vPC card title)", () => {
+  const t = PacketWalk.tech("evpn", "srl"), ui = t.ui, uc = t.useCases;
+  const list = [ui.tagline, ui.mapperIntro, ui.failable.label, ...ui.notes,
+    ...ui.endpoints(demo, index).map(([, l]) => l), ...ui.failable.choices(demo).map(([, l]) => l),
+    ...ui.topology.leafFields.map((f) => f.label), ...ui.topology.importers.flatMap((i) => [i.label, i.help, i.placeholder]),
+    ...Object.values(uc.typeLabels), ...Object.values(uc.schema).flat().map((f) => f.label),
+    ...uc.packs.flatMap((u) => [...(u.id === "vpc" ? [] : [u.title]), u.summary, u.group, ...u.verify.map((v) => uc.resolve(v, demo)), ...u.presets.map((p) => p.label)])];
+  // The lab file's own names may be named where the text says how they are mapped (Eth1/5 → ethernet-1/5, Po20 is shown as lag20).
+  const labNames = (x) => x.replace(/\b(?:Eth1\/\d+|Po\d+)(?= →| or Po| is shown| and Po|; shown)|(?<=or |and )Po\d+(?=;| \(shown)/g, "");
+  for (const x of list) assert.deepEqual(leaks(labNames(x)), [], x);
+  assert.deepEqual(leaks(labNames(ui.editorIntro.replace(/vpcPairs|vpc: true/g, ""))), [], ui.editorIntro);
+  const lines = uc.packs.flatMap((u) => u.verify.map((v) => uc.resolve(v, demo)));
+  for (const l of lines) assert.doesNotMatch(l, /\bEth\d|\bPo\d|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}/, l);
+  assert.ok(lines.some((l) => /ethernet-1\//.test(l)));
+  assert.ok(lines.some((l) => /lag20/.test(l)));
+  assert.ok(lines.some((l) => /20:20:00:00:00:aa/.test(l)));
+});
+
 // ---- Importer: show tunnel vxlan-tunnel all ----
 const base = (({vpcPairs, ...rest}) => ({...rest, leaves: rest.leaves.slice(0, 2), links: rest.links.filter(([l]) => l === "leaf1" || l === "leaf2"),
   endpoints: rest.endpoints.filter((e) => e.leaf === "leaf1" || e.leaf === "leaf2")}))(demo);
