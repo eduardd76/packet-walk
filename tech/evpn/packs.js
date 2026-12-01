@@ -132,7 +132,55 @@ const EvpnPacks = (() => {
     return [...Object.entries(ids).flatMap(([type,set])=>[...set].map((id)=>({type,id}))),...cfg.leaves.map(({id})=>({type:"leaves",id}))];
   }
 
-  return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,outsideAddress,entitiesFor});
+  // ---- Arista EOS: the same use cases and presets, with EOS words and verify commands ----
+  const eosSchemaLabels={endpoints:{port:"Interface (Po10 for an MLAG port-channel)",vpc:"Dual-attached (MLAG)"},
+    leaves:{vtep:"VTEP address (Vxlan1 source)"},
+    vpcPairs:{domain:"MLAG domain",vip:"Shared VTEP (Loopback1, the same on both peers)"}};
+  const eos={
+    bridging:{verify:["show vxlan vtep  (both leaves: the other VTEP is listed)",
+      "show vxlan address-table vlan {vnis.v10.vlan}  ({leaves.leaf1.name}: {endpoints.web2.mac}, type EVPN, VTEP {leaves.leaf2.vtep})",
+      "show bgp evpn route-type mac-ip {endpoints.web2.mac}  ({leaves.leaf1.name}: the Type-2 route, next hop {leaves.leaf2.vtep})",
+      "show vxlan vni  (either leaf: VNI {vnis.v10.vni} on VLAN {vnis.v10.vlan}, interface Vxlan1)"]},
+    routing:{verify:["show ip route vrf {vrfs.t1.name} {endpoints.app1.ip}  ({leaves.leaf1.name}: B E /32 via VTEP {leaves.leaf2.vtep} VNI {vrfs.t1.l3vni} router-mac {leaves.leaf2.rmac})",
+      "show bgp evpn route-type mac-ip {endpoints.app1.ip}  ({leaves.leaf1.name}: Type-2 MAC/IP route, Router MAC {leaves.leaf2.rmac})",
+      "show vxlan vni  (both leaves: VNI {vrfs.t1.l3vni} mapped to VRF {vrfs.t1.name})",
+      "show ip virtual-router  (every leaf: the virtual gateway address on each SVI)",
+      "show running-config | include ip virtual-router mac-address  (every leaf: {anycastGatewayMac})"]},
+    arp:{verify:["show bgp evpn route-type mac-ip {endpoints.web2.ip}  ({leaves.leaf1.name}: the MAC/IP binding the leaf answers ARP from)",
+      "show vxlan flood vtep vlan {vnis.v10.vlan}  (either leaf: the flood list for VNI {vnis.v10.vni}, from Type-3 routes)",
+      "show bgp evpn route-type imet  (either leaf: one Type-3 route per VTEP for ingress-replication VNIs such as {vnis.v10.vni}; none for multicast VNIs)",
+      "show ip mroute {vnis.v20.replication}  (spine: the leaves that joined the group)"]},
+    silent:{verify:["show ip route vrf {vrfs.t1.name} {endpoints.app1.ip}  ({leaves.leaf1.name}: only the subnet route until the host is learned)",
+      "show bgp evpn route-type mac-ip {endpoints.app1.ip}  ({leaves.leaf1.name}: no route, then the Type-2 route)",
+      "show arp vrf {vrfs.t1.name} {endpoints.app1.ip}  ({leaves.leaf2.name}: the host appears once it answers)",
+      "show mac address-table vlan {vnis.v10.vlan}  (both leaves: no entry for the silent MAC)"]},
+    border:{verify:["show ip bgp summary vrf {vrfs.t1.name}  ({leaves.leaf2.name}: {externals.wan.peer} Estab)",
+      "show bgp evpn route-type ip-prefix ipv4  ({leaves.leaf1.name}: the prefixes from {externals.wan.name}, next hop {leaves.leaf2.vtep}, Router MAC {leaves.leaf2.rmac})",
+      "show ip route vrf {vrfs.t1.name} 0.0.0.0/0  ({leaves.leaf1.name}: B E via VTEP {leaves.leaf2.vtep} VNI {vrfs.t1.l3vni})",
+      "show ip route vrf {vrfs.t1.name} 0.0.0.0/0  ({leaves.leaf2.name}: via {externals.wan.peer}, the eBGP route)"]},
+    vpc:{title:"MLAG with a shared VTEP",
+      summary:"Two leaves form an MLAG pair that shares one VTEP address on Loopback1. Remote leaves see one next hop for every host behind the pair; traffic to the shared VTEP lands on either peer, crosses the peer-link to reach a single-attached host, and still arrives when one peer is down.",
+      labels:{"vpc-orphan":"To a single-attached host (peer-link)","vpc-down":"One peer down","vpc-route":"Routed to the MLAG host"},
+      verify:["show mlag  ({leaves.leaf3.name}, {leaves.leaf4.name}: domain {vpcPairs.vpc34.domain}, state active, peer-link {vpcPairs.vpc34.peerLink} up)",
+        "show interfaces vxlan 1  ({leaves.leaf3.name}: source interface Loopback1, {vpcPairs.vpc34.vip}, the same on {leaves.leaf4.name})",
+        "show vxlan vtep  ({leaves.leaf1.name}: {vpcPairs.vpc34.vip} for the pair, not {leaves.leaf3.vtep} or {leaves.leaf4.vtep})",
+        "show bgp evpn route-type mac-ip {endpoints.web4.ip}  ({leaves.leaf1.name}: two paths, one from each peer, both with next hop {vpcPairs.vpc34.vip})",
+        "show ip route vrf {vrfs.t1.name} {endpoints.web4.ip}  ({leaves.leaf2.name}: B E /32 via VTEP {vpcPairs.vpc34.vip} VNI {vrfs.t1.l3vni})",
+        "show mlag interfaces  ({leaves.leaf3.name}: {endpoints.web4.port} active-full)",
+        "show interfaces {endpoints.web5.port} status  ({leaves.leaf4.name}: a single-attached port, not an MLAG interface)"]},
+  };
+  const kit=(d)=>{
+    if (d!=="eos") return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,outsideAddress,entitiesFor});
+    const eosSchema=Object.fromEntries(Object.entries(schema).map(([type,fields])=>[type,fields.map((f)=>({...f,label:eosSchemaLabels[type]?.[f.key]??f.label}))]));
+    const eosPacks=packs.map((u)=>{
+      const o=eos[u.id]??{};
+      return {...u,title:o.title??u.title,summary:o.summary??u.summary,verify:o.verify??u.verify,
+        presets:u.presets.map((p)=>({...p,label:o.labels?.[p.id]??p.label}))};
+    });
+    return Core.useCaseKit({schema:eosSchema,typeLabels:{...typeLabels,vpcPairs:"MLAG pair"},packs:eosPacks,available,resolveFlow,outsideAddress,entitiesFor});
+  };
+  const kits={nxos:kit("nxos"),eos:kit("eos")};
+  return {...kits.nxos,forDialect:(d)=>kits[d]??kits.nxos};
 })();
 
 if (typeof module!=="undefined") module.exports=EvpnPacks;

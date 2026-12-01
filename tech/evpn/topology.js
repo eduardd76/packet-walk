@@ -1,6 +1,6 @@
 "use strict";
 // VXLAN EVPN switch editor hooks: the leaf fields, smart defaults for new switches, and the
-// "show nve peers" import. Pure functions, wired into the core's Switches dialog through ui.topology.
+// "show nve peers" (NX-OS) and "show vxlan vtep" (Arista EOS) imports. Pure functions, wired into the core's Switches dialog through ui.topology.
 const EvpnTopology = (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const {next}=Core.topology, net=Core.net;
@@ -37,6 +37,25 @@ const EvpnTopology = (() => {
       peers.set(m[1],{ip:m[1],state:m[2],rmac:mac??peers.get(m[1])?.rmac});
     }
     if (!peers.size) throw new Error("No peers found. Paste lines like \"nve1  10.0.0.2  Up  CP  01:15:09 5254.0002.0002\" from show nve peers.");
+    return addPeers(peers,cfg,["A switch does not list itself as a peer: add the leaf you ran the command on if it is missing. Spines are not in this output, so they stay as they are."]);
+  }
+
+  // text: EOS "show vxlan vtep" output. It lists remote VTEP addresses only (no router MAC and no state), so
+  // new leaves get the next router MAC in the lab's pattern.
+  function parseVxlanVtep(text,cfg) {
+    if (typeof text!=="string"||!text.trim()) throw new Error("Paste the output of show vxlan vtep first.");
+    if (text.length>524288) throw new Error("Paste under 512 KB of switch output.");
+    const peers=new Map();
+    for (const line of text.split(/\r?\n/)) {
+      const m=/^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+(unicast|flood)\b/i.exec(line);
+      if (m&&net.ipNumber(m[1])!==null) peers.set(m[1],{ip:m[1],state:"up"});
+    }
+    if (!peers.size) throw new Error("No VTEPs found. Paste lines like \"10.0.0.2        unicast, flood\" from show vxlan vtep.");
+    return addPeers(peers,cfg,["A switch does not list itself: add the leaf you ran the command on if it is missing. Spines are not in this output, so they stay as they are.",
+      "show vxlan vtep has no router MACs: new leaves get the next one in the lab’s pattern. Take the real one from show bgp evpn route-type mac-ip detail (Router MAC) and edit it."]);
+  }
+
+  function addPeers(peers,cfg,extraNotes) {
     const leaves=cfg.leaves.map((l)=>({...l}));
     let added=0, updated=0;
     for (const peer of peers.values()) {
@@ -50,12 +69,11 @@ const EvpnTopology = (() => {
     const links=[...cfg.links.map(([a,b])=>[a,b]),...leaves.slice(cfg.leaves.length).flatMap(({id})=>cfg.spines.map((s)=>[id,s.id]))];
     const down=[...peers.values()].filter((p)=>!/^up$/i.test(p.state)).length;
     const notes=["Read "+peers.size+(peers.size===1?" peer":" peers")+": "+added+" new "+(added===1?"leaf":"leaves")+" (linked to every spine)"+
-      (updated?", "+updated+" router "+(updated===1?"MAC":"MACs")+" updated":"")+(down?"; "+down+" not Up":"")+".",
-      "A switch does not list itself as a peer: add the leaf you ran the command on if it is missing. Spines are not in this output, so they stay as they are."];
+      (updated?", "+updated+" router "+(updated===1?"MAC":"MACs")+" updated":"")+(down?"; "+down+" not Up":"")+".",...extraNotes];
     return {leaves,spines:cfg.spines.map((s)=>({...s})),links,notes};
   }
 
-  return {limits,nextRmac,newLeaf,newSpine,parseNvePeers};
+  return {limits,nextRmac,newLeaf,newSpine,parseNvePeers,parseVxlanVtep};
 })();
 
 if (typeof module!=="undefined") module.exports=EvpnTopology;

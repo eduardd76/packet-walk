@@ -44,3 +44,18 @@ test("show nve peers explains bad input", () => {
   const many = Array.from({length: 23}, (_, i) => "nve1  10.0.1." + (i + 1) + "  Up  CP  01:00:00 n/a").join("\n");
   assert.throws(() => Topo.parseNvePeers(many, base), /25 leaves; Packet Walk draws up to 24/);
 });
+
+const eosOutput = "Remote VTEPS for Vxlan1:\n\nVTEP            Tunnel Type(s)\n--------------- --------------\n10.0.0.2        unicast, flood\n10.0.0.9        unicast, flood\n\nTotal number of remote VTEPS:  2\n";
+test("EOS show vxlan vtep adds unknown VTEPs as leaves linked to every spine", () => {
+  const r = Topo.parseVxlanVtep(eosOutput, base);
+  const added = r.leaves.slice(base.leaves.length);
+  assert.deepEqual(added.map((l) => l.vtep), ["10.0.0.9"]);
+  assert.ok(added[0].rmac, "a new leaf gets a router MAC (the output has none)");
+  assert.ok(r.links.some(([a]) => a === added[0].id));
+  assert.match(r.notes.join(" "), /router MAC/i);
+});
+test("EOS show vxlan vtep explains bad input, including NX-OS output", () => {
+  assert.throws(() => Topo.parseVxlanVtep("", base), /show vxlan vtep/);
+  assert.throws(() => Topo.parseVxlanVtep("nve1      10.0.0.3         Up    CP        01:15:09 5254.0003.0003", base), /No VTEPs found/);
+  assert.throws(() => Topo.parseVxlanVtep("garbage\nmore", base), /No VTEPs found/);
+});

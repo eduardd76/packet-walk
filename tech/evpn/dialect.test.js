@@ -60,3 +60,29 @@ for (const [name, cfg] of [["demo", C.demo], ["no MLAG pairs", (() => { try { C.
     }
   });
 }
+
+// The pack's own texts (use cases, notes, labels) in each vendor variant.
+const PacketWalk = require("../../core/registry.js");
+require("./pack.js");
+test("the EVPN pack offers Cisco NX-OS and Arista EOS, NX-OS first", () => {
+  assert.deepEqual(PacketWalk.dialects("evpn").map(([d]) => d), ["nxos", "eos"]);
+  assert.equal(PacketWalk.tech("evpn").dialect, "nxos");
+  assert.equal(PacketWalk.tech("evpn", "eos").trace(C.demo, C.validate(C.demo), {source:"web1", destination:"web2"}).dialect, "eos");
+});
+test("EOS use cases, labels and notes never use an NX-OS word", () => {
+  const eos = PacketWalk.tech("evpn", "eos"), ui = eos.ui, index = C.validate(C.demo);
+  const texts = [ui.tagline, ui.mapperIntro, ui.failable.label, ...ui.notes,
+    ...ui.endpoints(C.demo, index).map(([, l]) => l), ...ui.failable.choices(C.demo).map(([, l]) => l),
+    ...ui.topology.leafFields.map((f) => f.label), ...ui.topology.importers.flatMap((i) => [i.label, i.help, i.placeholder]),
+    ...Object.values(eos.useCases.typeLabels), ...Object.values(eos.useCases.schema).flat().map((f) => f.label),
+    ...eos.useCases.packs.flatMap((u) => [u.title, u.summary, u.group, ...u.verify, ...u.presets.map((p) => p.label)])];
+  for (const t of texts) assert.deepEqual(leaks(t), [], t);
+  // The editor intro names JSON keys (vpcPairs, vpc: true); only its prose is checked.
+  assert.deepEqual(leaks(ui.editorIntro.replace(/vpcPairs|vpc: true/g, "")), [], ui.editorIntro);
+});
+test("NX-OS and EOS variants share the same use cases, presets and storage", () => {
+  const nx = PacketWalk.tech("evpn", "nxos"), eos = PacketWalk.tech("evpn", "eos");
+  assert.equal(nx.id, eos.id);
+  assert.deepEqual(eos.useCases.packs.map((u) => u.id + ":" + u.presets.map((p) => p.id)), nx.useCases.packs.map((u) => u.id + ":" + u.presets.map((p) => p.id)));
+  assert.equal(nx.sample, eos.sample);
+});
