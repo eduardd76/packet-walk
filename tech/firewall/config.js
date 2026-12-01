@@ -86,6 +86,42 @@ const FirewallConfig = (() => {
       centralSnat:[{id:1,srcintf:["port1"],dstintf:["port3"],origAddr:["LAN-NET"],dstAddr:["all"]}],
       // What the "Policy on the real server address" option (and the central NAT public-address preset) change in a policy.
       mistakes:{realIp:{policy:2,dstaddr:["WEB1-REAL"]},publicIp:{policy:2,dstaddr:["WEB1-PUBLIC"]}}
+    },
+    // The same network on a Juniper SRX in flow mode (the SRX dialect; the other vendors ignore it). interfaces maps each
+    // interface ID above to its logical interface; zones, NAT contexts (from/to interface or zone) and proxy-ARP entries name
+    // the interface IDs. NAT rules match prefixes; policies name address-book entries (or any) and applications.
+    srx:{
+      name:"SRX-1", platform:"SRX · Junos 23.x",
+      interfaces:{inside:"ge-0/0/1.0",dmz:"ge-0/0/2.0",outside:"ge-0/0/0.0"},
+      zones:[
+        {id:"trust",interfaces:["inside"],hostInbound:{services:["ping","ssh"]}},
+        {id:"dmz",interfaces:["dmz"],hostInbound:{services:["ping"]}},
+        {id:"untrust",interfaces:["outside"],screen:"untrust-screen",hostInbound:{services:["ping"]}}],
+      screens:[{id:"untrust-screen",ipSpoofing:true}],
+      // set security address-book global address <id> <value>
+      addresses:[{id:"TRUST-NET",value:"10.1.1.0/24"},{id:"WEB1",value:"172.16.1.10/32"},{id:"WEB1-PUBLIC",value:"203.0.113.10/32"},{id:"VPN-NET",value:"192.168.50.0/24"}],
+      nat:{
+        // Static NAT, both ways; inactive in the sample (deactivate security nat static) unless staticEnabled.
+        static:[{id:"web1-static",from:{zone:"untrust"},rules:[{id:"web1",match:{destination:"203.0.113.10/32"},then:{prefix:"172.16.1.10/32"}}]}],
+        destination:[{id:"from-untrust",from:{zone:"untrust"},rules:[{id:"web1-dnat",match:{destination:"203.0.113.10/32"},then:{pool:"web1-pool"}}]}],
+        // then: "interface" (the egress interface address, with port translation), "off" (source-nat off) or {pool}.
+        source:[
+          {id:"trust-to-untrust",from:{zone:"trust"},to:{zone:"untrust"},rules:[
+            {id:"vpn-no-nat",match:{source:"10.1.1.0/24",destination:"192.168.50.0/24"},then:"off"},
+            {id:"trust-out",match:{source:"0.0.0.0/0"},then:"interface"}]},
+          {id:"dmz-to-untrust",from:{zone:"dmz"},to:{zone:"untrust"},rules:[{id:"dmz-out",match:{source:"0.0.0.0/0"},then:"interface"}]}],
+        pools:[{id:"web1-pool",address:"172.16.1.10/32"}],
+        proxyArp:[{interface:"outside",address:"203.0.113.10/32"}]},
+      // Zone-pair policies (in order per from-zone/to-zone), then global policies, then the default policy.
+      policies:[
+        {from:"trust",to:"untrust",name:"trust-to-internet",source:["TRUST-NET"],destination:["any"],application:["junos-http","junos-https"],then:"permit"},
+        {from:"untrust",to:"dmz",name:"inbound-web1",source:["any"],destination:["WEB1"],application:["junos-https"],then:"permit"},
+        {from:"dmz",to:"untrust",name:"web1-out",source:["WEB1"],destination:["any"],application:["junos-http","junos-https"],then:"permit"}],
+      global:[{name:"admin-ssh-to-dmz",fromZone:"trust",toZone:"dmz",source:["TRUST-NET"],destination:["WEB1"],application:["junos-ssh"],then:"permit"}],
+      defaultPolicy:"deny-all",
+      staticEnabled:false,
+      // What the "Policy on the public address" and "Proxy-ARP removed" options change.
+      mistakes:{publicIp:{policy:"inbound-web1",destination:["WEB1-PUBLIC"]},noProxyArp:true}
     }
   };
 
