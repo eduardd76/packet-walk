@@ -52,6 +52,7 @@ for (const {tech, vendor, name} of variants.filter((v) => !DOTTED_VENDORS.has(v.
     const index = tech.validate(tech.sample);
     const leaks = [];
     for (const useCase of tech.useCases.packs) for (const preset of useCase.presets) {
+      if (tech.useCases.unavailableReason?.(preset, tech.sample)) continue; // never walked in this dialect
       const run = tech.trace(tech.sample, index, tech.useCases.resolveFlow(preset, tech.sample));
       for (const [where, v] of texts(run)) if (DOTTED.test(v)) leaks.push(preset.id + " / " + where + ": " + v.match(DOTTED)[0]);
     }
@@ -61,7 +62,7 @@ for (const {tech, vendor, name} of variants.filter((v) => !DOTTED_VENDORS.has(v.
     const index = tech.validate(tech.sample), kit = tech.useCases, ui = tech.ui ?? {};
     const shown = [JSON.stringify(ui.summary?.(tech.sample, index) ?? {}), JSON.stringify(ui.endpoints?.(tech.sample, index) ?? []),
       ...kit.packs.flatMap((u) => (u.verify ?? []).map((v) => kit.resolve ? kit.resolve(v, tech.sample) : v))];
-    if (ui.flowFacts) for (const u of kit.packs) for (const p of u.presets)
+    if (ui.flowFacts) for (const u of kit.packs) for (const p of u.presets) if (!kit.unavailableReason?.(p, tech.sample))
       shown.push(JSON.stringify(ui.flowFacts(tech.trace(tech.sample, index, kit.resolveFlow(p, tech.sample)))));
     assert.deepEqual(shown.filter((t) => DOTTED.test(t)).map((t) => t.match(DOTTED)[0] + " in " + t.slice(0, 100)).slice(0, 10), []);
   });
