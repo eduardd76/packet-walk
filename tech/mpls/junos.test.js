@@ -386,3 +386,39 @@ describe("Junos L2VPN", () => {
       assert.match(notes, re);
   });
 });
+
+// Beyond the presets: every pair of endpoints, with every failure and every option, in every flavor.
+test("Junos walks off the presets (every endpoint pair, failure and option) match IOS XR step for step, except LDP ordered control, and never leak", () => {
+  let n = 0, differ = 0;
+  for (const f of FLAVORS) {
+    const x = variant("iosxr", f), j = variant("junos", f), idx = x.validate(x.sample);
+    const ends = x.ui.endpoints(x.sample, idx).map(([id]) => id);
+    const fails = [undefined, ...(x.ui.failable?.choices(x.sample) ?? []).map(([id]) => id)];
+    const opts = [{}, ...(x.ui.options ?? []).map((o) => ({[o.key]: !o.default}))];
+    for (const source of ends) for (const destination of ends) {
+      if (source === destination) continue;
+      for (const unavailableSpine of fails) for (const o of opts) {
+        if (unavailableSpine !== undefined && Object.keys(o).length) continue;
+        const flow = {protocol: "TCP", dstPort: 443, source, destination, unavailableSpine, ...o};
+        let ref;
+        try { ref = x.trace(x.sample, idx, flow); } catch { continue; }
+        const run = j.trace(j.sample, idx, flow), id = f + " " + JSON.stringify(flow);
+        n++;
+        for (const s of run.steps) assert.ok(s.check?.cmd && s.check.why, id + " " + s.id + " has a command");
+        for (const t of runTexts(run)) assert.deepEqual(leaks(t), [], id + ": " + t);
+        if (junosDiffers(flow, ref)) {
+          differ++;
+          assert.equal(run.outcome, "unreachable", id);
+          assert.deepEqual(run.steps.map((s) => s.id), ["ingress", "lookup", "resolve", "stop"], id);
+          assert.ok(run.steps.every((s) => s.at === run.steps[0].at), id + ": the walk stops on the ingress PE");
+          continue;
+        }
+        assert.equal(run.outcome, ref.outcome, id);
+        assert.deepEqual(run.steps.map((s) => s.id + "@" + s.at), ref.steps.map((s) => s.id + "@" + s.at), id);
+        assert.deepEqual(run.steps.map((s) => bare(s.packet)), ref.steps.map((s) => bare(s.packet)), id);
+      }
+    }
+  }
+  assert.ok(n > 500, n + " walks");
+  assert.ok(differ > 0, "the sweep reaches the LDP ordered-control walk");
+});
