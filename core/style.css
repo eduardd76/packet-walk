@@ -385,3 +385,11 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 /* With vendor and technology tabs the header is full: the breadcrumb goes first, and the brand never wraps. */
 .brand strong{white-space:nowrap}
 @media(max-width:1560px){.top:has(#vendor-group:not([hidden])) .brand>span{display:none}}
+/* Vendor: its own warm accent, so the first choice (Cisco / Arista) stands apart from the purple technology tabs. */
+:root{--vendor:#f5b942;--vendor-line:#f5b94266;--vendor-bg:#f5b9421f}
+.vendor-group .tp-label{color:var(--vendor)}
+.top .vendor-tabs{border-color:var(--vendor-line);background:#1d1608}
+.top .vendor-tabs a{color:#f7d08a;font-weight:700;letter-spacing:.01em}
+.top .vendor-tabs a:hover{background:var(--vendor-bg);color:#fff}
+.top .vendor-tabs a[aria-current=page]{background:var(--vendor);color:#1d1406;box-shadow:0 0 14px #f5b94255}
+@media(max-width:1080px){.tech-picker select#vendor{color:var(--vendor);border-color:var(--vendor-line);background:#1d1608;font-weight:700}}
