@@ -183,7 +183,13 @@ const PacketWalk = (() => {
     registerTech,
     useCaseKit,
     net,
-    tech: (id) => techs.get(id),
+    // A pack with dialects (vendors) returns its variant for the dialect asked for, else its first dialect.
+    tech: (id, dialect) => {
+      const pack = techs.get(id);
+      if (!pack?.dialects?.length) return pack;
+      return pack.forDialect(pack.dialects.some(([d])=>d===dialect) ? dialect : pack.dialects[0][0]);
+    },
+    dialects: (id) => techs.get(id)?.dialects ?? [],
     techs: () => [...techs.values()],
     layout: {clos, fabric},
     topology,

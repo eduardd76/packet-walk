@@ -319,6 +319,7 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 .top .tech-tabs a[aria-current=page]{background:var(--tech);color:#14102a;box-shadow:0 0 14px #b5a8fb55}
 .tech-tabs a:active{transform:scale(.97)}
 .tech-picker select{display:none}
+.tech-picker select.vendor{display:block;color:var(--tech);border-color:var(--tech-line);background:#120f22;font-weight:600}.tech-picker .vendor-label{margin-left:6px}
 /* Many technologies: the active tab already names the technology, so the breadcrumb and label go first; then tighter tabs; then the select. */
 @media(max-width:1280px){.brand>span{display:none}.tech-picker .tp-label{display:none}}
 @media(max-width:1200px){.top .tech-tabs a{padding:6px 9px;font-size:12px}}

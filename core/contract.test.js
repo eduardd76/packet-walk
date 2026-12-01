@@ -30,9 +30,11 @@ test("the Clos layout places every device apart, centred on zero", () => {
   assert.equal(new Set(Object.values(layout).map((p) => p.join())).size, 5);
 });
 
-for (const tech of PacketWalk.techs()) {
+// Every dialect (vendor) variant of a pack meets the same contract.
+const variants = PacketWalk.techs().flatMap((t) => t.dialects?.length ? t.dialects.map(([d]) => [PacketWalk.tech(t.id, d), t.id + "[" + d + "]"]) : [[t, t.id]]);
+for (const [tech, name] of variants) {
   const ui = tech.ui ?? {};
-  test(tech.id + ": the sample validates and every UI hook it declares works on it", () => {
+  test(name + ": the sample validates and every UI hook it declares works on it", () => {
     const index = tech.validate(tech.sample);
     assert.ok(Array.isArray(ui.endpoints(tech.sample, index)) && ui.endpoints(tech.sample, index).length >= 2);
     if (ui.summary) assert.ok(typeof ui.summary(tech.sample, index).title === "string");
@@ -42,7 +44,7 @@ for (const tech of PacketWalk.techs()) {
 
   for (const useCase of tech.useCases.packs) {
     for (const preset of useCase.presets) {
-      test(tech.id + " / " + useCase.id + " / " + preset.id + ": the run meets the scene contract", () => {
+      test(name + " / " + useCase.id + " / " + preset.id + ": the run meets the scene contract", () => {
         const index = tech.validate(tech.sample);
         const run = tech.trace(tech.sample, index, tech.useCases.resolveFlow(preset, tech.sample));
         assert.ok(["deliver", "deny", "unreachable", "unsupported"].includes(run.outcome), "outcome " + run.outcome);
@@ -59,7 +61,7 @@ for (const tech of PacketWalk.techs()) {
           if (s.id === "transit") assert.ok(run.nodes[run.spine], "transit needs run.spine");
         }
       });
-      test(tech.id + " / " + useCase.id + " / " + preset.id + ": every step has a packet for the x-ray", () => {
+      test(name + " / " + useCase.id + " / " + preset.id + ": every step has a packet for the x-ray", () => {
         const index = tech.validate(tech.sample);
         const run = tech.trace(tech.sample, index, tech.useCases.resolveFlow(preset, tech.sample));
         for (const [where, stack] of [["arrival", run.packet], ...run.steps.map((s) => [s.id, s.packet])]) {
