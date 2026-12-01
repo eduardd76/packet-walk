@@ -16,7 +16,7 @@ const facts = (run, id) => step(run, id).facts.map(([k, v]) => k + ": " + v).joi
 const recv = (run) => Object.fromEntries(run.receivers.map((r) => [r.id, r.outcome]));
 
 test("the Multicast flavor is registered after Routing, on Cisco IOS XE; AOS-CX marks every preset unavailable", () => {
-  assert.deepEqual(PacketWalk.flavors("campus", "iosxe").map(([id]) => id).slice(0, 3), ["switching", "routing", "multicast"]);
+  assert.deepEqual(PacketWalk.flavors("campus", "iosxe").map(([id]) => id), ["switching", "routing", "wireless", "multicast"]);
   assert.equal(tech.flavorLabel, "Multicast (PIM · IGMP)");
   const cx = PacketWalk.tech("campus", "aoscx", "multicast");
   for (const u of cx.useCases.packs) for (const p of u.presets) {
