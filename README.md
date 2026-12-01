@@ -263,6 +263,24 @@ Pick **MPLS L3VPN + SR** in the header (or open `?tech=mpls`). The sample is pro
 
 SR labels, the S bit, push, swap and pop are exact; VPN and LDP label values and TTLs are illustrative (marked ≈ in the packet x-ray). The pack's **Model scope** panel lists what is not modelled (TI-LFA, SRv6, SR-TE, inter-AS, route reflectors, PE-CE protocols, and more).
 
+### SR-TE and TI-LFA
+
+Pick **MPLS ▾ → SR-TE + TI-LFA** (or open `?tech=mpls&flavor=te`). Same lab, plus: site A3 carries BGP color 200, a new CUST-B site 172.16.20.0/24 on PE2 (host B2-voice, 172.16.20.10) carries color 100, and PE1 has two SR policies: **AVOID-P1** (color 100, endpoint PE2: adjacency PE1→P2, then PE2's node SID) and **TO-PE3** (color 200, endpoint PE3: P3's node SID, then P3's adjacency to PE3). Adjacency SIDs are illustrative (24100 + the neighbour's position, ≈). **Failed router or link** fails one element; **After IGP convergence** switches from the TI-LFA repair phase (every router on its pre-failure table) to the converged one.
+
+| Source → destination | Input | Expected result in the sample |
+| --- | --- | --- |
+| B1 → B2-voice | TCP/443 | Color 100 + next hop 10.0.0.4 → SR policy AVOID-P1; PE1's own adjacency SID to P2 picks the interface (not pushed); PE1 pushes 16004 \| 24007 out of the PE1–P2 link; P2 pops (PHP); PE2 reads 24007 (per-VRF: IP lookup); P1 never sees it; delivered |
+| B1 → B2 | TCP/443 | No color: IGP path PE1 → P1 → P2 → PE2; push 16004 \| 24007; delivered |
+| A1 → A3 | TCP/443 | Color 200 → TO-PE3; push 16006 \| 24101 \| 24006; P1 swaps 16006; P2 pops 16006 (PHP); P3 pops its adjacency SID 24101 and sends on its link to PE3; PE3 (no prefix-SID) reads 24006; delivered |
+| A1 → A2 | TCP/443, link P1–P2 failed | PE1 pushes 16004 \| 24006 toward P1 as before. PLR P1: post-convergence path P1 → PE1 → P2 → PE2; repair list 16001 (PE1, popped at once by P1: PHP) and adjacency PE1→P2 24101; on the wire 24101 \| 16004 \| 24006; PE1 pops 24101 and sends on the PE1–P2 link; P2 pops 16004; delivered |
+| A1 → A2 | TCP/443, P1 failed | PLR PE1: post-convergence path PE1 → P2 → PE2; repair list = PE1's own adjacency to P2 (picks the interface, not pushed); 16004 \| 24006 leave on the PE1–P2 link; P2 pops; delivered |
+| A1 → A2 | TCP/443, link P1–P2 failed, converged | New shortest path PE1 → P2 → PE2 (metric 40); push 16004 \| 24006; no repair labels; delivered |
+| A1 → A2 | TCP/443, P1 failed, converged | The same path and labels; delivered |
+| A1 → A2 | TCP/443, link P2–PE2 failed | No path to PE2 avoids the link: no TI-LFA backup, dropped at P2 (after convergence: next hop unreachable at PE1) |
+| B1 → B2-voice | TCP/443, link PE1–P2 failed, converged | AVOID-P1 needs the failed adjacency, so it is invalid; the colored route falls back to the IGP path through P1; delivered |
+
+The repair list follows the PLR's post-convergence path with the fewest segments that the other routers' pre-failure tables forward correctly: the node SID of the farthest node whose pre-failure shortest path is that stretch of the path, else the adjacency SID of the next link. Not modelled: Flex-Algo, SRv6, PCE, microloop avoidance, SRLG, bandwidth constraints (see the flavor's **Model scope** panel).
+
 ## Files and scope
 
 | Path | Responsibility |
@@ -279,7 +297,7 @@ SR labels, the S bit, push, swap and pop are exact; VPN and LDP label values and
 | `tech/evpn/` | The VXLAN EVPN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, `trace.test.js` |
 | `tech/sdwan/` | The Cisco SD-WAN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
 | `tech/sda/` | The Cisco SD-Access pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
-| `tech/mpls/` | The MPLS L3VPN + SR pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
+| `tech/mpls/` | The MPLS L3VPN + SR pack: `config.js`, `model.js`, `packs.js`, `pack.js`, the flavor registry `flavors.js`, the SR-TE + TI-LFA flavor `te.js`, and their tests |
 | `tech/e2e/` | The end-to-end walk: the combined config, the stitching of the ACI and SD-WAN traces, use cases, and tests |
 
 The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing, bridging, and the contract behaviour described above. The editor reads the simulator's JSON format. The app has no APIC connector and makes no changes to lab switches. Compare a modelled flow with your own APIC and leaf evidence when testing real traffic.
@@ -291,7 +309,7 @@ node --test
 ```
 
 Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` encodes the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/sda/trace.test.js` and `packs.test.js` the SD-Access table, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
-Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` encodes the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
+Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` encodes the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table, `tech/mpls/te.test.js` the SR-TE and TI-LFA table, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
 
 ## License
 
