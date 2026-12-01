@@ -46,7 +46,7 @@ const FirewallPacks = (() => {
         {id:"internet",label:"PC-1 → Internet: PAT",flow:{source:"pc1",destination:"inet1"}}],
       verify:["show nat detail  (Manual NAT Policies (Section 1) line 1: (inside) to (outside) source static INSIDE-NET INSIDE-NET destination static VPN-NET VPN-NET no-proxy-arp route-lookup)",
         "packet-tracer input inside tcp {hosts.pc1.ip} 51000 {hosts.vpn1.ip} 443 detailed  (UN-NAT static identity, NAT Static translate {hosts.pc1.ip}/51000 to {hosts.pc1.ip}/51000)",
-        "show xlate  (NAT from inside:{objects.INSIDE-NET.value} to outside:{objects.INSIDE-NET.value} flags sIT: static, identity, twice)"]},
+        "show xlate  (NAT from inside:{objects.INSIDE-NET.value} to outside:{objects.INSIDE-NET.value} flags sIT, plus the matching VPN-NET line: static, identity, twice)"]},
     {id:"acl",group:"Access control",title:"ACLs match the real address",
       summary:"Since ASA 8.3 the interface ACL is checked after un-NAT, so it must name the real (untranslated) server address. outside_in permits obj-web1 (172.16.1.10). The mistaken ACL names the public 203.0.113.10, the pre-8.3 habit: it never matches, and the implicit deny drops the packet.",
       presets:[
@@ -70,7 +70,7 @@ const FirewallPacks = (() => {
         {id:"reply",label:"Web-1 replies (static xlate)",flow:{source:"web1",destination:"inet1",srcPort:443,dstPort:51000,reply:true}},
         {id:"pat-reply",label:"Internet replies to PC-1 (PAT xlate)",flow:{source:"inet1",destination:"pc1",srcPort:443,dstPort:51000,reply:true}},
         {id:"asymmetric",label:"Asymmetric return: no SYN, dropped",flow:{source:"inet1",destination:"pc1",srcPort:443,dstPort:51000,asymmetric:true}}],
-      verify:["show conn address {hosts.web1.ip}  (TCP outside {hosts.inet1.ip}:51000 dmz {hosts.web1.ip}:443, flags UIO)",
+      verify:["show conn address {hosts.web1.ip}  (TCP outside {hosts.inet1.ip}:51000 dmz {hosts.web1.ip}:443, flags UIOB: initial SYN from outside)",
         "show xlate  (TCP PAT from inside:{hosts.pc1.ip}/51000 to outside:…/51000 flags ri; NAT from dmz:{objects.obj-web1.value} to outside:{objects.WEB1-PUBLIC.value} flags s)",
         "show asp drop  (First TCP packet not SYN (tcp-not-syn) for the asymmetric return)",
         "capture ASP type asp-drop tcp-not-syn  (then show capture ASP: the dropped ACK packets)"]},

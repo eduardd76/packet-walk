@@ -323,7 +323,7 @@ Not modelled: CSPF constraints (bandwidth, affinity, SRLG), admission and preemp
 
 ## Firewall
 
-Pick **Firewall** in the header (or open `?tech=firewall`). The walk follows one Cisco ASA 9.x (routed, single context; FTD runs the same Lina data path) in the order `packet-tracer` reports it: connection lookup, UN-NAT, route lookup, ACCESS-LIST, inspection, NAT, FLOW-CREATION, next hop. Every step shows the `packet-tracer input … detailed` command for the flow, the matching phase output, and the related `show nat detail`, `show xlate`, `show conn`, `show access-list`, `show route` or `show asp drop`.
+Pick **Firewall** in the header (or open `?tech=firewall`). The walk follows one Cisco ASA 9.x (routed, single context; FTD runs the same Lina data path) in the order `packet-tracer` reports it: connection lookup, UN-NAT, route lookup, ACCESS-LIST, NAT, inspection, NAT rpf-check, FLOW-CREATION, next hop. Every step shows the `packet-tracer input … detailed` command for the flow, the matching phase output, and the related `show nat detail`, `show xlate`, `show conn`, `show access-list`, `show route` or `show asp drop`.
 
 The sample is ASA-1: inside (Gi0/1, 10.1.1.1/24, security-level 100), dmz (Gi0/2, 172.16.1.1/24, 50) and outside (Gi0/0, 203.0.113.1/24, 0), default route via 203.0.113.254. Hosts: PC-1 10.1.1.10, Web-1 172.16.1.10, an Internet host 198.51.100.20 and a VPN partner 192.168.50.10 (both via outside). NAT: Section 1 twice NAT `nat (inside,outside) source static INSIDE-NET INSIDE-NET destination static VPN-NET VPN-NET no-proxy-arp route-lookup` (VPN exemption); Section 2 auto NAT `obj-web1` static to WEB1-PUBLIC (203.0.113.10) and `INSIDE-NET` dynamic interface PAT. ACL `outside_in` (`permit tcp any object obj-web1 eq https`, the real address) applied in on outside; no ACL on inside or dmz. `mistakenAcl` binds `outside_in_mapped` (the same entry written for 203.0.113.10) instead, with the **Apply the mistaken ACL** option. Two more options: **Reply in an existing connection** and **First packet took another path (asymmetric)**.
 
@@ -331,13 +331,13 @@ The sample is ASA-1: inside (Gi0/1, 10.1.1.1/24, security-level 100), dmz (Gi0/2
 | --- | --- | --- |
 | PC-1 → Internet host | TCP/443 | No UN-NAT; route 0.0.0.0/0 → outside; no ACL on inside, 100 → 0 implicit permit; Section 2 line 2 dynamic PAT: 10.1.1.10:51000 → 203.0.113.1:51000 (port ≈); delivered |
 | PC-1 → Internet host | TCP/443, outside unavailable | No route to 198.51.100.20: dropped at the route lookup (no-route) |
-| Internet host → Web-1 | TCP/443 | Sent to 203.0.113.10; UN-NAT (Section 2 line 1, static) → 172.16.1.10, NAT divert to dmz (routing alone would say outside); `outside_in` line 1 permits the real address; no source NAT (rpf-check); delivered |
+| Internet host → Web-1 | TCP/443 | Sent to 203.0.113.10; UN-NAT (Section 2 line 1, static) → 172.16.1.10, NAT divert to dmz (routing alone would say outside); `outside_in` line 1 permits the real address; inspection, then the NAT rpf-check (no source NAT); delivered |
 | Internet host → Web-1 | TCP/80 | Diverted to dmz, then `outside_in` has no entry: implicit deny (acl-drop) |
 | PC-1 → Web-1 | TCP/443 | No NAT rule: the routing table picks dmz (connected); 100 → 50 implicit permit; no translation; delivered |
 | PC-1 → VPN partner | TCP/443 | UN-NAT identity by Section 1 line 1, route-lookup → outside; implicit permit; NAT: Section 1 identity wins, the Section 2 PAT rule is never reached; source stays 10.1.1.10; delivered |
 | Internet host → Web-1 | TCP/443, mistaken ACL | `outside_in_mapped` names 203.0.113.10, but the ACL is checked after UN-NAT against 172.16.1.10: implicit deny |
 | Web-1 → PC-1 | TCP/443 | No ACL on dmz, 50 → 100: implicit deny |
-| Web-1 → Internet host | TCP 443 → 51000, reply | Connection hit, fast path, no ACL; the static xlate reverses the source to 203.0.113.10; delivered |
+| Web-1 → Internet host | TCP 443 → 51000, reply | Connection hit (flags UIOB), fast path, no ACL; the static xlate reverses the source to 203.0.113.10; delivered |
 | Internet host → PC-1 | TCP 443 → 51000, reply | Sent to 203.0.113.1:51000; connection hit; the PAT xlate un-NATs it to 10.1.1.10:51000; delivered |
 | Internet host → PC-1 | TCP 443 → 51000, asymmetric | No connection and not a SYN: dropped (tcp-not-syn, syslog 106015) before NAT and the ACL |
 

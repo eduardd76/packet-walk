@@ -131,6 +131,8 @@ const FirewallLab = (() => {
   function decide(cfg,inIf,outIf,flow,src,dst) {
     const mistaken=flow.mistakenAcl&&cfg.mistakenAcl?.interface===inIf.id?cfg.mistakenAcl:null;
     const group=mistaken??cfg.accessGroups.find((g)=>g.interface===inIf.id);
+    // An ACL does not lift the same-security rule: equal levels need same-security-traffic permit inter-interface.
+    if (inIf.level===outIf.level&&!cfg.sameSecurityPermit) return {permits:false,levels:true,reason:"same-security",withAcl:group?.acl};
     if (group) {
       const acl=cfg.accessLists.find((a)=>a.id===group.acl);
       const proto=flow.protocol.toLowerCase();
@@ -162,7 +164,7 @@ const FirewallLab = (() => {
           ". Phase numbers and the phases in between (CAPTURE, IP-OPTIONS, NAT per-session, QOS) vary by release.",!c.conn&&c.outcome==="deliver"?false:true);
       case "conn":
         if (c.conn) return ck("show conn address "+c.pkt.src,"packet-tracer: "+P("FLOW-LOOKUP","Result: ALLOW · Additional Information: Found flow with id <n>, using existing flow")+
-          ". show conn: "+c.connLine+", flags UIO (up, inbound and outbound data; B as well when the first SYN came from the outside).");
+          ". show conn: "+c.connLine+", flags "+c.connFlags+" (up, inbound and outbound data"+(c.connFlags==="UIOB"?", B: initial SYN from outside":"")+").");
         if (c.noSyn) return ck("show conn address "+c.pkt.src,"No connection matches "+c.pkt.src+":"+c.pkt.sport+" → "+c.pkt.dst+":"+c.pkt.dport+". packet-tracer always simulates a new packet (a SYN for TCP), so it does not reproduce this drop: capture it with capture asp type asp-drop tcp-not-syn.");
         return ck("show conn address "+c.pkt.src,"No entry for this 5-tuple, so the packet goes to the slow path (session setup). packet-tracer shows no FLOW-LOOKUP phase for a new connection.");
       case "un-nat":
@@ -178,7 +180,7 @@ const FirewallLab = (() => {
         return ck("show route "+c.realDst,routeLine(c.cfg,c.route)+". packet-tracer: "+P("ROUTE-LOOKUP","Subtype: Resolve Egress Interface Result: ALLOW · found next-hop "+(c.route.nextHop??c.realDst)+" using egress ifc "+c.outIf.id)+".");
       case "policy": {
         const d=c.decision;
-        if (d.levels) return ck("show running-config access-group","No access-group on "+c.inIf.id+": "+(d.reason==="higher-to-lower"?"from a higher to a lower security level ("+c.inIf.level+" → "+c.outIf.level+") the implicit permit applies.":
+        if (d.levels) return ck("show running-config access-group",(d.reason==="same-security"?"":"No access-group on "+c.inIf.id+": ")+(d.reason==="higher-to-lower"?"from a higher to a lower security level ("+c.inIf.level+" → "+c.outIf.level+") the implicit permit applies.":
           d.reason==="same-security"?"both interfaces have level "+c.inIf.level+": same-security-traffic permit inter-interface is "+(d.permits?"set":"not set")+".":
           "from a lower to a higher security level ("+c.inIf.level+" → "+c.outIf.level+") traffic needs an ACL.")+" packet-tracer: "+P("ACCESS-LIST","Subtype: Result: "+(d.permits?"ALLOW":"DROP")+" · Config: Implicit Rule")+
           (d.permits?".":". The last lines read Action: drop Drop-reason: (acl-drop) Flow is denied by configured rule."));
@@ -189,11 +191,11 @@ const FirewallLab = (() => {
           ". Action: drop Drop-reason: (acl-drop) Flow is denied by configured rule. Syslog %ASA-4-106023: Deny tcp src "+c.inIf.id+":"+c.pkt.src+"/"+c.pkt.sport+" dst "+c.outIf.id+":"+c.realDst+"/"+c.pkt.dport+" by access-group \""+d.acl.id+"\".");
       }
       case "inspect": return ck("show service-policy global",c.inspected?"inspect "+c.inspected+" in class inspection_default of global_policy matches "+c.protocol+"/"+c.pkt.dport+": that engine follows the application.":
-        "global_policy, class inspection_default: no inspection engine for "+c.protocol+(c.protocol==="ICMP"?"":"/"+c.pkt.dport)+" (icmp is not inspected by default). The connection gets the default settings: TCP normalizer, timeout conn 1:00:00."+
-        " packet-tracer: "+P("INSPECT","Subtype: np-inspect Result: ALLOW")+" (or CONN-SETTINGS when set connection is configured).");
+        "global_policy: no inspection engine for "+c.protocol+(c.protocol==="ICMP"?"":"/"+c.pkt.dport)+" (class-default)"+(c.protocol==="ICMP"?"; icmp is not inspected by default":"")+". The connection gets the default settings: TCP normalizer, timeout conn 1:00:00."+
+        " packet-tracer may show no INSPECT phase for it; recent releases show "+P("CONN-SETTINGS","Result: ALLOW · Config: class-map class-default")+".");
       case "nat":
         if (c.conn) return ck("show xlate",c.xlateLine+" The fast path reuses this translation, reversed: no NAT rule lookup.");
-        if (!c.nat) return ck("show xlate local "+c.pkt.src,"No rule translates "+c.pkt.src+" from "+c.inIf.id+" to "+c.outIf.id+(c.un?". packet-tracer: "+P("NAT","Subtype: rpf-check Result: ALLOW · Config: "+natCli(c.cfg,c.un.rule))+" (the rule that untranslated the destination, checked for the reverse direction).":
+        if (!c.nat) return ck(c.un?"show nat detail":"show xlate local "+c.pkt.src,"No rule translates "+c.pkt.src+" from "+c.inIf.id+" to "+c.outIf.id+(c.un?". packet-tracer: "+P("NAT","Subtype: rpf-check Result: ALLOW · Config: "+natCli(c.cfg,c.un.rule))+" (the rule that untranslated the destination, checked for the reverse direction): its hit counters in show nat detail move.":
           ": no xlate, the source stays real."));
         return ck("show xlate local "+c.pkt.src,c.xlateLine+" packet-tracer: "+P("NAT","Subtype: Result: ALLOW · Config: "+natCli(c.cfg,c.nat.rule)+" · Additional Information: "+(c.nat.pat?"Dynamic":"Static")+" translate "+
           c.pkt.src+"/"+c.pkt.sport+" to "+c.nat.to+"/"+c.mappedPort)+". show nat detail: translate_hits goes up on "+sectionName(c.nat.rule)+".");
@@ -336,9 +338,9 @@ const FirewallLab = (() => {
       const unXlate=un&&un.to!==pkt.dst?"NAT from "+un.rule.realIf+":"+(un.rule.section===2?objVal(un.rule.object):objVal(un.rule.source.real))+" to "+un.rule.mappedIf+":"+
         (un.rule.section===2?objVal(un.rule.mapped):objVal(un.rule.source.mapped))+" flags s idle 0:00:00 timeout 0:00:00.":"";
       const ctx={cfg,fw,pt,inIf,outIf,pkt,un,route,diverted:Boolean(divertIf),mappedRoute,decision,nat,mappedPort,realDst,nextHop,nextHopMac,dstLabel,conn,noSyn,noHost,inDown,outDown,
-        protocol,inspected,phase,outcome,connLine,dropReason:extra.dropReason,
+        protocol,inspected,phase,outcome,connLine,connFlags:conn&&ifOf(conn.inIf).level<ifOf(conn.outIf).level?"UIOB":"UIO",dropReason:extra.dropReason,
         xlateLine:conn?conn.xlateLine:nat?nat.pat?protocol+" PAT from "+inIf.id+":"+pkt.src+"/"+pkt.sport+" to "+outIf.id+":"+nat.to+"/"+mappedPort+" flags ri idle 0:00:00 timeout 0:00:30.":
-          "NAT from "+nat.rule.realIf+":"+(nat.rule.section===2?cfg.objects.find((o)=>o.id===nat.rule.object).value:cfg.objects.find((o)=>o.id===nat.rule.source.real).value)+" to "+nat.rule.mappedIf+":"+(nat.rule.section===2?nat.to:cfg.objects.find((o)=>o.id===nat.rule.source.mapped).value)+" flags s"+(identity(nat.rule)?"IT":"")+" idle 0:00:00 timeout 0:00:00.":"",
+          "NAT from "+nat.rule.realIf+":"+(nat.rule.section===2?cfg.objects.find((o)=>o.id===nat.rule.object).value:cfg.objects.find((o)=>o.id===nat.rule.source.real).value)+" to "+nat.rule.mappedIf+":"+(nat.rule.section===2?nat.to:cfg.objects.find((o)=>o.id===nat.rule.source.mapped).value)+" flags s"+(identity(nat.rule)?"IT":"")+" idle 0:00:00 timeout 0:00:00"+(nat.rule.section!==2&&nat.rule.destination?" and NAT from "+nat.rule.mappedIf+":"+cfg.objects.find((o)=>o.id===nat.rule.destination.real).value+" to "+nat.rule.realIf+":"+cfg.objects.find((o)=>o.id===nat.rule.destination.mapped).value+" flags s"+(identity(nat.rule)?"IT":"")+" idle 0:00:00 timeout 0:00:00":"")+".":"",
         reverse:conn?{src:conn.mappedDst,sport:conn.realDport,dst:conn.realSrc,dport:conn.realSport,pat:false}:null,arrivalMac};
       for (const s of steps) s.check=checkFor(s,ctx);
       const packet=packetsFor(steps,ctx);
@@ -430,8 +432,10 @@ const FirewallLab = (() => {
         ["Checked against","Real addresses "+pkt.src+" → "+realDst]];
     const mappedHint=d.reason==="implicit-deny"&&un&&un.to!==pkt.dst&&d.acl.entries.some((e)=>covers(prefixOf(cfg,e.dst),pkt.dst))?
       " The ACL names "+pkt.dst+", the mapped address. Since ASA 8.3 the ACL is checked after un-NAT, against the real address "+realDst+", so an entry written for the mapped address never matches. Write it for "+realDst+" (or the object that holds it).":"";
+    if (d.withAcl) { aclFacts[0]=["access-group",d.withAcl+" in interface "+inIf.id+" (not enough)"]; }
     add("policy","ACL",d.levels?"No ACL: security levels "+inIf.level+" → "+outIf.level:"ACL "+d.acl.id+(d.entry?" line "+d.line:" · implicit deny"),
-      (d.levels?"No access-group is applied in on "+inIf.id+", so the ASA 9.x defaults apply: traffic from a higher to a lower security level is allowed, from a lower to a higher level it is denied, and between equal levels it is denied unless same-security-traffic permit inter-interface is set. "+
+      (d.withAcl?"Both interfaces have security level "+inIf.level+". Even with access-group "+d.withAcl+" on "+inIf.id+", traffic between equal levels needs same-security-traffic permit inter-interface, which is not set: denied before the ACL matters.":
+        d.levels?"No access-group is applied in on "+inIf.id+", so the ASA 9.x defaults apply: traffic from a higher to a lower security level is allowed, from a lower to a higher level it is denied, and between equal levels it is denied unless same-security-traffic permit inter-interface is set. "+
         (d.reason==="higher-to-lower"?inIf.id+" ("+inIf.level+") → "+outIf.id+" ("+outIf.level+"): implicit permit.":d.reason==="same-security"?"Both are level "+inIf.level+": "+(d.permits?"permitted (same-security-traffic permit inter-interface).":"denied."):
           inIf.id+" ("+inIf.level+") → "+outIf.id+" ("+outIf.level+"): implicit deny. Apply an access-group on "+inIf.id+" to allow it."):
         "The access-group on "+inIf.id+" decides alone (once an ACL is applied, security levels no longer matter for traffic entering "+inIf.id+"). Entries are checked top down, first match wins, and the ACL ends with an implicit deny. "+
@@ -440,16 +444,16 @@ const FirewallLab = (() => {
       aclFacts,{badge:badgeOf(d),...(d.permits?{}:{drop:true})});
     if (!d.permits) return finish("deny",{dropReason:"(acl-drop) Flow is denied by configured rule"});
     // Inspection.
-    phase.inspect=++ph;
+    const addInspect=()=>{phase.inspect=++ph;
     add("inspect","Inspect",inspected?"Inspect "+inspected.split(" ")[0]:"Inspection and connection settings",
       inspected?"The default global_policy inspects "+inspected+" traffic: the engine follows the application (for example the data channels or embedded addresses) and fixes them up after NAT.":
         "The default global_policy (class inspection_default) has no engine for "+protocol+(protocol==="ICMP"?"":"/"+pkt.dport)+". The connection gets the default settings: TCP state checks and normalization, idle timeout 1:00:00 for TCP."+
         (protocol==="ICMP"?" ICMP is not inspected by default: without inspect icmp the echo reply is not tied to this flow and needs an ACL on the way back.":""),
-      [["Service policy","global_policy"],["Inspection",inspected??"None for this traffic"]]);
-    // NAT (source).
-    phase.nat=++ph;
+      [["Service policy","global_policy"],["Inspection",inspected??"None for this traffic"]]);};
+    // NAT (source). 9.x: NAT comes before inspection when a rule translates the source; the rpf-check alone comes after it.
+    const addNat=()=>{phase.nat=++ph;
     const shadowed=nat?table.filter((r)=>r!==nat.rule&&table.indexOf(r)>table.findIndex((x)=>x.id===nat.rule.id)&&srcNat(cfg,[r],inIf.id,outIf.id,pkt.src,realDst,null)):[];
-    add("nat","NAT",nat?(nat.pat?"PAT "+pkt.src+" → "+nat.to:nat.to===pkt.src?"Identity NAT: "+pkt.src+" unchanged":"Static NAT "+pkt.src+" → "+nat.to):"No source translation",
+    add("nat","NAT",nat?(nat.pat?"PAT "+pkt.src+" → "+nat.to:nat.to===pkt.src?"Identity NAT: "+pkt.src+" unchanged":"Static NAT "+pkt.src+" → "+nat.to):un?"NAT rpf-check":"No source translation",
       nat?"The NAT table is searched in order: Section 1 (manual NAT), then Section 2 (auto NAT: static before dynamic, then the longest prefix), then Section 3. The first match wins. "+
         sectionName(nat.rule)+" matches: "+natCli(cfg,nat.rule)+". "+
         (nat.pat?"Dynamic PAT: the source becomes "+nat.to+(nat.toInterface?" (the "+outIf.id+" interface address)":"")+"; the ASA keeps the real source port "+pkt.sport+" when it is free, else it picks one from the same range (0–511, 512–1023, 1024–65535). Many hosts share the one address, told apart by port.":
@@ -457,7 +461,8 @@ const FirewallLab = (() => {
         (shadowed.length?"Later rules also match ("+shadowed.map((r)=>sectionName(r)+": "+natCli(cfg,r)).join("; ")+") but are never reached.":""):
       "No rule translates "+pkt.src+" from "+inIf.id+" to "+outIf.id+": the source stays real (since 8.3 there is no nat-control: NAT is optional)."+(un?" The rule that untranslated the destination is checked again for the reverse direction (rpf-check).":""),
       [["Rule",nat?sectionName(nat.rule):"None"],["Source",nat?hp(pkt.src,pkt.sport)+" → "+hp(nat.to,mappedPort)+(nat.pat&&protocol!=="ICMP"?" (port ≈)":""):pkt.src+" (unchanged)"],...(shadowed.length?[["Not reached",shadowed.map(sectionName).join(", ")]]:[])],
-      nat&&(nat.to!==pkt.src||nat.pat)?{badge:{text:(nat.pat?"PAT → ":"NAT → ")+(nat.pat?hp(nat.to,mappedPort):nat.to),tone:"rewrite"}}:nat?{badge:{text:"identity NAT",tone:"rewrite"}}:{});
+      nat&&(nat.to!==pkt.src||nat.pat)?{badge:{text:(nat.pat?"PAT → ":"NAT → ")+(nat.pat?hp(nat.to,mappedPort):nat.to),tone:"rewrite"}}:nat?{badge:{text:"identity NAT",tone:"rewrite"}}:{});};
+    if (nat) { addNat(); addInspect(); } else { addInspect(); addNat(); }
     phase.flow=++ph;
     add("flow","Flow","Create the connection",
       "Every check passed, so "+fw+" creates the connection"+(nat?" and its translation (xlate)":"")+". Later packets in either direction match it in the connection lookup and take the fast path: no ACL, no NAT rule lookup.",

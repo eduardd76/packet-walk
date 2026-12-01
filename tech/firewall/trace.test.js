@@ -15,7 +15,9 @@ const fact = (s, key) => s.facts.find(([k]) => k === key)?.[1];
 const ids = (run) => run.steps.map((s) => s.id);
 const ip = (s) => Object.fromEntries(s.packet.find((l) => l.id === "ip").fields);
 const ports = (s) => s.packet.find((l) => l.id === "l4").fields.find(([k]) => k === "ports")[1];
-const SLOW = ["ingress", "conn", "un-nat", "route", "policy", "inspect", "nat", "flow", "egress", "deliver"];
+// 9.x packet-tracer: ACCESS-LIST → NAT (source) → INSPECT, or ACCESS-LIST → INSPECT → NAT rpf-check when only the destination is translated.
+const SLOW = ["ingress", "conn", "un-nat", "route", "policy", "nat", "inspect", "flow", "egress", "deliver"];
+const RPF = ["ingress", "conn", "un-nat", "route", "policy", "inspect", "nat", "flow", "egress", "deliver"];
 
 // ---- NAT ----
 test("inside → Internet: route lookup picks outside, implicit permit 100 → 0, Section 2 dynamic PAT to the interface", () => {
@@ -38,7 +40,9 @@ test("inside → Internet: route lookup picks outside, implicit permit 100 → 0
 test("Internet → Web-1's public address: un-NAT to the real address, NAT divert to dmz, ACL on the real address", () => {
   const run = trace({source: "inet1", destination: "web1"});
   assert.equal(run.outcome, "deliver");
-  assert.deepEqual(ids(run), SLOW);
+  assert.deepEqual(ids(run), RPF, "only the rpf-check: NAT after inspection");
+  assert.equal(step(run, "nat").title, "NAT rpf-check");
+  assert.equal(step(run, "nat").check.cmd, "show nat detail");
   assert.deepEqual(ip(step(run, "ingress")), {src: "198.51.100.20", dst: "203.0.113.10"}, "the client uses the mapped address");
   assert.deepEqual(ip(step(run, "un-nat")), {src: "198.51.100.20", dst: "172.16.1.10"}, "un-NAT before routing");
   assert.equal(fact(step(run, "un-nat"), "Egress"), "NAT divert → dmz");
@@ -82,6 +86,8 @@ test("VPN exemption: Section 1 twice NAT identity beats Section 2 PAT; route-loo
   assert.equal(fact(step(run, "nat"), "Not reached"), "Section 2 (auto NAT) line 2", "the PAT rule also matches but comes later");
   assert.deepEqual(ip(step(run, "deliver")), {src: "10.1.1.10", dst: "192.168.50.10"}, "identity: the real source leaves");
   assert.equal(step(run, "nat").badge.text, "identity NAT");
+  assert.deepEqual(ids(run), SLOW, "identity NAT is a source translation: NAT before inspection");
+  assert.match(step(run, "nat").check.why, /flags sIT idle .* and NAT from outside:192\.168\.50\.0\/24 to inside:192\.168\.50\.0\/24 flags sIT/);
 });
 
 test("Section 2 orders static before dynamic, then the longest prefix", () => {
@@ -143,6 +149,29 @@ test("once an ACL is applied, security levels no longer matter on that interface
   const run = traceOn(cfg, {source: "pc1", destination: "inet1"});
   assert.equal(run.outcome, "deny", "100 → 0 is no longer implicitly permitted");
   assert.equal(fact(step(run, "policy"), "Match"), "No entry → implicit deny");
+});
+
+test("equal security levels need same-security-traffic permit even with an ACL permit", () => {
+  const cfg = clone();
+  cfg.interfaces[1].level = 0;
+  cfg.accessGroups[0].interface = "outside";
+  const run = traceOn(cfg, {source: "inet1", destination: "web1"});
+  assert.equal(run.outcome, "deny", "outside_in permits it, but 0 → 0 is same-security");
+  assert.equal(fact(step(run, "policy"), "Result"), "Implicit deny");
+  cfg.sameSecurityPermit = true;
+  assert.equal(traceOn(cfg, {source: "inet1", destination: "web1"}).outcome, "deliver");
+});
+
+test("show conn flags: B when the first SYN came from the lower-security side", () => {
+  assert.match(step(trace({source: "web1", destination: "inet1", srcPort: 443, dstPort: 51000, reply: true}), "conn").check.why, /flags UIOB\b/);
+  assert.match(step(trace({source: "inet1", destination: "pc1", srcPort: 443, dstPort: 51000, reply: true}), "conn").check.why, /flags UIO\b/);
+});
+
+test("inspection: TCP/443 has no engine in the default global_policy", () => {
+  const s = step(trace({source: "pc1", destination: "inet1"}), "inspect");
+  assert.doesNotMatch(s.check.why, /np-inspect/);
+  assert.match(s.check.why, /no inspection engine for TCP\/443 \(class-default\)/);
+  assert.equal(s.check.approx, true);
 });
 
 // ---- State ----
