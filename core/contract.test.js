@@ -113,6 +113,20 @@ for (const [tech, name] of variants) {
     if (ui.failable) assert.ok(Array.isArray(ui.failable.choices(tech.sample)));
   });
 
+  // "Map to your lab": every entity a use case lists has a form (schema), a type label and a sample item (its legend is
+  // the item's name, or its ID when it has none).
+  test(name + ": every mapper entity has a schema, a type label and a sample item", () => {
+    const kit = tech.useCases;
+    for (const useCase of kit.packs) for (const {type, id} of kit.entitiesFor(useCase, tech.sample)) {
+      const where = useCase.id + " · " + type + "/" + id;
+      assert.ok(Array.isArray(kit.schema?.[type]), where + ": schema[" + type + "] is a list of fields");
+      assert.ok(typeof kit.typeLabels?.[type] === "string" && kit.typeLabels[type], where + ": typeLabels[" + type + "]");
+      const item = kit.find(tech.sample, type, id);
+      assert.ok(item, where + ": a sample item");
+      assert.ok(String(item.name ?? id).trim(), where + ": a legend (name or ID)");
+    }
+  });
+
   for (const useCase of tech.useCases.packs) {
     for (const preset of useCase.presets) {
       test(name + " / " + useCase.id + " / " + preset.id + ": the run meets the scene contract", () => {

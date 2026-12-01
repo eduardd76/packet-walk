@@ -731,10 +731,16 @@ const CampusWireless = (() => {
   }
   const schema={
     clients:[{key:"ip",label:"IP address",type:"text"},{key:"mac",label:"MAC",type:"text"}],
-    aps:[{key:"port",label:"Switch port",type:"text"},{key:"ip",label:"AP IP",type:"text"},{key:"channel",label:"5 GHz channel",type:"int"}],
+    aps:[{key:"port",label:"Switch port",type:"text",optional:true},{key:"ip",label:"AP IP",type:"text"},{key:"channel",label:"5 GHz channel",type:"int"}],
     wlcs:[{key:"wmi",label:"Wireless management IP/len",type:"text"},{key:"port",label:"Switch port (uplink)",type:"text",optional:true}],
     wlans:[{key:"ssid",label:"SSID",type:"text"},{key:"wlanId",label:"WLAN ID",type:"int"}],
-    policyProfiles:[{key:"vlan",label:"VLAN",type:"int"}],
+    policyProfiles:[{key:"name",label:"Policy profile name",type:"text"},{key:"vlan",label:"VLAN",type:"int"},{key:"acl",label:"IPv4 ACL",type:"ref",of:"acls",optional:true}],
+    // A site tag decides the AP mode: a local site → local mode, otherwise FlexConnect with its flex profile.
+    siteTags:[{key:"name",label:"Site tag name",type:"text"},{key:"local",label:"Local site (local-mode APs; off = FlexConnect)",type:"bool"},
+      {key:"flexProfile",label:"Flex profile (FlexConnect)",type:"ref",of:"flexProfiles",optional:true}],
+    // The WLAN → policy profile mapping is a list (map) and is edited in the configuration editor.
+    policyTags:[{key:"name",label:"Policy tag name",type:"text"}],
+    acls:[{key:"name",label:"ACL name",type:"text"}],
     flexProfiles:[{key:"native",label:"Native VLAN",type:"int"}],
     hosts:[{key:"ip",label:"IP address",type:"text"},{key:"port",label:"Access port",type:"text"}]};
   const typeLabels={clients:"Wi-Fi client",aps:"AP",wlcs:"WLC",wlans:"WLAN",policyProfiles:"Policy profile",policyTags:"Policy tag",siteTags:"Site tag",flexProfiles:"Flex profile",acls:"ACL",hosts:"Host"};

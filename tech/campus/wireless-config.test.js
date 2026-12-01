@@ -82,6 +82,33 @@ test("UI hooks: endpoints (clients, roam targets, wired hosts, Internet), summar
   assert.deepEqual(tech.ui.failable.choices(C.demo).map(([id]) => id), ["wlc1","wlc2","anchor","ap1","ap2","ap3","ap4"]);
 });
 
+test("Map to your lab: every use case's form round-trips to a valid lab, and edited values keep the presets walking", () => {
+  const kit = tech.useCases;
+  const formOf = (pack, cfg) => kit.entitiesFor(pack, cfg).flatMap(({type, id}) => kit.schema[type].map((f) => {
+    const v = kit.find(cfg, type, id)[f.key];
+    return {type, id, key:f.key, raw:f.type === "bool" ? Boolean(v) : v === undefined ? "" : String(v)};
+  }));
+  for (const pack of kit.packs) {
+    const same = kit.applyValues(C.demo, formOf(pack, C.demo));
+    assert.deepEqual(same, C.demo, pack.id + ": the unedited form changes nothing");
+  }
+  const local = kit.packs.find((p) => p.id === "local");
+  const edit = {"clients/laptop1/ip":"10.1.10.150","siteTags/st-hq/name":"ST-CAMPUS","policyTags/pt-hq/name":"PT-CAMPUS","acls/acl-corp/name":"ACL-WIFI","policyProfiles/pp-corp/name":"PP-WIFI"};
+  const values = formOf(local, C.demo).map((v) => ({...v, raw:edit[v.type + "/" + v.id + "/" + v.key] ?? v.raw}));
+  const next = kit.applyValues(C.demo, values), index = C.validate(next);
+  for (const p of local.presets) assert.ok(kit.available(p, next), p.id);
+  const run = tech.trace(next, index, kit.resolveFlow(local.presets[0], next));
+  assert.equal(run.outcome, "deliver");
+  assert.equal(run.packet.find((l) => l.id === "ip").fields[0][1], "10.1.10.150");
+  assert.match(run.steps.find((s) => s.id === "ingress").check.why, /PT-CAMPUS.*PP-WIFI/);
+  const telnet = tech.trace(next, index, kit.resolveFlow(local.presets[1], next));
+  assert.equal(telnet.stopText, "Denied on WLC-1: ACL-WIFI seq 10");
+  // A FlexConnect site tag edited to a local site without changing its policy profiles is rejected, not walked wrongly.
+  const flex = kit.packs.find((p) => p.id === "flex");
+  const broken = kit.applyValues(C.demo, formOf(flex, C.demo).map((v) => v.type === "siteTags" && v.key === "local" ? {...v, raw:true} : v));
+  assert.throws(() => C.validate(broken), /local switching needs a FlexConnect site tag/);
+});
+
 test("HPE Aruba AOS-CX: the Wireless flavor is listed but every preset is unavailable, with the reason", () => {
   const cx = PacketWalk.tech("campus", "aoscx", "wireless");
   assert.equal(cx.flavor, "wireless");
