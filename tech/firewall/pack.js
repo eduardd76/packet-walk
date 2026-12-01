@@ -1,14 +1,15 @@
 "use strict";
-// Firewall technology pack (Cisco ASA / FTD order of operations, and Palo Alto PAN-OS packet flow): registers the model with the Packet Walk core.
+// Firewall technology pack (Cisco ASA / FTD order of operations, Palo Alto PAN-OS packet flow, and Fortinet FortiOS debug flow order): registers the model with the Packet Walk core.
 (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const Config = typeof FirewallConfig!=="undefined" ? FirewallConfig : require("./config.js");
   const Lab = typeof FirewallLab!=="undefined" ? FirewallLab : require("./model.js");
   const Packs = typeof FirewallPacks!=="undefined" ? FirewallPacks : require("./packs.js");
   const Panos = typeof PanosLab!=="undefined" ? PanosLab : require("./panos.js");
+  const Fortios = typeof FortiosLab!=="undefined" ? FortiosLab : require("./fortios.js");
 
-  // Vendor dialects: one lab (interfaces, routes, hosts); Cisco ASA reads its NAT rules and ACLs, PAN-OS its panos section.
-  const dialects=[["asa","Cisco ASA / FTD","Cisco"],["panos","Palo Alto PAN-OS","Palo Alto"]];
+  // Vendor dialects: one lab (interfaces, routes, hosts); Cisco ASA reads its NAT rules and ACLs, PAN-OS its panos section, FortiOS its fortios section.
+  const dialects=[["asa","Cisco ASA / FTD","Cisco"],["panos","Palo Alto PAN-OS","Palo Alto"],["fortios","Fortinet FortiOS","Fortinet"]];
   const asa={
     id:"firewall",
     dialect:"asa",
@@ -54,6 +55,7 @@
     },
   };
   const panos={...asa,dialect:"panos",title:"Palo Alto PAN-OS packet flow",validate:Panos.validate,trace:Panos.trace,useCases:Packs.forDialect("panos"),ui:Panos.ui};
-  const variants={asa,panos};
+  const fortios={...asa,dialect:"fortios",title:"Fortinet FortiOS debug flow order",validate:Fortios.validate,trace:Fortios.trace,useCases:Packs.forDialect("fortios"),ui:Fortios.ui};
+  const variants={asa,panos,fortios};
   Core.registerTech({...asa,forDialect:(d)=>variants[d]??asa});
 })();

@@ -414,6 +414,29 @@ NAT rules: `vpn-no-nat` (trust → untrust to VPN-NET, no translation), `web1-dn
 | Internet host → PC-1 | TCP 443 → 51000, reply | Sent to 203.0.113.1:3986 (the DIPP port the session chose, ≈; DIPP does not keep 51000); session hit; destination reversed to 10.1.1.10:51000; delivered |
 | Internet host → PC-1 | TCP 443 → 51000, asymmetric | No session and not a SYN: dropped (`flow_tcp_non_syn_drop`) before any policy |
 
+### Fortinet FortiOS
+
+Pick vendor **Fortinet** in the header (or open `?tech=firewall&vendor=fortios`). The same lab runs as FG-1, read from the `fortios` section of the firewall JSON: port1 (inside), port2 (dmz), port3 (outside). The walk follows the order `diagnose debug flow` prints: ingress (port), session lookup ("allocate a new session"), VIP destination NAT **before the route lookup and the policy** ("find DNAT: IP-172.16.1.10, port-443"), route lookup on the translated address with the reverse path check ("find a route: flag=… gw-… via port2"; loose by default), firewall policy (srcintf, dstintf, srcaddr, dstaddr, service; first match in sequence order; no match = implicit deny, "Denied by forward policy check (policy 0)"), session commit, source NAT on the way out ("SNAT 10.1.1.10->203.0.113.1:port"), egress, deliver. A reply matches the session's reply direction (no policy, reverse NAT). Commands: `diagnose debug flow filter addr` / `diagnose debug flow trace start 10`, `diagnose sys session filter dst` / `diagnose sys session list`, `get router info routing-table details`, `diagnose firewall iprope lookup` (≈), `show firewall vip`, `show firewall policy`; session serials, translated ports and route flags are illustrative (≈).
+
+VIP `WEB1-VIP`: extip 203.0.113.10 → mappedip 172.16.1.10, extintf port3. Policies (in sequence): 1 `LAN-to-Internet` (port1 → port3, LAN-NET → all, HTTP and HTTPS, accept, nat enable: the port3 address) and 2 `Internet-to-Web1` (port3 → port2, all → WEB1-VIP, HTTPS, accept, nat disable). In policy NAT mode, traffic a VIP translated matches only a policy whose dstaddr names the VIP (`set match-vip enable` only lets a deny policy with dstaddr all catch it). Option **Policy on the real server address** rewrites policy 2 to WEB1-REAL (`fortios.mistakes`); **Central NAT mode** takes source NAT from `centralSnat` (central-snat-map) and makes policies name the real address.
+
+| Source → destination | Input | Expected result in the sample |
+| --- | --- | --- |
+| PC-1 → Internet host | TCP/443 | No VIP; route 0.0.0.0/0 via port3, reverse path ✓; policy 1 accepts; SNAT to 203.0.113.1 (port ≈) on the way out; delivered |
+| PC-1 → Internet host | TCP/443, outside unavailable | No route: dropped at the route lookup |
+| Internet host → Web-1 | TCP/443 | Sent to 203.0.113.10; VIP DNAT to 172.16.1.10 first; route via port2; policy 2 (dstaddr WEB1-VIP) accepts; no SNAT; delivered |
+| Internet host → Web-1 | TCP/80 | No policy has HTTP from port3 to port2: policy 0 (implicit deny) |
+| Internet host → Web-1 | TCP/443, policy on the real server address | Policy 2 names WEB1-REAL; DNAT'd traffic matches only the VIP: policy 0, explained (match-vip does not help) |
+| Web-1 → PC-1 | TCP/443 | No policy from port2 to port1: policy 0 |
+| PC-1 → Web-1 | TCP/443 | No policy from port1 to port2: policy 0 |
+| Web-1 → Internet host | TCP 443 → 51000, reply | Session hit (reply direction), no policy; source reversed to 203.0.113.10; delivered |
+| Internet host → PC-1 | TCP 443 → 51000, reply | Sent to 203.0.113.1 on the translated port (≈); session hit; destination reversed to 10.1.1.10:51000; delivered |
+| Internet host → PC-1 | TCP 443 → 51000, asymmetric | No session and not a SYN: dropped ("no session matched") before any policy |
+| PC-1 → Internet host | TCP/443, first packet on another port | Arrives on port2; the route back to 10.1.1.10 is port1: "reverse path check fail, drop" |
+| PC-1 → Internet host | TCP/443, central NAT mode | Policy 1 accepts; SNAT from central-snat-map 1 to 203.0.113.1; delivered |
+| Internet host → Web-1 | TCP/443, central NAT mode, policy on the real address | VIP DNAT, then policy 2 on WEB1-REAL accepts; delivered |
+| Internet host → Web-1 | TCP/443, central NAT mode | Policy 2 names the VIP, which central NAT mode does not allow: policy 0, explained |
+
 ## Files and scope
 
 | Path | Responsibility |
@@ -432,7 +455,7 @@ NAT rules: `vpn-no-nat` (trust → untrust to VPN-NET, no translation), `web1-dn
 | `tech/sda/` | The Cisco SD-Access pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
 | `tech/mpls/` | The MPLS pack: `config.js`, `model.js`, `packs.js`, `pack.js`, the flavor registry `flavors.js`, the flavors (`te.js` SR-TE + TI-LFA, `rsvp.js` RSVP-TE + FRR, `l2vpn.js` L2VPN), and their tests |
 | `tech/campus/` | The Campus pack: the flavor registry `flavors.js`, `config.js` (the merged sample), `model.js`, `packs.js`, `pack.js`, the flavors (`switching.js` VLAN · STP · HSRP), and their tests |
-| `tech/firewall/` | The Firewall pack (Cisco ASA / FTD order of operations, and Palo Alto PAN-OS in `panos.js`): `config.js`, `model.js`, `panos.js`, `packs.js`, `pack.js`, and their tests (`dialect.test.js` pins the ASA output to `asa-baseline.json`) |
+| `tech/firewall/` | The Firewall pack (Cisco ASA / FTD order of operations, Palo Alto PAN-OS in `panos.js`, Fortinet FortiOS in `fortios.js`): `config.js`, `model.js`, `panos.js`, `fortios.js`, `packs.js`, `pack.js`, and their tests (`dialect.test.js` pins the ASA and PAN-OS output to `asa-baseline.json` and `panos-baseline.json`) |
 | `tech/e2e/` | The end-to-end walk: the combined config, the stitching of the ACI and SD-WAN traces, use cases, and tests |
 
 The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing, bridging, and the contract behaviour described above. The editor reads the simulator's JSON format. The app has no APIC connector and makes no changes to lab switches. Compare a modelled flow with your own APIC and leaf evidence when testing real traffic.
@@ -443,7 +466,7 @@ The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing
 node --test
 ```
 
-Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/campus/switching.test.js` the Campus Switching table, `tech/evpn/trace.test.js` and `esi.test.js` encode the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/sda/trace.test.js` and `packs.test.js` the SD-Access table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table, and `tech/mpls/te.test.js`, `rsvp.test.js` and `l2vpn.test.js` its SR-TE, RSVP-TE and L2VPN tables, `tech/firewall/trace.test.js` and `config.test.js` the Firewall table, `tech/firewall/panos.test.js` its PAN-OS table, `tech/mpls/dialect.test.js` pins the IOS XR output to a baseline and checks the EOS dialect, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
+Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/campus/switching.test.js` the Campus Switching table, `tech/evpn/trace.test.js` and `esi.test.js` encode the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/sda/trace.test.js` and `packs.test.js` the SD-Access table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table, and `tech/mpls/te.test.js`, `rsvp.test.js` and `l2vpn.test.js` its SR-TE, RSVP-TE and L2VPN tables, `tech/firewall/trace.test.js` and `config.test.js` the Firewall table, `tech/firewall/panos.test.js` its PAN-OS table, `tech/firewall/fortios.test.js` its FortiOS table, `tech/mpls/dialect.test.js` pins the IOS XR output to a baseline and checks the EOS dialect, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
 
 ## License
 
