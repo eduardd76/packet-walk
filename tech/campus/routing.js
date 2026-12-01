@@ -1,5 +1,6 @@
 "use strict";
-// Campus flavor Routing (OSPF · BGP), Cisco IOS XE. trace() is a pure function returning a Packet Walk run.
+// Campus flavor Routing (OSPF · BGP), Cisco IOS XE; in HPE Aruba AOS-CX (flow.dialect "aoscx") the same walks in AOS-CX
+// words and commands (the aoscx block below). trace() is a pure function returning a Packet Walk run.
 //
 // What it models, per router:
 // - The RIB: connected (AD 0), static (1, installed only when its next hop resolves; Null0 always), eBGP (20),
@@ -398,7 +399,18 @@ const CampusRouting = (() => {
 
   // ---- Text helpers ----
   const via=(net,X,hs)=>hs.map((h)=>h.ip+" ("+net.nameOf(h.to)+", "+h.iface+")").join(", ");
-  function routeText(net,X,r) {
+  // AOS-CX words for a route's origin and type (show ip route prints them as words, not IOS codes).
+  const ospfWord=(type)=>type==="intra"?"OSPF intra-area":type==="inter"?"OSPF inter-area":"OSPF external type "+String(type).slice(1);
+  const kindOf=(r)=>r.proto==="connected"?"connected":r.proto==="static"?"static":r.proto==="ospf"?ospfWord(r.ospf.type):r.ad===20?"eBGP":"iBGP";
+  const cxShort=(r)=>kindOf(r)+" "+r.prefix+(r.proto==="connected"?"":" ["+r.ad+"/"+r.metric+"]");
+  function cxRouteText(net,X,r) {
+    if (r.proto==="connected") return r.prefix+" connected, "+r.iface+" [0/0]";
+    const head=r.prefix+" ["+r.ad+"/"+r.metric+"] "+kindOf(r);
+    if (r.proto==="ospf") return head+" via "+via(net,X,net.direct(X,r));
+    return head+(r.nh==="Null0"?", nullroute (discard)":" via "+r.nh);
+  }
+  function routeText(net,X,r,cx) {
+    if (cx) return cxRouteText(net,X,r);
     if (r.proto==="connected") return "C "+r.prefix+" is directly connected, "+r.iface;
     const head=r.code+" "+r.prefix+" ["+r.ad+"/"+r.metric+"]";
     if (r.proto==="ospf") return head+" via "+via(net,X,net.direct(X,r));
@@ -412,6 +424,10 @@ const CampusRouting = (() => {
     if (!I) throw new Error("This lab has no routing part (routers, rlinks, …).");
     const {protocol="TCP",dstPort=443}=flow, srcPort=flow.srcPort??51000, down=flow.unavailableSpine, noNhs=Boolean(flow.noNextHopSelf);
     const net=compute(cfg,I,{down,noNhs}), R=(id)=>I.R.get(id);
+    // AOS-CX: the same walk in AOS-CX words and commands; areas dotted, MACs in colon form (packets keep the lab's values).
+    const cx=flow.dialect==="aoscx", dx=(xe,aoscx)=>cx?aoscx:xe;
+    const M=(mac)=>cx&&mac?String(mac).replace(/\./g,"").replace(/(..)(?=.)/g,"$1:"):mac, area=(a)=>cx?ipString(a):String(a);
+    const rt=(X,r)=>routeText(net,X,r,cx), short=(r)=>cx?cxShort(r):r.proto==="connected"?"C "+r.prefix:r.code+" "+r.prefix+" ["+r.ad+"/"+r.metric+"]";
     const src=I.hosts.get(flow.source), dstHost=I.hosts.get(flow.destination), target=I.targets.get(flow.destination);
     const dst=dstHost??target, dstIp=dst.ip, srcNet=src&&I.nets.get(src.network);
     const steps=[], hops=[], meta=new Map();
@@ -421,8 +437,9 @@ const CampusRouting = (() => {
     const visited=[];
     const sfx=()=>k===1?"":"-"+k;
     add(at,"ingress","Gateway","Arrive on "+srcNet.interface+" of "+R(at).name,
-      src.name+" ("+src.ip+") sends to "+dstIp+". It is not in "+srcNet.prefix+", so the host sends the frame to its default gateway "+srcNet.gw+": "+R(at).name+" "+srcNet.interface+", MAC "+R(at).mac+" (learned by ARP). The router accepts the frame because the destination MAC is its own, strips the Ethernet header and routes the IP packet.",
+      src.name+" ("+src.ip+") sends to "+dstIp+". It is not in "+srcNet.prefix+", so the host sends the frame to its default gateway "+srcNet.gw+": "+R(at).name+" "+srcNet.interface+", MAC "+M(R(at).mac)+" (learned by ARP). The "+dx("router","switch")+" accepts the frame because the destination MAC is its own, strips the Ethernet header and routes the IP packet.",
       [["Interface",srcNet.interface+" · "+srcNet.gw],["Source",src.name+" · "+src.ip],["Destination",dstIp]],
+      cx?{on:R(at).name,cmd:"show arp",why:src.ip+" · "+M(src.mac)+" · "+srcNet.interface+" · reachable: "+R(at).name+" knows "+src.name+"'s MAC; the frame arrived addressed to "+M(R(at).mac)+"."}:
       {on:R(at).name,cmd:"show ip arp "+src.ip,why:"Internet  "+src.ip+"  "+src.mac+"  ARPA  "+srcNet.interface+": "+R(at).name+" knows "+src.name+"'s MAC; the frame arrived addressed to "+R(at).mac+"."},{},{read:{eth:["dst"]}});
     for (;;) {
       const X=at, rib=net.ribs.get(X), name=R(X).name;
@@ -431,17 +448,18 @@ const CampusRouting = (() => {
       const route=net.lpm(rib.best,dstIp);
       const hop={router:X,route:route&&{code:route.code,prefix:route.prefix,ad:route.ad,metric:route.metric}};
       hops.push(hop);
-      const others=matches.filter((r)=>r!==route).map((r)=>[r.prefix===route?.prefix?"Not installed":"Also matches",(r.proto==="connected"?"C "+r.prefix:r.code+" "+r.prefix+" ["+r.ad+"/"+r.metric+"]")+
+      const others=matches.filter((r)=>r!==route).map((r)=>[r.prefix===route?.prefix?"Not installed":"Also matches",short(r)+
         (r.installed===false?" · inactive: next hop "+r.nh+" not reachable":r.prefix===route?.prefix?" · not installed: AD "+r.ad+" > "+route.ad:" · less specific (/"+r.prefix.split("/")[1]+" < /"+route.prefix.split("/")[1]+")")]);
       const lid="lookup"+sfx(), lhop=k>1?{hop:true}:{};
       if (!route) {
         add(X,lid,"Lookup","No route to "+dstIp,name+" has no route that covers "+dstIp+(rib.all.some((r)=>r.proto==="bgp")||net.bgp.has(X)?" in its RIB: BGP installed nothing usable for it":"")+", and no default route. ",
-          [["Destination",dstIp],["Route","None"],...others],{on:name,cmd:"show ip route "+dstIp,why:"% Network not in table."},lhop,{read:{ip:["dst"]}});
+          [["Destination",dstIp],["Route","None"],...others],{on:name,cmd:"show ip route "+dstIp,why:dx("% Network not in table.","No route covers "+dstIp+".")},lhop,{read:{ip:["dst"]}});
         const d=net.bgp.get(X)&&[...net.bgp.get(X)].find(([p])=>inPrefix(parsePrefix(p),ipNumber(dstIp)));
         const lostPaths=d?d[1].paths.map((p)=>p.from+" via "+p.nh+" · "+(p.lost??"")).join("; "):"";
-        add(X,"stop","No route","Dropped on "+name,name+" drops the packet (and sends ICMP unreachable): nothing in its routing table covers "+dstIp+"."+(d?" BGP has "+d[1].paths.length+" path(s) for "+d[0]+", none usable: "+lostPaths+". Without next-hop-self the iBGP peer keeps the eBGP next hop, which is not in "+name+"'s IGP: set neighbor … next-hop-self on the other edge, or advertise the ISP link into OSPF.":""),
+        add(X,"stop","No route","Dropped on "+name,name+" drops the packet (and sends ICMP unreachable): nothing in its routing table covers "+dstIp+"."+(d?" BGP has "+d[1].paths.length+" path(s) for "+d[0]+", none usable: "+lostPaths+". Without next-hop-self the iBGP peer keeps the eBGP next hop, which is not in "+name+"'s IGP: set neighbor … next-hop-self on the other edge"+dx("",", under router bgp "+cfg.bgpAs+" address-family ipv4 unicast")+", or advertise the ISP link into OSPF.":""),
           [["Result","No route → drop"],...(d?[["BGP paths",lostPaths]]:[])],
-          d?{on:name,cmd:"show ip bgp "+d[0],why:"The path is listed, but with next hop "+d[1].paths[0].nh+" (inaccessible) and no '>': it is not best and not installed."}:{on:name,cmd:"show ip route "+dstIp,why:"% Network not in table."},
+          d?(cx?{on:name,cmd:"show bgp ipv4 unicast "+d[0],why:d[0]+": "+d[1].paths.length+" path(s), next hop "+d[1].paths[0].nh+" not reachable: no best path, nothing installed."}:
+            {on:name,cmd:"show ip bgp "+d[0],why:"The path is listed, but with next hop "+d[1].paths[0].nh+" (inaccessible) and no '>': it is not best and not installed."}):{on:name,cmd:"show ip route "+dstIp,why:dx("% Network not in table.","No route covers "+dstIp+".")},
           {drop:true,badge:{text:"no route to "+dstIp,tone:"deny"}},{read:{ip:["dst"]}});
         outcome="unreachable"; stopText="No route on "+name; break;
       }
@@ -449,78 +467,89 @@ const CampusRouting = (() => {
       let why="", rf=[], cmd="show ip route "+route.prefix, cwhy="";
       const o=route.ospf;
       const lessSpecific=matches.some((r)=>parsePrefix(r.prefix).length<parsePrefix(route.prefix).length);
-      if (route.proto==="connected") { why=dstIp+" is in "+route.prefix+", directly connected on "+route.iface+"."; cwhy="Known via \"connected\", distance 0, metric 0, via "+route.iface+"."; }
-      else if (route.proto==="static") { why="A static route (AD "+route.ad+") to "+route.prefix+" via "+route.nh+"."; cwhy="Known via \"static\", distance "+route.ad+", metric 0; Routing Descriptor Blocks: * "+route.nh+"."; }
+      if (route.proto==="connected") { why=dstIp+" is in "+route.prefix+", directly connected on "+route.iface+"."; cwhy=dx("Known via \"connected\", distance 0, metric 0, via "+route.iface+".",route.prefix+", "+route.iface+", connected, distance/metric 0/0."); }
+      else if (route.proto==="static") { why="A static route (AD "+route.ad+") to "+route.prefix+(cx&&route.nh==="Null0"?", a nullroute":" via "+route.nh)+"."; cwhy=dx("Known via \"static\", distance "+route.ad+", metric 0; Routing Descriptor Blocks: * "+route.nh+".",route.prefix+(route.nh==="Null0"?", nullroute":" via "+route.nh)+", static, distance/metric "+route.ad+"/0."); }
       else if (route.proto==="ospf") {
         const ds=net.direct(X,route);
         if (o.type==="intra") {
           const area=o.area, sp=net.spf(area,X);
           const nbrs=[...I.links.values()].filter((l)=>l.area===area&&(l.a===X||l.b===X)&&(!net.downLink||l.id!==net.downLink.id)&&net.up(l.a)&&net.up(l.b));
-          rf=nbrs.map((l)=>{const v=l.a===X?l.b:l.a, c=l.a===X?l.cost:l.costB??l.cost;const t=Math.min(...o.adv.map((a)=>(a===v?0:net.spf(area,v).dist.get(a)??Infinity)+(o.stub??0)));
+          rf=nbrs.map((l)=>{const v=l.a===X?l.b:l.a, c=l.a===X?l.cost:l.costB??l.cost;const t=Math.min(...o.adv.map((a)=>(a===v?0:net.spf(o.area,v).dist.get(a)??Infinity)+(o.stub??0)));
             return ["Via "+R(v).name+" ("+(l.a===X?l.aIf:l.bIf)+")",c+" + "+t+" = "+(c+t)+(c+t===o.cost?(ds.some((h)=>h.to===v)?" · chosen":""):" · higher cost")];});
-          why="Intra-area (area "+area+"): SPF gives cost "+o.cost+" to "+route.prefix+" ("+o.adv.map((a)=>R(a).name).join(", ")+" advertises it). Intra-area routes beat inter-area and external ones. "+(sp?"":"");
-          cwhy="Known via \"ospf 1\", distance 110, metric "+o.cost+", type intra area; Routing Descriptor Blocks: "+ds.map((h)=>"* "+h.ip+", via "+h.iface).join(" ");
+          why="Intra-area (area "+(cx?ipString(area):area)+"): SPF gives cost "+o.cost+" to "+route.prefix+" ("+o.adv.map((a)=>R(a).name).join(", ")+" advertises it). Intra-area routes beat inter-area and external ones. "+(sp?"":"");
+          cwhy=dx("Known via \"ospf 1\", distance 110, metric "+o.cost+", type intra area; Routing Descriptor Blocks: "+ds.map((h)=>"* "+h.ip+", via "+h.iface).join(" "),
+            route.prefix+": "+ds.map((h)=>"via "+h.ip+", "+h.iface).join("; ")+", OSPF intra-area, distance/metric 110/"+o.cost+".");
         } else if (o.type==="inter") {
           rf=o.offers.map((f)=>["Type-3 from "+R(f.abr).name,f.to+" to the ABR + "+f.metric+" = "+f.cost+(f.cost===o.cost?" · chosen":" · higher cost")]);
-          why="Inter-area: "+route.prefix+" is in another area; each ABR advertises it into area "+o.area+" as a Type-3 summary with its own cost, and "+name+" adds its cost to that ABR. Lowest total: "+o.cost+" via "+o.via.map((a)=>R(a).name).join(", ")+".";
-          cmd="show ip ospf database summary "+route.prefix.split("/")[0];
-          cwhy="Summary Net Link States: "+o.offers.map((f)=>"Advertising Router "+R(f.abr).rid+" Metric: "+f.metric).join("; ")+". The route table shows O IA ["+"110/"+o.cost+"].";
+          why="Inter-area: "+route.prefix+" is in another area; each ABR advertises it into area "+area(o.area)+" as a Type-3 summary with its own cost, and "+name+" adds its cost to that ABR. Lowest total: "+o.cost+" via "+o.via.map((a)=>R(a).name).join(", ")+".";
+          cmd=dx("show ip ospf database summary "+route.prefix.split("/")[0],"show ip ospf lsdb");
+          cwhy=dx("Summary Net Link States: "+o.offers.map((f)=>"Advertising Router "+R(f.abr).rid+" Metric: "+f.metric).join("; ")+". The route table shows O IA ["+"110/"+o.cost+"].",
+            "Inter-area summary (Type-3) LSAs for "+route.prefix.split("/")[0]+": "+o.offers.map((f)=>"advertising router "+R(f.abr).rid+", metric "+f.metric).join("; ")+". show ip route lists it as OSPF inter-area, 110/"+o.cost+".");
         } else {
-          rf=o.offers.map((f)=>[(f.type)+" from "+R(f.asbr).name,f.type==="E1"?f.metric+" + "+f.fwd+" to the ASBR = "+f.total+(o.win.includes(f)?" · chosen":o.type==="E1"?" · higher cost":""):
-            "metric "+f.metric+", forward cost "+f.fwd+(o.win.includes(f)?" · chosen":o.type==="E1"?" · E2 loses to any E1":" · "+(f.metric>o.cost?"higher metric":"higher forward cost"))]);
-          why=(route.prefix==="0.0.0.0/0"?"The default route":route.prefix)+" is external (Type-5 from "+o.via.map((a)=>R(a).name).join(", ")+"). "+(o.type==="E1"?"E1: the cost is the external metric plus the cost to the ASBR ("+o.cost+"). An E1 route always beats an E2 route for the same prefix, whatever the numbers.":
-            "E2: the cost stays the external metric ("+o.cost+") everywhere; only when two E2 routes tie does the forwarding cost to the ASBR ("+o.fwd+" here) decide.");
-          cmd=route.prefix==="0.0.0.0/0"?"show ip route 0.0.0.0":"show ip ospf database external "+route.prefix.split("/")[0];
-          cwhy=route.prefix==="0.0.0.0/0"?"Known via \"ospf 1\", distance 110, metric "+o.cost+", candidate default path, type extern "+o.type.slice(1)+", forward metric "+o.fwd+".":
+          rf=o.offers.map((f)=>[dx(f.type,"Type "+f.type.slice(1))+" from "+R(f.asbr).name,f.type==="E1"?f.metric+" + "+f.fwd+" to the ASBR = "+f.total+(o.win.includes(f)?" · chosen":o.type==="E1"?" · higher cost":""):
+            "metric "+f.metric+", forward cost "+f.fwd+(o.win.includes(f)?" · chosen":o.type==="E1"?dx(" · E2 loses to any E1"," · type 2 loses to any type 1"):" · "+(f.metric>o.cost?"higher metric":"higher forward cost"))]);
+          why=(route.prefix==="0.0.0.0/0"?"The default route":route.prefix)+" is external (Type-5 from "+o.via.map((a)=>R(a).name).join(", ")+"). "+(o.type==="E1"?dx("E1","External type 1")+": the cost is the external metric plus the cost to the ASBR ("+o.cost+"). "+dx("An E1 route always beats an E2 route","A type 1 route always beats a type 2 route")+" for the same prefix, whatever the numbers.":
+            dx("E2","External type 2")+": the cost stays the external metric ("+o.cost+") everywhere; only when two "+dx("E2 routes","type 2 routes")+" tie does the forwarding cost to the ASBR ("+o.fwd+" here) decide.");
+          cmd=route.prefix==="0.0.0.0/0"?dx("show ip route 0.0.0.0","show ip route 0.0.0.0/0"):dx("show ip ospf database external "+route.prefix.split("/")[0],"show ip ospf lsdb");
+          cwhy=cx?(route.prefix==="0.0.0.0/0"?"0.0.0.0/0 via "+ds.map((h)=>h.ip).join(", ")+", OSPF external type "+o.type.slice(1)+", distance/metric 110/"+o.cost+" (forwarding cost "+o.fwd+").":
+              "AS external (Type-5) LSAs for "+route.prefix.split("/")[0]+": "+o.offers.map((f)=>"advertising router "+R(f.asbr).rid+", metric type "+f.type.slice(1)+", metric "+f.metric).join("; ")+"."):
+            route.prefix==="0.0.0.0/0"?"Known via \"ospf 1\", distance 110, metric "+o.cost+", candidate default path, type extern "+o.type.slice(1)+", forward metric "+o.fwd+".":
             "AS External Link States: "+o.offers.map((f)=>"Advertising Router "+R(f.asbr).rid+" Metric Type: "+f.type.slice(1)+" Metric: "+f.metric).join("; ")+".";
         }
-        if (ds.length>1) { hop.ecmp=ds.map((h)=>net.nameOf(h.to)); rf.push(["ECMP",ds.length+" equal-cost paths ("+hop.ecmp.join(", ")+"): CEF hashes each flow onto one; the twin follows the first"]); }
-        for (const h of o.hidden??[]) rf.push(["Not used",(h.type==="inter"?"O IA":"O "+h.type)+" "+route.prefix+" · "+(h.type==="inter"?"inter-area loses to intra-area":"external loses to an intra/inter-area route")]);
+        if (ds.length>1) { hop.ecmp=ds.map((h)=>net.nameOf(h.to)); rf.push(["ECMP",ds.length+" equal-cost paths ("+hop.ecmp.join(", ")+"): "+dx("CEF hashes","the switch hashes")+" each flow onto one; the twin follows the first"]); }
+        for (const h of o.hidden??[]) rf.push(["Not used",(cx?ospfWord(h.type):h.type==="inter"?"O IA":"O "+h.type)+" "+route.prefix+" · "+(h.type==="inter"?"inter-area loses to intra-area":"external loses to an intra/inter-area route")]);
       } else {
         why="BGP best path for "+route.prefix+" ("+(route.ad===20?"eBGP, AD 20":"iBGP, AD 200")+"), next hop "+route.nh+".";
-        cwhy="Known via \"bgp "+cfg.bgpAs+"\", distance "+route.ad+", metric "+route.metric+(route.ad===200?", type internal":"; Tag "+route.bgp.best.neighborAs+", type external")+"; Routing Descriptor Blocks: * "+route.nh+", from "+route.bgp.best.peerIp+".";
+        cwhy=dx("Known via \"bgp "+cfg.bgpAs+"\", distance "+route.ad+", metric "+route.metric+(route.ad===200?", type internal":"; Tag "+route.bgp.best.neighborAs+", type external")+"; Routing Descriptor Blocks: * "+route.nh+", from "+route.bgp.best.peerIp+".",
+          route.prefix+" via "+route.nh+", BGP ("+(route.ad===200?"iBGP":"eBGP")+"), distance/metric "+route.ad+"/"+route.metric+".");
       }
-      if (lessSpecific||others.some(([k])=>k==="Not installed")) { cmd="show ip route "+dstIp; cwhy="Longest match first: the router prints the entry for "+route.prefix+". "+cwhy; }
-      add(X,lid,"Lookup","Look up "+dstIp+": "+route.code+" "+route.prefix,
+      if (lessSpecific||others.some(([k])=>k==="Not installed")) { cmd="show ip route "+dstIp; cwhy="Longest match first: the "+dx("router","switch")+" prints the entry for "+route.prefix+". "+cwhy; }
+      add(X,lid,"Lookup","Look up "+dstIp+": "+(cx?kindOf(route):route.code)+" "+route.prefix,
         why+(others.length?" Longest-prefix match comes first; administrative distance only decides between routes to the same prefix.":""),
-        [["Destination",dstIp],["Chosen",routeText(net,X,route)],...rf,...others],{on:name,cmd,why:cwhy},lhop,{read:{ip:["dst"]}});
+        [["Destination",dstIp],["Chosen",rt(X,route)],...rf,...others],{on:name,cmd,why:cwhy},lhop,{read:{ip:["dst"]}});
       // ---- deliver on a connected network ----
       if (route.proto==="connected") {
         const h=[...I.hosts.values()].find((x)=>x.ip===dstIp&&I.nets.get(x.network)?.prefix===route.prefix);
         ttl--;
-        if (!h) { add(X,"stop","No host","Nothing answers at "+dstIp,"ARP for "+dstIp+" on "+route.iface+" gets no reply: no host has that address.",[["Interface",route.iface]],{on:name,cmd:"show ip arp "+dstIp,why:"Incomplete."},{drop:true},{});outcome="unreachable";stopText="No host at "+dstIp;break; }
-        add(X,"deliver","Deliver","Deliver to "+h.name,name+" rewrites the frame: source MAC "+R(X).mac+" (its own), destination MAC "+h.mac+" ("+h.name+", from ARP), decrements the TTL to "+ttl+" and sends it out of "+route.iface+".",
-          [["Interface",route.iface],["Host",h.name+" · "+h.ip+" · "+h.mac],["TTL",String(ttl)]],{on:name,cmd:"show ip arp "+dstIp,why:"Internet  "+dstIp+"  "+h.mac+"  ARPA  "+route.iface+"."},{},{eth:[R(X).mac,h.mac],ttl});
+        if (!h) { add(X,"stop","No host","Nothing answers at "+dstIp,"ARP for "+dstIp+" on "+route.iface+" gets no reply: no host has that address.",[["Interface",route.iface]],dx({on:name,cmd:"show ip arp "+dstIp,why:"Incomplete."},{on:name,cmd:"show arp",why:"No resolved entry for "+dstIp+"."}),{drop:true},{});outcome="unreachable";stopText="No host at "+dstIp;break; }
+        add(X,"deliver","Deliver","Deliver to "+h.name,name+" rewrites the frame: source MAC "+M(R(X).mac)+" (its own), destination MAC "+M(h.mac)+" ("+h.name+", from ARP), decrements the TTL to "+ttl+" and sends it out of "+route.iface+".",
+          [["Interface",route.iface],["Host",h.name+" · "+h.ip+" · "+M(h.mac)],["TTL",String(ttl)]],dx({on:name,cmd:"show ip arp "+dstIp,why:"Internet  "+dstIp+"  "+h.mac+"  ARPA  "+route.iface+"."},
+            {on:name,cmd:"show arp",why:dstIp+" · "+M(h.mac)+" · "+route.iface+" · reachable."}),{},{eth:[R(X).mac,h.mac],ttl});
         end={kind:"host",id:h.id}; break;
       }
-      if (route.nh==="Null0") { add(X,"stop","Null0","Dropped: route to Null0","The longest match points at Null0: "+name+" discards the packet.",[["Route",route.prefix]],{on:name,cmd:"show ip route "+route.prefix,why:"directly connected, Null0"},{drop:true,badge:{text:"Null0",tone:"deny"}},{});outcome="unreachable";stopText="Null0 on "+name;break; }
+      if (route.nh==="Null0") { const nr=dx("Null0","nullroute"); add(X,"stop",nr,"Dropped: route to "+nr,"The longest match points at "+dx("Null0","a nullroute (ip route "+route.prefix+" nullroute)")+": "+name+" discards the packet.",[["Route",route.prefix]],{on:name,cmd:"show ip route "+route.prefix,why:dx("directly connected, Null0",route.prefix+", nullroute, static.")},{drop:true,badge:{text:nr,tone:"deny"}},{});outcome="unreachable";stopText=nr+" on "+name;break; }
       if (route.proto==="bgp") {
         const d=route.bgp, lab=(p)=>p.from+(p.ebgp?" (eBGP)":" (iBGP, "+p.orig+")");
         hop.decided=d.decided;
         const winText={"local-pref":"local preference "+d.best.lp,"as-path":"the shorter AS path ("+d.best.asPath.length+")",med:"the lower MED ("+d.best.med+") from AS "+d.best.neighborAs,ebgp:"eBGP over iBGP",igp:"the IGP metric to the next hop","router-id":"the lowest router ID",neighbor:"the lowest neighbour address",weight:"weight","only path":"the only usable path",origin:"origin"}[d.decided]??d.decided;
         add(X,"bestpath"+sfx(),"Best path","BGP best path: "+winText,
           name+" has "+d.paths.length+" path(s) for "+route.prefix+". The decision process runs in order (weight, local preference, locally originated, AS-path length, origin, MED, eBGP over iBGP, IGP metric to the next hop, router ID) and stops at the first step that leaves one path. Decided by "+winText+": "+lab(d.best)+". "+
-          (d.paths.some((p)=>!p.valid)?"Paths whose next hop is not in the RIB are inaccessible and never compared. ":"")+"MED (compared only between paths whose first AS is the same, unless bgp always-compare-med; a missing MED counts as 0). The twin groups paths by neighbouring AS, so its result does not depend on arrival order; IOS XE gives that result with bgp deterministic-med, while by default it compares paths in arrival order (newest first).",
+          (d.paths.some((p)=>!p.valid)?"Paths whose next hop is not in the RIB are inaccessible and never compared. ":"")+"MED (compared only between paths whose first AS is the same, unless bgp always-compare-med; a missing MED counts as 0). "+
+            dx("The twin groups paths by neighbouring AS, so its result does not depend on arrival order; IOS XE gives that result with bgp deterministic-med, while by default it compares paths in arrival order (newest first).","The twin groups paths by neighbouring AS, so its result does not depend on the order the paths arrived in."),
           [...d.paths.map((p)=>["Path from "+lab(p),"LP "+p.lp+" · AS path "+asText(p)+" · MED "+p.med+" · next hop "+p.nh+(p===d.best?" · best":" · lost: "+(p.lost??""))]),["Decided by",d.decided]],
+          cx?{on:name,cmd:"show bgp ipv4 unicast "+route.prefix,why:d.paths.length+" path(s) for "+route.prefix+"; best: AS path "+d.best.asPath.join(" ")+" from "+d.best.peerIp+". "+d.paths.map((p)=>"AS path "+p.asPath.join(" ")+", next hop "+p.nh+(p.valid?"":" (not reachable)")+", local preference "+p.lp+(p.med?", MED "+p.med:"")).join(" | ")}:
           {on:name,cmd:"show ip bgp "+route.prefix,why:"Paths: ("+d.paths.length+" available, best #"+(d.paths.indexOf(d.best)+1)+"). "+d.paths.map((p)=>p.asPath.join(" ")+", from "+p.peerIp+(p.valid?"":" (inaccessible)")+", localpref "+p.lp+(p.med?", metric "+p.med:"")).join(" | ")},{},{});
       }
       const ds=net.direct(X,route);
-      if (!ds||!ds.length) { add(X,"stop","No next hop","Dropped: next hop "+route.nh+" unresolved",name+" cannot resolve "+route.nh+".",[],{on:name,cmd:"show ip route "+route.nh,why:"% Network not in table."},{drop:true},{});outcome="unreachable";stopText="Next hop unresolved on "+name;break; }
+      if (!ds||!ds.length) { add(X,"stop","No next hop","Dropped: next hop "+route.nh+" unresolved",name+" cannot resolve "+route.nh+".",[],{on:name,cmd:"show ip route "+route.nh,why:dx("% Network not in table.","No route covers "+route.nh+".")},{drop:true},{});outcome="unreachable";stopText="Next hop unresolved on "+name;break; }
       const h=ds[0];
-      if (h.recursive) add(X,"resolve"+sfx(),"Resolve","Resolve next hop "+route.nh,"The route's next hop "+route.nh+" is not on a connected subnet, so "+name+" looks it up again (recursive lookup): "+routeText(net,X,h.recursive)+". CEF stores the result, so each packet needs one lookup.",
-        [["Next hop",route.nh],["Resolved by",routeText(net,X,h.recursive)],["Out",h.iface+" → "+h.ip]],{on:name,cmd:"show ip cef "+route.prefix+" detail",why:route.prefix+": recursive via "+route.nh+", nexthop "+h.ip+" "+h.iface+"."},{},{});
+      if (h.recursive) add(X,"resolve"+sfx(),"Resolve","Resolve next hop "+route.nh,"The route's next hop "+route.nh+" is not on a connected subnet, so "+name+" looks it up again (recursive lookup): "+rt(X,h.recursive)+". "+dx("CEF stores the result","The forwarding table (FIB) stores the result")+", so each packet needs one lookup.",
+        [["Next hop",route.nh],["Resolved by",rt(X,h.recursive)],["Out",h.iface+" → "+h.ip]],
+        cx?{on:name,cmd:"show ip route "+route.nh,why:route.nh+" is reached via "+h.ip+", "+h.iface+" ("+kindOf(h.recursive)+"): the BGP route "+route.prefix+" forwards there."}:
+        {on:name,cmd:"show ip cef "+route.prefix+" detail",why:route.prefix+": recursive via "+route.nh+", nexthop "+h.ip+" "+h.iface+"."},{},{});
       ttl--;
       const nextName=net.nameOf(h.to), nmac=macOf(h.to);
       const loop=I.R.has(h.to)&&visited.includes(h.to)&&visited.indexOf(X)<visited.length-1;
-      add(X,"forward"+sfx(),"Forward","Forward to "+nextName+" ("+h.ip+")",name+" sends the packet out of "+h.iface+" to "+nextName+": new source MAC "+R(X).mac+", destination MAC "+(nmac??"of "+h.ip+" (ARP)")+", TTL "+(ttl+1)+" → "+ttl+". The IP addresses do not change."+(ds.length>1?" ECMP: CEF hashes the flow's addresses onto one of "+ds.length+" next hops; another flow may take "+ds.slice(1).map((x)=>net.nameOf(x.to)).join(", ")+".":""),
+      add(X,"forward"+sfx(),"Forward","Forward to "+nextName+" ("+h.ip+")",name+" sends the packet out of "+h.iface+" to "+nextName+": new source MAC "+M(R(X).mac)+", destination MAC "+(M(nmac)??"of "+h.ip+" (ARP)")+", TTL "+(ttl+1)+" → "+ttl+". The IP addresses do not change."+(ds.length>1?" ECMP: "+dx("CEF hashes","the switch hashes")+" the flow's addresses onto one of "+ds.length+" next hops; another flow may take "+ds.slice(1).map((x)=>net.nameOf(x.to)).join(", ")+".":""),
         [["Out",h.iface],["Next hop",h.ip+" · "+nextName],["TTL",String(ttl)]],
+        cx?{on:name,cmd:"show ip route "+route.prefix,why:route.prefix+": "+ds.map((x)=>"via "+x.ip+", "+x.iface).join("; ")+(ds.length>1?" (equal cost: the hardware hashes each flow onto one; this flow's is "+h.iface+")":"")+"."}:
         ds.length>1?{on:name,cmd:"show ip cef exact-route "+src.ip+" "+dstIp,why:src.ip+" -> "+dstIp+" => IP adj out of "+h.iface+", addr "+h.ip+" (this flow's hash; others may use "+ds.slice(1).map((x)=>x.iface).join(", ")+")."}:
           {on:name,cmd:"show ip cef "+dstIp,why:"nexthop "+h.ip+" "+h.iface+"."},
         loop?{badge:{text:"back to "+nextName,tone:"deny"}}:{},{eth:[R(X).mac,nmac??null],ttl});
       if (loop) {
         add(X,"stop","Loop","Routing loop: back to "+nextName,name+" sends the packet back to "+nextName+", which already forwarded it here: "+nextName+" will send it to "+name+" again, until the TTL reaches 0 and a router returns ICMP time exceeded. "+
-          (I.peers.some((p)=>p.router===X)?"":name+" runs no BGP: its best match is "+routeText(net,X,route)+". ")+"When iBGP peers reach each other through routers that do not run BGP, those routers must know the destinations (full-mesh iBGP or redistribution) or the edges must tunnel (MPLS, GRE).",
-          [["Loop",visited.map((v)=>R(v).name).join(" → ")+" → "+nextName]],{on:R(visited[0]).name,cmd:"traceroute "+dstIp+" source "+srcNet.interface,why:"The hops alternate between "+name+" and "+nextName+" until the trace gives up."},{drop:true,badge:{text:"routing loop",tone:"deny"}},{read:{ip:["TTL"]}});
+          (I.peers.some((p)=>p.router===X)?"":name+" runs no BGP: its best match is "+rt(X,route)+". ")+"When iBGP peers reach each other through routers that do not run BGP, those routers must know the destinations (full-mesh iBGP or redistribution) or the edges must tunnel (MPLS, GRE).",
+          [["Loop",visited.map((v)=>R(v).name).join(" → ")+" → "+nextName]],{on:R(visited[0]).name,cmd:"traceroute "+dstIp+" source "+dx(srcNet.interface,srcNet.gw),why:"The hops alternate between "+name+" and "+nextName+" until the trace gives up."},{drop:true,badge:{text:"routing loop",tone:"deny"}},{read:{ip:["TTL"]}});
         outcome="unreachable"; stopText="Routing loop between "+name+" and "+nextName; break;
       }
       if (h.ext) {
@@ -531,6 +560,7 @@ const CampusRouting = (() => {
         if (!p||!target) { add(h.to,"stop","Outside","Handed to "+x.name,x.name+" receives the packet; the twin does not model what lies beyond it.",[["Outside router",x.name]],{on:name,cmd:"traceroute "+dstIp,why:"The trace leaves the network at "+x.name+"."},{},{});outcome="unreachable";stopText="Handed to "+x.name;end={kind:"ext",id:h.to};break; }
         add(h.to,"deliver","Outside","Handed to "+x.name+(x.asn?" (AS "+x.asn+")":""),x.name+" "+(bgpR?"advertised "+p+" (AS path "+bgpR.asPath.join(" ")+") and carries the packet on":"has "+p+" behind it and delivers it")+" to "+target.name+" ("+dstIp+"). The twin does not model the network beyond "+x.name+".",
           [["Outside router",x.name+(x.asn?" · AS "+x.asn:"")],["Prefix",p],["Destination",target.name+" · "+dstIp]],
+          cx?(bgpR?{on:name,cmd:"show bgp ipv4 unicast "+p,why:p+" from "+lnk.extIp+", AS path "+bgpR.asPath.join(" ")+"."}:{on:name,cmd:"show arp",why:lnk.extIp+" · "+M(x.mac)+" · "+lnk.interface+": "+x.name+"'s MAC."}):
           bgpR?{on:name,cmd:"show ip bgp neighbors "+lnk.extIp+" received-routes",why:p+" from "+lnk.extIp+", path "+bgpR.asPath.join(" ")+" (needs soft-reconfiguration inbound on the neighbour)."}:{on:name,cmd:"show ip arp "+lnk.extIp,why:x.name+"'s MAC on "+lnk.interface+"."},
           {badge:{text:"→ "+x.name,tone:"permit"}},{read:{ip:["dst"]}});
         end={kind:"ext",id:h.to}; break;
@@ -544,7 +574,7 @@ const CampusRouting = (() => {
     const dstRouter=dstHost?I.nets.get(dstHost.network).router:null;
     const focus=[...new Set([...visited,...(dstRouter?[dstRouter]:[])])].filter((id)=>leaves.includes(id));
     const plan=Core.layout.fabric(leaves,spines,focus), xyz=plan.xyz, nodes={};
-    const tagOf=(r)=>{const a=[...I.areas.get(r.id)].sort((x,y)=>x-y);return (net.isAbr(r.id)?"ABR "+a.join("/"):"area "+a.join("/"))+(r.redistStatic||r.defaultInfo?" · ASBR":"")+(I.peers.some((p)=>p.router===r.id)?" · BGP":"");};
+    const tagOf=(r)=>{const a=[...I.areas.get(r.id)].sort((x,y)=>x-y).map(area);return (net.isAbr(r.id)?"ABR "+a.join(dx("/"," + ")):"area "+a.join("/"))+(r.redistStatic||r.defaultInfo?" · ASBR":"")+(I.peers.some((p)=>p.router===r.id)?" · BGP":"");};
     for (const r of cfg.routers) nodes[r.id]={type:"Router",label:r.name,xyz:xyz[r.id],
       ...(plan.compact.has(r.id)?{compact:true}:r.id===down?{}:{pipeline:true,standby:["Lookup","Forward"],tag:tagOf(r),...(spines.includes(r.id)?{size:"slim"}:{})})};
     const open=(id)=>nodes[id]&&!nodes[id].compact;
@@ -657,12 +687,50 @@ const CampusRouting = (() => {
     rlinks:[{key:"cost",label:"OSPF cost",type:"int"}],
     bgpRoutes:[{key:"localPref",label:"Local preference (inbound)",type:"int",optional:true},{key:"med",label:"MED",type:"int",optional:true}]};
 
+  // ---- Routing summary, per dialect ----
+  const summaryIn=(cx)=>(cfg)=>({title:cfg.name+" · OSPF + BGP AS "+cfg.bgpAs+" · "+(cfg.routers??[]).length+(cx?" switches":" routers"),
+    cards:(cfg.routers??[]).map((r)=>({title:r.name,info:"Router ID "+r.rid+(r.redistStatic?" · redistributes static as "+(cx?"external type "+r.redistStatic.type.slice(1):r.redistStatic.type):"")+
+      (r.defaultInfo?" · originates a default ("+(cx?"external type "+r.defaultInfo.type.slice(1):r.defaultInfo.type)+")":"")}))});
+  // ---- HPE Aruba AOS-CX: the same network on CX switches (CX 8360/8400 core and edge, routing to the ISPs) ----
+  const aoscx={title:"Campus routing: OSPF and BGP path selection (AOS-CX)",summary:summaryIn(true),
+    schemaLabels:{routers:{rid:"Router ID (loopback0)"}},typeLabels:{routers:"Switch"},
+    packs:{
+      intra:{summary:"PC-A to PC-B inside area 0.0.0.1. The direct Dist-1–Dist-2 link (cost 30) is one hop, but two hops through either core cost 10 + 10: the cheaper, longer path wins, and both cores tie (ECMP). The switch hashes each flow onto one of them; the twin follows the first.",
+        verify:["show ip route {rhosts.pc-b.ip}  ({routers.dist1.name}: two next hops, via {routers.core1.name} and {routers.core2.name}, 110/21)","show ip ospf interface  ({routers.dist1.name}: the cost of each interface)",
+          "show ip ospf neighbors  ({routers.dist1.name}: full adjacencies with both cores and {routers.dist2.name})","show ip ospf lsdb  (the router LSA of {routers.dist2.rid}: the stub network for vlan20 and the link costs)"]},
+      inter:{summary:"PC-B in area 0.0.0.1 reaches the App server in area 0.0.0.0. Both ABRs advertise 10.2.10.0/24 into area 0.0.0.1 as Type-3 summaries: Core-1 with cost 11, Core-2 with 16. Dist-2 adds its cost to each ABR and picks Core-1 (21 against 26).",
+        verify:["show ip ospf lsdb  ({routers.dist2.name}: one inter-area summary LSA for 10.2.10.0 per ABR, with its metric)","show ip ospf border-routers  ({routers.dist2.name}: the ABRs and ASBRs and the cost to each)","show ip route ospf  ({routers.dist2.name}: the inter-area routes)"]},
+      external:{summary:"Both edges redistribute a static route to the partner's 172.20.0.0/16: Edge-1 as external type 2, metric 20, Edge-2 as external type 1, metric 5. From Dist-1 the type 1 route costs 35 (5 + 30 to Edge-2) and the type 2 route only 20, yet type 1 wins: OSPF prefers external type 1 over type 2 whatever the numbers.",
+        verify:["show ip ospf lsdb  (any switch: two AS external LSAs for 172.20.0.0, metric type 1 from {routers.edge2.rid}, metric type 2 from {routers.edge1.rid})","show ip ospf border-routers  ({routers.dist1.name}: the cost to each ASBR, learned from Type-4 summaries)",
+        "show running-config  ({routers.edge2.name}: under router ospf 1, redistribute static route-map PARTNER-E1; the route-map has set metric-type type-1)"]},
+      lpm:{verify:["show ip route {rhosts.srv-db.ip}  ({routers.dist1.name}: the /24, OSPF)","show ip route static  ({routers.dist1.name}: the /16 is still installed, used for other 10.2.x addresses)"]},
+      ad:{verify:["show ip route {rhosts.srv-db.ip}  ({routers.dist2.name}: static, distance 1)","show ip ospf routes  ({routers.dist2.name}: OSPF still has its path; it is not in the route table)"]},
+      "bgp-lp":{verify:["show bgp ipv4 unicast 203.0.113.0/24  ({routers.edge1.name}: best path via {routers.edge2.rid}, local preference 200, internal)","show bgp ipv4 unicast summary  ({routers.edge2.name}: the sessions to ISP-A, ISP-B and {routers.edge1.name} established)",
+        "show ip route 203.0.113.0/24  ({routers.edge1.name}: via {routers.edge2.rid}, resolved through OSPF)"]},
+      "bgp-med":{verify:["show bgp ipv4 unicast 198.51.100.0/24  ({routers.edge1.name}: MED 10 via {routers.edge2.rid} is best, MED 50 from 192.0.2.1 is not)","show bgp ipv4 unicast 198.51.100.0/24  ({routers.edge2.name}: the ISP-B path has the longer AS path)"]},
+      "bgp-ebgp":{verify:["show bgp ipv4 unicast 198.18.10.0/24  ({routers.edge1.name}: the external path is best; the internal path from {routers.edge2.rid} is not)"]},
+      "bgp-nh":{verify:["show bgp ipv4 unicast 198.18.20.0/24  ({routers.edge1.name}: next hop 192.0.2.5, not reachable, no best path)","show ip route 192.0.2.5  ({routers.edge1.name}: no route)",
+        "show running-config  ({routers.edge2.name}: under router bgp, neighbor {routers.edge1.rid} next-hop-self in address-family ipv4 unicast)"]},
+      failure:{verify:["show ip ospf neighbors  ({routers.core1.name}: the adjacency with {routers.dc1.name} is gone)","show ip route {rhosts.srv-app.ip}  ({routers.dist1.name}: OSPF inter-area via {routers.core2.name}, 110/26)","traceroute 203.0.113.10  (from {rhosts.pc-a.name}: hops alternate between {routers.edge1.name} and {routers.core1.name})"]}},
+    notes:["In HPE Aruba AOS-CX mode every router of this network is an AOS-CX switch routing in hardware (aggregation, core and data centre, and the two edges that route to the ISPs), one IPv4 routing table (VRF default) each. The walks, the route choices and the packets are the same as in the Cisco walk: the AOS-CX default administrative distances are equal (connected 0, static 1, eBGP 20, OSPF 110, iBGP 200). "+
+      "Forwarding is longest-prefix match first; administrative distance only chooses between routes to the same prefix. Next hops of static and BGP routes resolve recursively through the non-BGP routes, a default route included; the forwarding table holds the result. A discard static is ip route <prefix> nullroute.",
+      "OSPF (router ospf 1, area 0.0.0.1, ip ospf 1 area 0.0.0.1 and ip ospf cost 10 on each routed interface): one SPF per area on the interface costs (point-to-point links). Areas are written dotted, as AOS-CX shows them. Intra-area routes beat inter-area (Type-3 summaries: the ABR's cost plus the cost to the ABR; an ABR uses backbone summaries only), which beat external type 1, which beat external type 2. "+
+      "Type 1 adds the cost to the ASBR (through Type-4 summaries when the ASBR is in another area); type 2 keeps the external metric and uses the forwarding cost only to break ties. Equal costs give ECMP: the switch hashes each flow onto one next hop and the twin follows the first. loopback0 (the router ID) is advertised as a /32. The edges redistribute static routes (redistribute static route-map …, the route-map setting the metric and set metric-type type-1 or type-2) and Edge-1 originates the default (default-information originate always).",
+      "BGP (router bgp 65000, neighbors activated under address-family ipv4 unicast): eBGP to directly connected neighbours, iBGP between loopback0 addresses (update-source loopback0; up while each loopback is in the other's table). Only the best path is advertised to iBGP peers, and never an iBGP-learned one. "+
+      "Best path: next hop reachable, weight, local preference, locally originated, AS-path length, origin, MED (compared only between paths whose first AS is the same, unless always-compare-med; a missing MED counts as 0), eBGP over iBGP, IGP metric to the next hop, router ID, neighbour address. The twin groups paths by neighbouring AS, so its result does not depend on arrival order. Inbound route-maps appear only as the local preference, MED and weight a route arrives with.",
+      "The x-ray rewrites the Ethernet header at each routed hop with one MAC per switch (real switches use the system MAC or one per VLAN interface) and decrements the TTL (64 from the host, illustrative). ARP is assumed resolved. The twin stops at the ISP or partner router: nothing beyond it is modelled.",
+      "Not modelled: VSX and active-gateway, IS-IS, RIP, stub/totally stubby/NSSA areas, virtual links, area summarisation, OSPF forwarding addresses, DR/BDR on broadcast segments, route maps beyond local preference/MED/weight, redistribution into BGP, BGP multipath, route reflectors and confederations, policy-based routing, VRFs, IPv6. "+
+      "Commands follow AOS-CX 10.x (show ip route, show ip ospf neighbors, show ip ospf lsdb, show ip ospf border-routers, show bgp ipv4 unicast, show bgp ipv4 unicast summary, show arp); output differs between releases and is quoted from memory (≈)."],
+    links:[["RFC 2328: OSPF Version 2","https://www.rfc-editor.org/rfc/rfc2328"],["RFC 4271: BGP-4","https://www.rfc-editor.org/rfc/rfc4271"],
+      ["HPE Aruba Networking AOS-CX documentation","https://arubanetworking.hpe.com/techdocs/AOS-CX/help_portal/Content/home.htm"]],
+    editorIntro:"The routing part of the lab: routers (each an AOS-CX switch here), rlinks (OSPF area and cost; interface names are shown as AOS-CX names), networks, rhosts, rtargets, statics (a discard static is shown as a nullroute), extRouters/extLinks (ISPs and partners), bgpAs, bgpPeers and bgpRoutes."};
+
   const flavor={id:"routing",label:"Routing (OSPF · BGP)",title:"Campus routing: OSPF and BGP path selection",
     tagline:"Follow a packet router by router and see why each one chose its route: longest match, administrative distance, OSPF route type and cost, and the BGP best-path step that decided.",
     sample,validate,trace,packs,schema,typeLabels:{rhosts:"Host",rtargets:"Outside host",routers:"Router",rlinks:"Link",bgpRoutes:"BGP route"},available,resolveFlow,entitiesFor,
+    ports:[["rlinks","aIf","a"],["rlinks","bIf","b"],["networks","interface","router"],["extLinks","interface","router"]],
     endpoints:(cfg)=>[...(cfg.rhosts??[]).map((h)=>[h.id,h.name+" ("+h.ip+")"]),...(cfg.rtargets??[]).map((t)=>[t.id,t.name+" ("+t.ip+")"])],
-    summary:(cfg)=>({title:cfg.name+" · OSPF + BGP AS "+cfg.bgpAs+" · "+(cfg.routers??[]).length+" routers",
-      cards:(cfg.routers??[]).map((r)=>({title:r.name,info:"Router ID "+r.rid+(r.redistStatic?" · redistributes static as "+r.redistStatic.type:"")+(r.defaultInfo?" · originates a default ("+r.defaultInfo.type+")":"")}))}),
+    summary:summaryIn(false),
     focusTargets:(cfg)=>(cfg.routers??[]).map(({id,name})=>[id,name]),
     failable:{label:"Unavailable router or link",choices:(cfg)=>[...(cfg.routers??[]).map(({id,name})=>[id,name]),
       ...(cfg.rlinks??[]).map(({a,b})=>["link:"+a+"-"+b,"Link "+(cfg.routers.find((r)=>r.id===a)?.name??a)+"–"+(cfg.routers.find((r)=>r.id===b)?.name??b)])]},
@@ -680,7 +748,8 @@ const CampusRouting = (() => {
     links:[["RFC 2328: OSPF Version 2","https://www.rfc-editor.org/rfc/rfc2328"],["RFC 4271: BGP-4","https://www.rfc-editor.org/rfc/rfc4271"],
       ["Cisco: BGP best path selection algorithm","https://www.cisco.com/c/en/us/support/docs/ip/border-gateway-protocol-bgp/13753-25.html"]],
     mapperIntro:"Give the hosts, router IDs, link costs and BGP attributes the values of your lab; IDs stay as they are, so every trace keeps working.",
-    editorIntro:"The routing part of the lab: routers, rlinks (OSPF area and cost), networks, rhosts, rtargets, statics, extRouters/extLinks (ISPs and partners), bgpAs, bgpPeers and bgpRoutes."};
+    editorIntro:"The routing part of the lab: routers, rlinks (OSPF area and cost), networks, rhosts, rtargets, statics, extRouters/extLinks (ISPs and partners), bgpAs, bgpPeers and bgpRoutes.",
+    aoscx};
   Flavors.add(flavor);
   return flavor;
 })();

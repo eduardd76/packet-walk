@@ -849,8 +849,9 @@ function renderTechChrome() {
   }));
   tabs("vendor-tabs",vendors.map((v)=>[href(v,keep(v)),v,v===vendor]));
   tabs("tech-tabs",all.map(({id,name})=>[href(vendor,id),name,id===tech.id]));
-  // A technology with flavors is a menu button (name ▾) whose items are its flavors.
-  for (const t of all.filter((t)=>PacketWalk.flavors(t.id).length>1)) {
+  // A technology with flavors is a menu button (name ▾) whose items are its flavors, labelled in this vendor's dialect.
+  const flavorsOf=(id)=>PacketWalk.flavors(id,PacketWalk.dialectFor(id,vendor));
+  for (const t of all.filter((t)=>flavorsOf(t.id).length>1)) {
     const link=[...$("tech-tabs").children].find((a)=>a.textContent===t.name);
     // The active technology's tab names the flavor you are on (MPLS · SR-TE + TI-LFA ▾); others show just the name.
     const wrap=el("span","tab-menu"), button=el("button","tab-menu-button",t.name), menu=el("div","tab-menu-list");
@@ -859,7 +860,7 @@ function renderTechChrome() {
     button.type="button"; button.setAttribute("aria-haspopup","true"); button.setAttribute("aria-expanded","false");
     if (t.id===tech.id) button.setAttribute("aria-current","page");
     menu.setAttribute("role","menu"); menu.hidden=true;
-    menu.append(...PacketWalk.flavors(t.id).map(([f,label])=>{
+    menu.append(...flavorsOf(t.id).map(([f,label])=>{
       const a=Object.assign(el("a","",label),{href:href(vendor,t.id)+"&flavor="+encodeURIComponent(f)});
       a.setAttribute("role","menuitem");
       if (t.id===tech.id&&f===tech.flavor) a.setAttribute("aria-current","true");
@@ -874,8 +875,8 @@ function renderTechChrome() {
   }
   fillSelect("vendor",vendors.map((v)=>[v,v]),vendor);
   // Phones: one option per technology, or per flavor (mpls:te) for a technology with flavors.
-  const options=all.flatMap(({id,name})=>PacketWalk.flavors(id).length>1?PacketWalk.flavors(id).map(([f,label])=>[id+":"+f,name+" · "+label]):[[id,name]]);
-  fillSelect("tech",options,tech.flavor&&PacketWalk.flavors(tech.id).length>1?tech.id+":"+tech.flavor:tech.id);
+  const options=all.flatMap(({id,name})=>flavorsOf(id).length>1?flavorsOf(id).map(([f,label])=>[id+":"+f,name+" · "+label]):[[id,name]]);
+  fillSelect("tech",options,tech.flavor&&flavorsOf(tech.id).length>1?tech.id+":"+tech.flavor:tech.id);
   $("vendor").onchange=()=>{ location.search=href($("vendor").value,keep($("vendor").value)); };
   $("tech").onchange=()=>{
     const [id,f]=$("tech").value.split(":");
