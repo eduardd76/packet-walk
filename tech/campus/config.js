@@ -4,7 +4,7 @@
 const CampusConfig = (() => {
   const Flavors = typeof CampusFlavors!=="undefined" ? CampusFlavors : require("./flavors.js");
   // In Node the flavor files register themselves when required (in the browser index.html loads them first).
-  if (typeof module!=="undefined") for (const f of ["switching","routing"]) {
+  if (typeof module!=="undefined") for (const f of ["switching","routing","wireless"]) {
     try { require("./"+f+".js"); } catch (e) { if (e.code!=="MODULE_NOT_FOUND") throw e; }
   }
   const demo={version:1,name:"CAMPUS-1",...Object.assign({},...Flavors.list().map((f)=>f.sample??{}))};

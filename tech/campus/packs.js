@@ -2,7 +2,7 @@
 // Campus use cases: each flavor brings its own (and may bring schema and preset rules); forFlavor builds its kit, in a
 // dialect. A flavor's block for that dialect (aoscx:{…}) may retitle use cases (packs:{<packId>:{title, summary, verify}}),
 // relabel the mapping form (typeLabels, schemaLabels:{<type>:{<key>:label}}) and make presets unavailable with a reason
-// (unavailable:{<presetId>:reason} or (preset,cfg)=>reason). Verify lines resolve against the lab as that dialect names it
+// (unavailable:{<presetId>:reason}, (preset,cfg)=>reason, or one reason string for the whole flavor). Verify lines resolve against the lab as that dialect names it
 // (AOS-CX: interface names and MACs in colon form).
 const CampusPacks = (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
@@ -19,7 +19,8 @@ const CampusPacks = (() => {
     const key=f.id+"|"+dialect;
     if (kits.has(key)) return kits.get(key);
     const d=f[dialect]??{}, base=f.available??available, u=d.unavailable;
-    const reason=u?(p,cfg)=>(typeof u==="function"?u(p,cfg):u[p.id])??null:null;
+    // unavailable as a string: the whole flavor is unavailable in this dialect, every preset with that reason.
+    const reason=u?(p,cfg)=>(typeof u==="function"?u(p,cfg):typeof u==="string"?u:u[p.id])??null:null;
     const unavailableReason=reason?(p,cfg)=>reason(p,cfg)??f.unavailableReason?.(p,cfg)??null:f.unavailableReason;
     const schema=d.schemaLabels?Object.fromEntries(Object.entries(f.schema??{}).map(([type,fields])=>[type,fields.map((x)=>({...x,label:d.schemaLabels[type]?.[x.key]??x.label}))])):f.schema??{};
     const kit=Core.useCaseKit({schema,typeLabels:{...f.typeLabels,...d.typeLabels},
