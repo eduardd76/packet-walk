@@ -113,8 +113,12 @@ const MplsTe = (() => {
     const color=route&&!local?route.site.color:undefined;
     const policy=color!==undefined?(cfg.policies??[]).find((p)=>p.headend===srcPe.id&&p.endpoint===route.pe.id&&p.color===color)??null:null;
     // After convergence the headend knows the topology: a segment that needs the failed element makes the policy invalid.
-    const broken=policy&&converged?policy.segments.find((s)=>typeof s==="string"?s===down:failed(s.adj[0],s.adj[1]))??null:null;
+    // The headend sees its own first-hop link fail and invalidates the segment list at once; other failures after convergence.
+    const headLocal=Boolean(policy)&&typeof policy.segments[0]!=="string"&&failed(policy.headend,policy.segments[0].adj[1]);
+    const broken=policy&&(converged||headLocal)?policy.segments.find((s)=>typeof s==="string"?s===down:failed(s.adj[0],s.adj[1]))??null:null;
     const steered=Boolean(policy)&&!broken;
+    // The policy's binding SID: dynamic on IOS XR, illustrative here.
+    const bsid=policy?24200+cfg.policies.indexOf(policy):null;
     const phase=!failText?"No failure":converged?"After IGP convergence":"TI-LFA repair (before IGP convergence)";
 
     // ---- Label stack entries (top first; the VPN label is the last one) ----
@@ -130,7 +134,7 @@ const MplsTe = (() => {
         for (let j=pc.length-1;j>i&&best<0;j--) {
           if (sidLabel(cfg,R(pc[j]))===null) continue;
           let ok=true;
-          for (let k=i;k<j&&ok;k++) ok=pre(pc[k]).path(pc[j])?.join()===pc.slice(k,j+1).join();
+          for (let k=(i===0?1:i);k<j&&ok;k++) ok=pre(pc[k]).path(pc[j])?.join()===pc.slice(k,j+1).join();
           if (ok) best=j;
         }
         if (best>=0) {
@@ -161,7 +165,8 @@ const MplsTe = (() => {
         }
         const path=fib(at).path(top.owner);
         if (!path) return {acts,st,repair,stop:{kind:"no-path",e:top}};
-        const nh=path[1];
+        // After a repair, the original label leaves toward the first hop of the post-convergence path.
+        const nh=repair&&top.owner===repair.target?repair.post[1]:path[1];
         if (!noRepair&&!converged&&!repair&&failed(at,nh)) {
           const pc=post(at).path(top.owner);
           if (!pc) return {acts,st,repair,stop:{kind:"no-repair",e:top,primary:nh}};
@@ -242,7 +247,7 @@ const MplsTe = (() => {
     } else {
       add(srcPe.id,"lookup","VRF lookup","VPNv4 route "+route.prefix,
         dstIp+" matches "+route.prefix+" in VRF "+vrf.name+": "+route.pe.name+" advertised it in MP-BGP with RT "+route.export.join(", ")+", next hop its loopback "+route.nh+" and VPN label "+route.label+". "+
-        (color!==undefined?"It also carries the color extended community "+color+", which "+route.pe.name+" attaches on export (route-policy set extcommunity color). The color states an intent (here: a path), and automated steering matches it with an SR policy of the same color to the same next hop.":
+        (color!==undefined?"It also carries the color extended community "+color+", attached here on export by "+route.pe.name+" (route-policy set extcommunity color; it can also be set on import at the headend). The color states an intent (here: a path), and automated steering matches it with an SR policy of the same color to the same next hop.":
           "It carries no color extended community, so automated steering leaves it alone: its next hop resolves over the IGP shortest path.")+
         (nhDown?" But the next hop "+route.nh+" is unreachable: "+(route.pe.id===down?route.pe.name+" is down":"after convergence no IGP path leads to it")+", so BGP marks the path inaccessible.":""),
         [["VRF",vrf.name],["Route",route.prefix],["Next hop",route.nh+" ("+route.pe.name+")"],["Color",color!==undefined?String(color):"None"],["VPN label",route.label+" (illustrative)"],["Route target",route.export.join(", ")]],
@@ -286,7 +291,7 @@ const MplsTe = (() => {
         ck("show segment-routing traffic-eng policy color "+color+" endpoint ipv4 "+route.nh,"Admin: up, Operational: up; candidate path (explicit segment list): "+segs.map(segName).join(", ")+". show segment-routing traffic-eng forwarding policy color "+color+" shows the labels pushed and the outgoing interface."),
         {badge:{text:"color "+color+" → "+policy.name,tone:"rewrite"}});
     } else {
-      const policyWhy=broken?"SR policy "+policy.name+" is down: its segment "+(typeof broken==="string"?N(broken)+" (node SID)":N(broken.adj[0])+"→"+N(broken.adj[1])+" (adjacency SID)")+" needs "+failText+". After convergence the headend invalidates the candidate path and, by default, the colored route falls back to its IGP path. ":
+      const policyWhy=broken?"SR policy "+policy.name+" is down: its segment "+(typeof broken==="string"?N(broken)+" (node SID)":N(broken.adj[0])+"→"+N(broken.adj[1])+" (adjacency SID)")+" needs "+failText+". The headend invalidates the candidate path (at once when its own first-hop link fails, otherwise after IGP convergence) and, by default, the colored route falls back to its IGP path, which TI-LFA protects. ":
         color!==undefined?"The route has color "+color+", but no SR policy on "+srcPe.name+" has color "+color+" and endpoint "+route.nh+", so it falls back to the IGP path. ":"";
       const spfText=igpPath?"IS-IS SPF gives "+pathText(igpPath)+" (metric "+cost+"). ":"";
       if (!segs) {
@@ -299,7 +304,7 @@ const MplsTe = (() => {
       add(srcPe.id,"resolve","Resolve","Resolve next hop "+route.nh,
         policyWhy+spfText+"With SR the label is the SRGB base "+cfg.srgb.base+" + "+route.pe.name+"'s prefix-SID index "+route.pe.sidIndex+" = "+nhSid+", the same on every router."+failNote,
         [["BGP next hop",route.nh+"/32"],["IGP path",igpPath?pathText(igpPath)+" · metric "+cost:"None"],["Transport label",String(nhSid)],["Phase",phase]],
-        ck("show mpls forwarding prefix "+route.nh+"/32","Outgoing Label "+(igpPath?.[1]===route.pe.id?"Pop":nhSid)+" toward "+(igpPath?N(igpPath[1]):"—")+" (SR Pfx, index "+route.pe.sidIndex+")"+(failText?converged?": the entry after convergence.":"; with TI-LFA a backup line (B) follows the primary.":".")));
+        ck("show mpls forwarding prefix "+route.nh+"/32","Outgoing Label "+(igpPath?.[1]===route.pe.id?"Pop":nhSid)+" toward "+(igpPath?N(igpPath[1]):"—")+" (SR Pfx, index "+route.pe.sidIndex+")"+(failText?converged?": the entry after convergence.":"; with TI-LFA a backup line marked (!) follows the primary.":".")));
     }
 
     // ---- Walk the label stack router by router ----
@@ -327,7 +332,8 @@ const MplsTe = (() => {
       (headRes.acts.some((a)=>a.op==="php")?N(headOut)+" is the next hop and owns the first node SID, so it is not pushed (implicit-null). ":"")+
       "In the uniform TTL model every label copies the IP TTL.",
       [["Label stack",wireText(headRes.st)],["Next hop",headOut?N(headOut):"—"],["VPN label",route.label+" → "+route.vrf.name+" on "+route.pe.name]],
-      ck("show cef vrf "+vrf.name+" "+dstIp,"via "+route.nh+"/32"+(steered?" (SR policy "+policy.name+", color "+color+")":"")+", next hop "+(headOut?N(headOut):"—")+", labels imposed {"+[...pushed,route.label].join(" ")+"}."),
+      ck("show cef vrf "+vrf.name+" "+dstIp,steered?"via local-label "+bsid+" (SR policy color "+color+", endpoint "+route.nh+"), labels imposed {"+route.label+"}; show segment-routing traffic-eng forwarding policy color "+color+" shows "+(pushed.length?pushed.join(" "):"no label")+" out of the "+srcPe.name+"–"+(headOut?N(headOut):"—")+" interface. The binding SID "+bsid+" is dynamic and illustrative.":
+        "via "+route.nh+"/32, next hop "+(headOut?N(headOut):"—")+", labels imposed {"+[...pushed,route.label].join(" ")+"}."),
       {badge:{text:"push "+[...pushed,route.label].join(" | "),tone:"rewrite"},wire:wire(headRes.st)});
 
     const target=(rp)=>R(rp.target);
@@ -342,14 +348,16 @@ const MplsTe = (() => {
       add(rp.plr,"repair","TI-LFA","TI-LFA: repair around "+failText,
         N(rp.plr)+" is the point of local repair: its primary next hop for "+t.name+" (label "+rp.e.label+") is "+N(rp.primary)+(cut?", over the failed "+failText:", which is down")+". "+
         "It detects the failure locally (loss of signal or BFD) and, without waiting for IS-IS, switches to the backup TI-LFA pre-computed: its post-convergence path "+pathText(rp.post)+". "+
-        "Every other router still forwards on its pre-failure table, so the repair list encodes that path with the fewest segments those tables forward correctly: "+(rp.why.length?whyText(rp):"no extra segment")+", then the original "+rp.e.label+" toward "+t.name+". "+
+        "The PLR always picks its own outgoing interface, so only the routers after it matter; they still forward on their pre-failure tables, so the repair list encodes that path with the fewest segments those tables forward correctly: "+
+        (rp.segs.length?whyText(rp)+", then the original "+rp.e.label+" toward "+t.name+". ":"none at all: the backup next hop "+N(out)+" is a direct neighbour whose own shortest path to "+t.name+" avoids the failure (a "+(cut?"":"node-protecting ")+"loop-free alternate), so "+N(rp.plr)+" simply sends "+rp.e.label+" out of its interface to "+N(out)+". ")+
         (phpFirst?first.label+" is the node SID of "+N(first.owner)+", "+N(rp.plr)+"'s own neighbour on that path, so "+N(rp.plr)+" pops it at once (PHP): it never goes on the wire. ":"")+
         (localAdj?"The adjacency SID is "+N(rp.plr)+"'s own, so it is not pushed: it only picks the outgoing interface toward "+N(out)+". ":"")+
-        "The original label stays under the repair list: with a uniform SRGB the label "+t.name+" expects is the same "+rp.e.label+". The headend does nothing; it learns of the failure only when the IGP converges.",
+        (rp.segs.length?"The original label stays under the repair list: with a uniform SRGB the label "+t.name+" expects is the same "+rp.e.label+". ":"")+
+        (rp.plr===srcPe.id?"Here the PLR is the headend itself, but it repairs as a PLR: the IGP path is unchanged until convergence.":"The headend does nothing; it learns of the failure only when the IGP converges."),
         [["PLR",N(rp.plr)],["Protects",failText],["Primary next hop",N(rp.primary)],["Post-convergence path",pathText(rp.post)],["Repair list",repairText(rp)],["Label stack",wireText(v.res.st)]],
         ck("show isis fast-reroute "+t.loopback+"/32 detail","Backup path: TI-LFA ("+(cut?"link":"node")+"), via "+N(out)+", Metric: "+post(rp.plr).dist.get(rp.target)+
           rp.segs.filter((s)=>s.kind==="node"||s.a!==rp.plr).map((s,i)=>s.kind==="node"?"; P node: "+N(s.owner)+", Label: "+(i===0&&phpFirst?"ImpNull":s.label):"; Q node: "+N(s.b)+", Label: "+s.label).join("")+
-          "; Prefix label: "+rp.e.label+". show cef "+t.loopback+"/32 detail lists the backup path as (B)."),
+          "; Prefix label: "+rp.e.label+". show cef "+t.loopback+"/32 detail lists it as the backup path."),
         {hop,badge:{text:("TI-LFA via "+N(out)+(onWire.length>labelsOf(v.arriveSt??[]).length?" +"+onWire[0]:"")).slice(0,32),tone:"rewrite"},wire:wire(v.res.st),readTop:rp.e.id});
     };
     const stopStep=(v,hop)=>{
@@ -396,7 +404,7 @@ const MplsTe = (() => {
       const last=r.acts.at(-1);
       const short=last.op==="swap"?"swap "+inTop.label+" (same SID)":last.op==="php"?"pop "+last.e.label+" (PHP)":"pop adj "+last.e.label+" → "+N(last.to);
       add(at,id,onlySwap?"Swap":php?"PHP":"Pop",onlySwap?"Swap "+inTop.label+" (same SID, uniform SRGB)":last.op==="php"?"Pop "+last.e.label+" (PHP)":"Pop adjacency SID "+last.e.label+" → "+N(last.to),
-        N(at)+" switches on the top label only: it "+r.acts.map(say).join(", then ")+". The labels below stay untouched; it holds no VRFs and no policy state."+
+        N(at)+" switches on the top label only: it "+r.acts.map(say).join(", then ")+". The labels below stay untouched; "+(R(at).role==="PE"?"a labelled packet needs no VRF lookup here.":"it holds no VRFs and no policy state.")+
         (toEgress?" Only the VPN label is left for "+route.pe.name+".":"")+" The label TTL is decremented; the IP TTL is not.",
         [["Incoming label",String(inTop.label)],["Outgoing stack",wireText(r.st)],["Next hop",N(r.out)]],
         ck("show mpls forwarding labels "+inTop.label,inTop.kind==="adj"?"Local Label "+inTop.label+", Outgoing Label Pop, Prefix or ID SR Adj (toward "+N(inTop.b)+"): the adjacency SID values are illustrative.":
@@ -416,25 +424,26 @@ const MplsTe = (() => {
         {id:"plain",label:"B1 → B2 (no color: IGP)",flow:{source:"hb1",destination:"hb2"}}],
       verify:["show segment-routing traffic-eng policy color {policies.avoid-p1.color} endpoint ipv4 {routers.pe2.loopback}  ({routers.pe1.name}: {policies.avoid-p1.name} up, its explicit segment list)",
         "show bgp vpnv4 unicast vrf {vrfs.b-pe1.name} {sites.b2v.prefix} detail  ({routers.pe1.name}: Extended community Color:{sites.b2v.color}, next hop resolved via the SR policy)",
-        "show cef vrf {vrfs.b-pe1.name} {hosts.hb2v.ip}  ({routers.pe1.name}: out of the link to {routers.p2.name}, labels imposed: {routers.pe2.name}'s SID and the VPN label)",
+        "show cef vrf {vrfs.b-pe1.name} {hosts.hb2v.ip}  ({routers.pe1.name}: via local-label = the policy's binding SID (≈), labels imposed: the VPN label)",
+        "show segment-routing traffic-eng forwarding policy color {policies.avoid-p1.color}  ({routers.pe1.name}: {routers.pe2.name}'s SID out of the interface to {routers.p2.name})",
         "show cef vrf {vrfs.b-pe1.name} {hosts.hb2.ip}  ({routers.pe1.name}: the route without a color still goes via {routers.p1.name})"]},
     {id:"te-adj",group:"SR-TE",title:"An adjacency SID reaches a PE without a prefix-SID",
       summary:"PE3 has no prefix-SID, so plain SR has no label to it. Site A3 carries color 200, and policy TO-PE3 is P3's node SID, then P3's adjacency SID to PE3: PE1 pushes three labels, P2 pops P3's node SID (PHP), P3 pops its adjacency SID and sends on its link to PE3. The stack shrinks hop by hop.",
       presets:[{id:"a1-a3",label:"A1 → A3 (color 200)",flow:{source:"ha1",destination:"ha3"},needs:"policy"}],
       verify:["show segment-routing traffic-eng policy color {policies.pe3-adj.color} endpoint ipv4 {routers.pe3.loopback}  ({routers.pe1.name}: {routers.p3.name}'s node SID, then an adjacency SID)",
-        "show isis adjacency detail  ({routers.p3.name}: the adjacency SID of the link to {routers.pe3.name})",
+        "show isis adjacency detail  ({routers.p3.name}: with TI-LFA enabled the link to {routers.pe3.name} has two adjacency SIDs, protected and unprotected (non-FRR); the policy here uses the unprotected one; values ≈)",
         "show mpls forwarding labels  ({routers.p3.name}: SR Adj, Outgoing Label Pop toward {routers.pe3.name})"]},
     {id:"tilfa-link",group:"TI-LFA",title:"TI-LFA link protection",
       summary:"The P1–P2 link fails. Before IS-IS converges, P1 (the point of local repair) sends A1 → A2 traffic on its pre-computed backup, its post-convergence path P1 → PE1 → P2 → PE2: PE1's node SID (popped at once by P1, PE1 is its neighbour) and PE1's adjacency SID to P2, on top of 16004. The adjacency is needed because PE1 still forwards on its pre-failure table, in which P2 is reached through P1.",
       presets:[{id:"link",label:"A1 → A2, P1–P2 down",flow:{...a1a2,unavailableSpine:"link:p1-p2"}}],
       verify:["show isis fast-reroute {routers.pe2.loopback}/32 detail  ({routers.p1.name}: Backup path TI-LFA (link) via {routers.pe1.name}, with the adjacency SID {routers.pe1.name}→{routers.p2.name})",
         "show running-config router isis  ({routers.p1.name}: fast-reroute per-prefix and fast-reroute per-prefix ti-lfa under the core interfaces)",
-        "show isis adjacency detail  ({routers.pe1.name}: the adjacency SID toward {routers.p2.name})",
+        "show isis adjacency detail  ({routers.pe1.name}: toward {routers.p2.name} both a protected and an unprotected (non-FRR) adjacency SID once TI-LFA is enabled; the repair list uses the unprotected one; values ≈)",
         "show cef {routers.pe2.loopback}/32 detail  ({routers.p1.name}: the primary via {routers.p2.name} and the backup (B) via {routers.pe1.name})"]},
     {id:"tilfa-node",group:"TI-LFA",title:"TI-LFA node protection",
-      summary:"P1 fails. PE1 is now the point of local repair: its post-convergence path to PE2 is PE1 → P2 → PE2. PE1's own pre-failure path to P2 runs through P1, so the repair is PE1's adjacency SID to P2, which as a local SID only picks the outgoing interface: 16004 leaves on the PE1–P2 link and P2 pops it.",
+      summary:"P1 fails. PE1 is now the point of local repair: its post-convergence path to PE2 is PE1 → P2 → PE2. P2 is a directly connected neighbour whose own shortest path to PE2 avoids P1 (a node-protecting LFA), so the repair list is empty: 16004 leaves on the PE1–P2 link and P2 pops it.",
       presets:[{id:"node",label:"A1 → A2, P1 down",flow:{...a1a2,unavailableSpine:"p1"}}],
-      verify:["show isis fast-reroute {routers.pe2.loopback}/32 detail  ({routers.pe1.name}: Backup path TI-LFA (node) via {routers.p2.name})",
+      verify:["show isis fast-reroute {routers.pe2.loopback}/32 detail  ({routers.pe1.name}: Backup path TI-LFA (node) via {routers.p2.name}, no P or Q node; ≈, the release may print it as LFA)",
         "show running-config router isis  ({routers.pe1.name}: fast-reroute per-prefix ti-lfa and fast-reroute per-prefix tiebreaker node-protecting index 100)",
         "show cef {routers.pe2.loopback}/32 detail  ({routers.pe1.name}: primary via {routers.p1.name}, backup (B) via {routers.p2.name})"]},
     {id:"tilfa-converged",group:"TI-LFA",title:"After IGP convergence",

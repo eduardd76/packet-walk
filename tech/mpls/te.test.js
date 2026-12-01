@@ -77,7 +77,7 @@ test("TI-LFA link protection, P1–P2 down: PLR P1 pushes the repair list (PE1, 
   assert.equal(run.legs.length, 2);
 });
 
-test("TI-LFA node protection, P1 down: PLR PE1 sends 16004 out of the PE1–P2 link (its own adjacency SID is not pushed)", () => {
+test("TI-LFA node protection, P1 down: PLR PE1 has a node-protecting LFA via P2, no repair labels", () => {
   const run = trace({source: "ha1", destination: "ha2", unavailableSpine: "p1"});
   assert.equal(run.outcome, "deliver");
   assert.deepEqual(where(run), ["ingress@pe1", "lookup@pe1", "resolve@pe1", "impose@pe1", "repair@pe1", "penultimate@p2", "vpn-label@pe2", "deliver@pe2"]);
@@ -85,7 +85,10 @@ test("TI-LFA node protection, P1 down: PLR PE1 sends 16004 out of the PE1–P2 l
   assert.equal(fact(repair, "PLR"), "PE1");
   assert.equal(fact(repair, "Protects"), "Node P1");
   assert.equal(fact(repair, "Post-convergence path"), "PE1 → P2 → PE2");
-  assert.equal(fact(repair, "Repair list"), "Adj PE1→P2 24101 ≈ (local: picks the interface)");
+  assert.equal(fact(repair, "Repair list"), "None (the original label alone)");
+  assert.match(repair.detail, /loop-free alternate/);
+  assert.equal(repair.check.approx, true);
+  assert.ok(!/P node|Q node/.test(repair.check.why));
   assert.deepEqual(labels(repair), ["16004", "24006"]);
   assert.equal(run.unavailableSpine, "p1");
 });
@@ -102,6 +105,24 @@ test("After convergence, P1–P2 down: the new shortest path PE1 → P2 → PE2,
 test("After convergence, P1 down: the same path, plain SR", () => {
   const run = trace({source: "ha1", destination: "ha2", unavailableSpine: "p1", converged: true});
   assert.deepEqual(where(run), ["ingress@pe1", "lookup@pe1", "resolve@pe1", "impose@pe1", "penultimate@p2", "vpn-label@pe2", "deliver@pe2"]);
+});
+
+test("B1 → B2-voice, link PE1–P2 down (repair phase): the headend invalidates the policy at once, IGP path via P1", () => {
+  const run = trace({source: "hb1", destination: "hb2v", unavailableSpine: "link:pe1-p2"});
+  assert.equal(run.outcome, "deliver");
+  assert.deepEqual(where(run), ["ingress@pe1", "lookup@pe1", "resolve@pe1", "impose@pe1", "swap-1@p1", "penultimate@p2", "vpn-label@pe2", "egress-lookup@pe2", "deliver@pe2"]);
+  assert.match(step(run, "resolve").detail, /AVOID-P1 is down/);
+  assert.match(step(run, "resolve").detail, /at once when its own first-hop link fails/);
+  assert.deepEqual(labels(step(run, "impose")), ["16004", "24007"]);
+});
+
+test("steered CEF entry: the binding SID, the VPN label imposed; PE checks say no VRF lookup", () => {
+  const run = trace({source: "hb1", destination: "hb2v"});
+  assert.match(step(run, "impose").check.why, /^via local-label 24200 \(SR policy color 100, endpoint 10\.0\.0\.4\), labels imposed \{24007\}/);
+  const link = trace({source: "ha1", destination: "ha2", unavailableSpine: "link:p1-p2"});
+  assert.match(step(link, "pop-1").detail, /a labelled packet needs no VRF lookup here/);
+  assert.match(step(link, "resolve").check.why, /marked \(!\)/);
+  assert.match(step(link, "repair").check.why, /lists it as the backup path/);
 });
 
 // ---- Edges ----
