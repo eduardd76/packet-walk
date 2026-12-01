@@ -220,6 +220,59 @@ describe("Junos L3VPN + SR", () => {
     assert.ok(lines.some((l) => /ge-0\/0\/1\.0/.test(l)));
   });
 });
-describe("Junos SR-TE + TI-LFA", () => { test.todo("goldens, parity and leak tests"); });
+describe("Junos SR-TE + TI-LFA", () => {
+  test("every available preset walks like IOS XR (outcome, steps, packets)", () => sameAsXr("te"));
+  test("every step has a Junos command, and no Junos text uses another vendor's word", () => noLeaks("te"));
+  test("voice: a colored SR-TE LSP (spring-traffic-engineering), resolved through inetcolor.0, binding SID from the static label range", () => {
+    const r = jn("te", {source: "hb1", destination: "hb2v"});
+    const steer = step(r, "steer").check;
+    assert.equal(steer.cmd, "show spring-traffic-engineering lsp name AVOID-P1 detail");
+    assert.match(steer.why, /10\.0\.0\.4-100<c>/);
+    assert.match(steer.why, /color 100/);
+    assert.match(steer.why, /inetcolor\.0/);
+    assert.match(steer.why, /static label range/);
+    assert.match(steer.why, /24200, illustrative/);
+    assert.match(step(r, "steer").detail, /picks the outgoing interface/);
+    assert.match(step(r, "lookup").check.why, /color:0:100/);
+    assert.match(step(r, "lookup").check.why, /resolution-ribs \[inetcolor\.0 inet\.3\]/);
+    assert.match(step(r, "impose").check.why, /Push 24007, Push 16004\(top\)/);
+  });
+  test("te-adj: P3 pops its own adjacency SID and sends on its link to PE3 (mpls.0 entry, dynamic label)", () => {
+    const r = jn("te", {source: "ha1", destination: "ha3"});
+    const pop = step(r, "pop-2");
+    assert.equal(pop.check.cmd, "show route table mpls.0 label 24101");
+    assert.match(pop.check.why, /Pop/);
+    assert.match(pop.check.why, /illustrative/);
+  });
+  test("tilfa-link: the PLR's mpls.0 entry holds the backup next hop; the words name post-convergence-lfa and the per-packet load-balance export", () => {
+    const r = jn("te", {source: "ha1", destination: "ha2", unavailableSpine: "link:p1-p2"});
+    const rp = step(r, "repair").check;
+    assert.equal(rp.cmd, "show route table mpls.0 label 16004 extensive");
+    assert.equal(rp.on, "P1");
+    assert.match(rp.why, /weight 0xf000/);
+    assert.match(rp.why, /Swap 16004, Push 24101\(top\)/);
+    assert.match(rp.why, /post-convergence-lfa/);
+    assert.match(rp.why, /load-balance per-packet/);
+    assert.doesNotMatch(rp.why, /node-protection/);
+  });
+  test("tilfa-node: the headend is the PLR (inet.3 backup) and the words name node-protection", () => {
+    const r = jn("te", {source: "ha1", destination: "ha2", unavailableSpine: "p1"});
+    const rp = step(r, "repair").check;
+    assert.equal(rp.cmd, "show route table inet.3 10.0.0.4/32 extensive");
+    assert.match(rp.why, /node-protection/);
+  });
+  test("after convergence the resolve step points at show isis backup coverage", () => {
+    const r = jn("te", {source: "ha1", destination: "ha2", unavailableSpine: "p1", converged: true});
+    assert.match(step(r, "resolve").check.why, /show isis backup coverage/);
+  });
+  test("the notes name the Junos configuration: source-routing-path, inetcolor.0, post-convergence-lfa, use-post-convergence-lfa, the load-balance export", () => {
+    const notes = variant("junos", "te").ui.notes.join(" ");
+    for (const re of [/source-routing-path/, /inetcolor\.0/, /post-convergence-lfa/, /backup-spf-options use-post-convergence-lfa/, /load-balance per-packet/, /node-protection/])
+      assert.match(notes, re);
+    const lines = uiOf(variant("junos", "te")).packs.flatMap((u) => u.verify);
+    assert.ok(lines.some((l) => /^show isis backup coverage/.test(l)));
+    assert.ok(lines.some((l) => /^show spring-traffic-engineering lsp/.test(l)));
+  });
+});
 describe("Junos RSVP-TE + FRR", () => { test.todo("goldens, parity and leak tests"); });
 describe("Junos L2VPN", () => { test.todo("goldens, parity and leak tests"); });
