@@ -71,7 +71,10 @@ const noLeaks = (flavor) => {
     for (const s of run.steps) assert.ok(s.check?.cmd && s.check.why && s.check.on, id + " " + s.id + " has a command");
     for (const t of runTexts(run)) assert.deepEqual(leaks(t), [], id + ": " + t);
   }
-  for (const t of uiTexts(uiOf(variant("junos", flavor)))) assert.deepEqual(leaks(t), [], flavor + ": " + t);
+  for (const t of uiTexts(uiOf(variant("junos", flavor)))) {
+    assert.deepEqual(leaks(t), [], flavor + ": " + t);
+    assert.doesNotMatch(t, /\{[a-zA-Z]+\.[\w.-]+\}/, flavor + ": an unresolved placeholder in " + t);
+  }
 };
 const jn = (flavor, flow, cfg = C.demo) => variant("junos", flavor).trace(cfg, cfg === C.demo ? index : C.validate(cfg), {protocol: "TCP", dstPort: 443, ...flow});
 const xr = (flavor, flow, cfg = C.demo) => variant("iosxr", flavor).trace(cfg, cfg === C.demo ? index : C.validate(cfg), {protocol: "TCP", dstPort: 443, ...flow});
@@ -330,4 +333,56 @@ describe("Junos RSVP-TE + FRR", () => {
     assert.equal(kit.packs.find((u) => u.id === "rsvp-explicit").presets.find((p) => p.id === "te1").label, "A1 → A2 (PE1-to-PE2)");
   });
 });
-describe("Junos L2VPN", () => { test.todo("goldens, parity and leak tests"); });
+describe("Junos L2VPN", () => {
+  test("every available preset walks like IOS XR (outcome, steps, packets), VPLS included", () => sameAsXr("l2vpn"));
+  test("every step has a Junos command, and no Junos text uses another vendor's word", () => noLeaks("l2vpn"));
+  test("e1-e2: an l2circuit (virtual-circuit-id 100) over a vlan-ccc unit, control word on as the Junos default", () => {
+    const r = jn("l2vpn", {source: "e1", destination: "e2"});
+    const xc = step(r, "xconnect");
+    assert.equal(xc.label, "l2circuit");
+    assert.equal(xc.check.cmd, "show l2circuit connections neighbor 10.0.0.4 extensive");
+    assert.match(xc.check.why, /Up/);
+    assert.match(xc.check.why, /Incoming label: 24100, Outgoing label: 24200/);
+    assert.match(xc.detail, /virtual-circuit-id 100/);
+    assert.match(xc.detail, /on by default/);
+    assert.equal(r.nodes.web.port, "ge-0/0/4.100 · dot1q 100");
+    assert.match(step(r, "ingress").check.why, /encapsulation vlan-ccc/);
+    assert.match(step(r, "pw-label").check.why, /L2CKT/);
+  });
+  test("f1-f2: a port-mode ethernet-ccc AC, and the MTU mismatch shows as MM, fixed with mtu or ignore-mtu-mismatch", () => {
+    const r = jn("l2vpn", {source: "f1", destination: "f2"});
+    assert.match(step(r, "ingress").check.why, /ethernet-ccc/);
+    assert.equal(step(r, "ingress").check.cmd, "show configuration interfaces ge-0/0/5");
+    const xc = step(r, "xconnect");
+    assert.match(xc.check.why, /MM/);
+    assert.match(xc.detail, /ignore-mtu-mismatch/);
+  });
+  test("a lab service without a control word names no-control-word", () => {
+    const cfg = clone(C.demo);
+    cfg.xconnects[0].controlWord = false;
+    const r = jn("l2vpn", {source: "e1", destination: "e2"}, cfg);
+    assert.match(all(r), /no-control-word/);
+  });
+  test("VPLS is available on Junos (LDP signalling, no reason), walks like IOS XR, with Junos commands and the default mesh group", () => {
+    const kit = variant("junos", "l2vpn").useCases;
+    for (const u of kit.packs) for (const p of u.presets) {
+      assert.equal(kit.available(p, C.demo), true, u.id + "/" + p.id);
+      assert.equal(kit.unavailableReason?.(p, C.demo), undefined, u.id + "/" + p.id);
+    }
+    const known = jn("l2vpn", {source: "r1", destination: "r2", learned: true});
+    assert.equal(known.outcome, "deliver");
+    assert.equal(step(known, "mac-lookup").check.cmd, "show vpls mac-table instance VPLS-RED");
+    const flood = jn("l2vpn", {source: "r1", destination: "r2", learned: false});
+    assert.equal(step(flood, "flood").check.cmd, "show vpls connections instance VPLS-RED");
+    const arp = jn("l2vpn", {source: "r2", destination: "r1", broadcast: true});
+    assert.match(step(arp, "split-horizon").detail, /mesh group/);
+    assert.match(step(arp, "split-horizon").check.why, /default mesh group/);
+    const hand = jn("l2vpn", {source: "r1", destination: "r2"});
+    assert.equal(hand.outcome, "deliver");
+  });
+  test("the notes teach l2circuit, vlan-ccc and ethernet-ccc, the control word default, MM, and LDP VPLS", () => {
+    const notes = variant("junos", "l2vpn").ui.notes.join(" ");
+    for (const re of [/protocols l2circuit/, /vlan-ccc/, /ethernet-ccc/, /control word is on by default/, /\bMM\b/, /instance-type vpls/, /vpls-id/, /no-tunnel-services/, /mesh group/])
+      assert.match(notes, re);
+  });
+});
