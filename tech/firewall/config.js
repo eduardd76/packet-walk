@@ -73,7 +73,7 @@ const FirewallConfig = (() => {
     fortios:{
       name:"FG-1", platform:"FortiOS 7.x",
       interfaces:{inside:"port1",dmz:"port2",outside:"port3"},
-      addresses:[{id:"LAN-NET",value:"10.1.1.0/24"},{id:"WEB1-REAL",value:"172.16.1.10"},{id:"VPN-NET",value:"192.168.50.0/24"}],
+      addresses:[{id:"LAN-NET",value:"10.1.1.0/24"},{id:"WEB1-REAL",value:"172.16.1.10"},{id:"WEB1-PUBLIC",value:"203.0.113.10"},{id:"VPN-NET",value:"192.168.50.0/24"}],
       // config firewall vip: static NAT of one address (all ports), applied to packets arriving on extintf.
       vips:[{id:"WEB1-VIP",extip:"203.0.113.10",mappedip:"172.16.1.10",extintf:"port3"}],
       // config firewall policy. nat: true = source NAT to the outgoing interface address (policy NAT mode only).
@@ -84,8 +84,8 @@ const FirewallConfig = (() => {
       // from config firewall central-snat-map (first match; no pool = the outgoing interface address), VIPs apply on their own.
       centralNat:false,
       centralSnat:[{id:1,srcintf:["port1"],dstintf:["port3"],origAddr:["LAN-NET"],dstAddr:["all"]}],
-      // What the "Policy on the real server address" option changes in a policy.
-      mistakes:{realIp:{policy:2,dstaddr:["WEB1-REAL"]}}
+      // What the "Policy on the real server address" option (and the central NAT public-address preset) change in a policy.
+      mistakes:{realIp:{policy:2,dstaddr:["WEB1-REAL"]},publicIp:{policy:2,dstaddr:["WEB1-PUBLIC"]}}
     }
   };
 

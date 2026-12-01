@@ -75,7 +75,7 @@ const FortiosLab = (() => {
     }
     check(F.centralNat===undefined||typeof F.centralNat==="boolean","fortios.centralNat is true or false.");
     for (const [key,m] of Object.entries(F.mistakes??{})) {
-      check(key==="realIp"&&F.policies.some((p)=>p.id===m.policy),"fortios.mistakes."+key+" names a policy that exists.");
+      check(["realIp","publicIp"].includes(key)&&F.policies.some((p)=>p.id===m.policy),"fortios.mistakes."+key+" names a policy that exists.");
       if (m.dstaddr) addrList(m.dstaddr,"fortios.mistakes."+key+": dstaddr",true);
     }
     return {...index,ports,fortiAddresses:addrs,vips};
@@ -124,11 +124,16 @@ const FortiosLab = (() => {
         const tbl=(ip,r)=>"get router info routing-table details "+ip;
         if (back&&!back.ok) return ck(tbl(c.pkt.src)+" · "+flow,"The route back to "+c.pkt.src+" leaves by "+(back.port??"no port")+", not "+c.inPort+": msg=\"reverse path check fail, drop\". Check with get router info routing-table details "+c.pkt.src+".");
         if (!rt) return ck(tbl(c.realDst),"% Network not in table: no route to "+c.realDst+(c.outDown?" ("+c.outDown+" is down)":"")+". The trace stops after the session allocation (≈ the drop message varies by release).");
-        return ck(tbl(c.realDst),"Routing entry for "+rt.text+(rt.connected?", directly connected, "+c.port(rt.iface):", * "+rt.nextHop+", via "+c.port(rt.iface))+". In the trace: func=vf_ip_route_input_common msg=\"find a route: flag="+(rt.connected?"00000000":"04000000")+
+        return ck(tbl(c.realDst),"Routing entry for "+rt.text+(rt.connected?", directly connected, "+c.port(rt.iface):", * "+rt.nextHop+", via "+c.port(rt.iface))+". In the trace: func=vf_ip_route_input_common msg=\"find a route: flag=00000000"+
           " gw-"+(rt.nextHop??c.realDst)+" via "+c.port(rt.iface)+"\" (flag ≈). The reverse path check passed: "+c.pkt.src+" is reached through "+c.inPort+".");
       }
       case "policy": {
         const look="diagnose firewall iprope lookup "+c.pkt.src+" "+c.pkt.sport+" "+c.pkt.dst+" "+c.pkt.dport+" "+proto+" "+c.inPort;
+        // A VIP flow: the debug flow trace is the main proof (it shows the DNAT and the policy); iprope lookup is secondary.
+        if (c.vip) return ck(flow,"func=get_new_addr msg=\"find DNAT: IP-"+c.realDst+", port-"+c.pkt.dport+"\" · func=fw_forward_handler msg=\""+
+          (c.sec.permits?"Allowed by Policy-"+c.sec.id+":"+(c.snat&&!c.central?" SNAT":""):"Denied by forward policy check (policy "+c.sec.id+")")+"\"."+
+          (c.sec.implicit?" Policy 0 is the implicit deny; it does not log unless you enable it (config log setting · set fwpolicy-implicit-log enable).":" show firewall policy "+c.sec.id+": "+polText(c.sec.policy)+".")+
+          " Secondary: "+look+" (≈ output varies by release).");
         if (c.sec.implicit) return ck(look,"Matches no policy (≈ output varies by release). In the trace: func=fw_forward_handler msg=\"Denied by forward policy check (policy 0)\": the implicit deny at the end of the list. "+
           "It does not log unless you enable it (config log setting · set fwpolicy-implicit-log enable).");
         if (!c.sec.permits) return ck("show firewall policy "+c.sec.id,polText(c.sec.policy)+". In the trace: func=fw_forward_handler msg=\"Denied by forward policy check (policy "+c.sec.id+")\".",false);
@@ -147,7 +152,7 @@ const FortiosLab = (() => {
       case "deliver": return ck("diagnose netlink interface list "+c.outPort,"The transmitted packet counter (tx_packets) of "+c.outPort+" goes up as the frame leaves toward "+c.dstLabel+".");
       case "stop":
         if (c.inDown) return ck("get system interface physical "+c.inPort,c.inPort+": status down.");
-        if (c.noSyn) return ck(flow,"msg=\"no session matched\". The drop happens before any route or policy lookup. config system settings · set asymroute enable would let it through, at the cost of stateful inspection: fix the path instead.");
+        if (c.noSyn) return ck(flow,"msg=\"no session matched\". The drop happens before any route or policy lookup. config system settings · set asymroute enable would let it through, at the cost of stateful inspection: fix the path instead; a narrower exception is set tcp-session-without-syn all on the one policy (with config system settings · set tcp-session-without-syn enable).");
         if (c.noHost) return ck("get system arp","No entry for "+c.realDst+" on "+c.outPort+": the ARP request gets no reply and the packet is dropped.");
         return ck("get router info routing-table details "+c.realDst,"% Network not in table.");
       default: return null;
@@ -184,7 +189,7 @@ const FortiosLab = (() => {
     const dstPort=protocol==="ICMP"?0:flow.dstPort??443, srcPort=protocol==="ICMP"?0:flow.srcPort??51000;
     const ifOf=(id)=>cfg.interfaces.find((i)=>i.id===id), port=(id)=>F.interfaces[id];
     // The policies, with the rewrite the real-IP option asks for.
-    const pols=F.policies.map((p)=>{const m=flow.realIp&&F.mistakes?.realIp;return m&&m.policy===p.id?{...p,dstaddr:m.dstaddr}:p;});
+    const pols=F.policies.map((p)=>{const m=flow.realIp&&F.mistakes?.realIp||flow.publicIp&&F.mistakes?.publicIp;return m&&m.policy===p.id?{...p,dstaddr:m.dstaddr}:p;});
     const hostAt=(id)=>{
       if (id!=="ext") return index.hosts.get(id);
       const ip=flow.externalIp, rt=Base.routeLookup(cfg,ip);
@@ -316,7 +321,7 @@ const FortiosLab = (() => {
       [["Lookup","Miss"],["TCP flags",protocol!=="TCP"?"—":noSyn?"ACK (not SYN)":"SYN"],["Path",noSyn?"Drop":"Slow path"]]);
     if (noSyn) {
       add("stop","No SYN","Dropped: no session matched","The first packet of a TCP session must be a SYN. This one is not, and no session matches, so "+fw+" drops it. "+
-        "Fix the path so both directions cross the same FortiGate; set asymroute enable turns off this check for the whole VDOM and is the last resort.",
+        "Fix the path so both directions cross the same FortiGate; set asymroute enable turns off this check for the whole VDOM and is the last resort; a narrower exception is set tcp-session-without-syn all on the one policy (with config system settings · set tcp-session-without-syn enable).",
         [["Trace","no session matched"],["Policy","Not reached"]],{drop:true,badge:{text:"✕ no session",tone:"deny"}});
       return finish("deny",{stopText:"Dropped: no session matched"});
     }
@@ -336,7 +341,7 @@ const FortiosLab = (() => {
       "The route is looked up for "+(vip?"the translated destination ":"")+realDst+": "+(route.connected?route.text+" is connected on "+outPort:route.text+" via "+route.nextHop+" on "+outPort)+". "+outPort+" is the dstintf the policy is matched on. "+
       (rpf.ok?"The reverse path check passes: a route back to "+pkt.src+" leaves by "+inPort+", the port the packet came in on.":
         "The reverse path check fails: the route back to "+pkt.src+" leaves by "+(rpf.port??"no port")+", not "+inPort+", so the packet looks spoofed or the path is asymmetric. "+
-        "The check is loose by default: any route to the source through "+inPort+" (even a default route) would pass. The packet is dropped before the policy."),
+        "The check is loose by default: any route to the source through "+inPort+" (even a default route) would pass. The packet is dropped before the policy. (config system settings · set strict-src-check enable makes it strict: only the best route counts; set src-check disable on the interface turns it off there.)"),
       [["Route",route.text+(route.connected?" · connected":" via "+route.nextHop)],["Egress",outPort],["Reverse path",rpfText]],
       rpf.ok?{}:{drop:true,badge:{text:"✕ reverse path",tone:"deny"}});
     if (!rpf.ok) return finish("deny",{stopText:"Dropped: reverse path check fail"});
@@ -345,11 +350,11 @@ const FortiosLab = (() => {
     let hint="";
     if (m.implicit&&vip) {
       const realNamed=pols.find((p)=>inIntf(p.srcintf,inPort)&&inIntf(p.dstintf,outPort)&&p.action==="accept"&&p.dstaddr.some((a)=>!index.vips.has(a)&&a!=="all"&&covers(index.fortiAddresses.get(a),realDst)));
-      const vipNamed=pols.find((p)=>inIntf(p.srcintf,inPort)&&inIntf(p.dstintf,outPort)&&p.dstaddr.includes(vip.id));
       if (!central&&realNamed) hint=" Policy "+realNamed.id+" names "+realNamed.dstaddr.filter((a)=>!index.vips.has(a)).map((a)=>a+" ("+addrOf(F.addresses.find((x)=>x.id===a)?.value??a)+")").join(", ")+", the real server address. "+
-        "The destination was translated by VIP "+vip.id+", and in policy NAT mode traffic a VIP translated matches only a policy whose dstaddr is the VIP: the policy must name the VIP "+vip.id+". "+
+        "The destination was translated by VIP "+vip.id+", and in policy NAT mode traffic a VIP translated does not match a policy on the real address: the policy must name the VIP "+vip.id+". "+
         "set match-vip enable does not fix it: it exists only for deny policies, so that a deny policy with dstaddr all also catches DNAT'd traffic.";
-      else if (central&&vipNamed) hint=" Policy "+vipNamed.id+" names the VIP "+vip.id+", but in central NAT mode a policy cannot name a VIP: the VIP applies on its own, and the policy must name the real address "+realDst+".";
+      else if (central) hint=" In central NAT mode a policy cannot name a VIP: FortiOS rejects the VIP in dstaddr, and set central-nat enable is refused while any policy still references one. "+
+        "The VIP (central DNAT) applies on its own, and the policy must name the real address "+realDst+"; any other dstaddr leaves the flow to policy 0.";
     }
     add("policy","Policy",m.implicit?"Policy 0: implicit deny":"Policy "+m.id+" · "+m.policy.action,
       "The firewall policy is checked top down in sequence (the list order, not the ID), first match wins: srcintf "+inPort+", dstintf "+outPort+", source "+pkt.src+", destination "+
@@ -368,7 +373,7 @@ const FortiosLab = (() => {
     const via=central?(snatRule?"central-snat-map "+snatRule.id:"None"):snatRule?"policy "+m.id+" (nat enable)":"None";
     add("snat","SNAT",snatRule?"Source NAT "+pkt.src+" → "+mappedSrc:"No source NAT",
       snatRule?(central?"Central NAT mode: central-snat-map rule "+snatRule.id+" matches ("+snatRule.srcintf.join(",")+" → "+snatRule.dstintf.join(",")+", "+snatRule.origAddr.join(",")+"), no IP pool: ":"Policy "+m.id+" has nat enable without an IP pool: ")+
-        "the source "+hp(pkt.src,pkt.sport)+" becomes "+hp(mappedSrc,mappedSport)+", the address of "+outPort+", as the packet leaves (source NAT, post-routing). FortiOS picks the translated port (shown ≈).":
+        "the source "+hp(pkt.src,pkt.sport)+" becomes "+hp(mappedSrc,mappedSport)+", the address of "+outPort+", as the packet leaves (source NAT, post-routing). FortiOS picks the translated port (shown ≈)"+(central?"":"; set fixedport enable on the policy keeps the original source port")+".":
         (central?"Central NAT mode: no central-snat-map rule matches, so the source stays "+pkt.src+".":"Policy "+m.id+" has nat disable: the source stays "+pkt.src+".")+(vip?" The destination was already translated by the VIP.":""),
       [["Rule",via],["Source",snatRule?hp(pkt.src,pkt.sport)+" → "+hp(mappedSrc,mappedSport)+" ≈":pkt.src+" (unchanged)"],["Destination",realDst]],
       snatRule?{badge:{text:"SNAT → "+mappedSrc,tone:"rewrite"}}:{});
@@ -406,17 +411,17 @@ const FortiosLab = (() => {
       presets:[
         {id:"vip",label:"Internet → Web-1 (443)",flow:{source:"inet1",destination:"web1",dstPort:443}},
         {id:"vip-80",label:"Internet → Web-1 (80): policy 0",flow:{source:"inet1",destination:"web1",dstPort:80}}],
-      verify:["show firewall vip WEB1-VIP  (set extip 203.0.113.10 · set mappedip \"{hosts.web1.ip}\" · set extintf \"port3\")",
-        "diagnose debug flow filter addr {hosts.inet1.ip} · diagnose debug flow trace start 10  (find DNAT: IP-{hosts.web1.ip}, port-443 · find a route: … via port2 · Allowed by Policy-2:)",
+      verify:["diagnose debug flow filter addr {hosts.inet1.ip} · diagnose debug flow trace start 10  (find DNAT: IP-{hosts.web1.ip}, port-443 · find a route: … via port2 · Allowed by Policy-2:)",
+        "show firewall vip WEB1-VIP  (set extip 203.0.113.10 · set mappedip \"{hosts.web1.ip}\" · set extintf \"port3\")",
         "diagnose sys session filter dst {hosts.web1.ip} · diagnose sys session list  (hook=pre dir=org act=dnat {hosts.inet1.ip}:51000->203.0.113.10:443({hosts.web1.ip}:443))",
         "show firewall policy 2  (set dstaddr \"WEB1-VIP\" · set service \"HTTPS\")"]},
     {id:"real-ip",group:"Policy",title:"Policy on the real server address",
-      summary:"The common VIP mistake: policy 2 names the address object of the real server, 172.16.1.10, instead of the VIP. In policy NAT mode, traffic a VIP translated matches only a policy that names the VIP, so nothing matches and policy 0 drops it. set match-vip enable is for deny policies and does not change that.",
+      summary:"The common VIP mistake: policy 2 names the address object of the real server, 172.16.1.10, instead of the VIP. In policy NAT mode, traffic a VIP translated does not match a policy on the real address, so nothing matches and policy 0 drops it. set match-vip enable is for deny policies and does not change that.",
       presets:[
         {id:"vip-named",label:"Policy names WEB1-VIP: accepted",flow:{source:"inet1",destination:"web1",dstPort:443}},
         {id:"real-named",label:"Policy names 172.16.1.10: policy 0",flow:{source:"inet1",destination:"web1",dstPort:443,realIp:true}}],
-      verify:["diagnose firewall iprope lookup {hosts.inet1.ip} 51000 203.0.113.10 443 6 port3  (≈ no matching policy with the real address in dstaddr)",
-        "diagnose debug flow trace start 10  (find DNAT: IP-{hosts.web1.ip}, port-443 · Denied by forward policy check (policy 0))",
+      verify:["diagnose debug flow filter addr {hosts.inet1.ip} · diagnose debug flow trace start 10  (find DNAT: IP-{hosts.web1.ip}, port-443 · Denied by forward policy check (policy 0))",
+        "diagnose firewall iprope lookup {hosts.inet1.ip} 51000 203.0.113.10 443 6 port3  (secondary, ≈: no matching policy with the real address in dstaddr)",
         "show firewall policy 2  (set dstaddr must be \"WEB1-VIP\")"]},
     {id:"implicit",group:"Policy",title:"No policy: implicit deny (policy 0)",
       summary:"Every policy names its srcintf and dstintf. Nothing allows port2 → port1, so Web-1 cannot open a session to PC-1: the packet reaches the end of the list and policy 0, the implicit deny, drops it. The trace says so, and nothing is logged unless implicit deny logging is enabled.",
@@ -438,11 +443,11 @@ const FortiosLab = (() => {
         "diagnose debug flow trace start 10  (no session matched for the asymmetric return; reverse path check fail, drop for the SYN on port2)",
         "get router info routing-table details {hosts.pc1.ip}  (connected on port1: the only way back to PC-1)"]},
     {id:"central",group:"NAT",title:"Central NAT mode",
-      summary:"With central NAT enabled, a policy has no nat setting: source NAT comes from the central SNAT table (rule 1: port1 → port3, LAN-NET, the outgoing interface address), and VIPs apply on their own. The policy for the web server then names its real address, 172.16.1.10; a policy that names the VIP is not allowed.",
+      summary:"With central NAT enabled, a policy has no nat setting: source NAT comes from the central SNAT table (rule 1: port1 → port3, LAN-NET, the outgoing interface address), and VIPs apply on their own. The policy for the web server then names its real address, 172.16.1.10: FortiOS rejects a VIP in dstaddr, and a policy on the public address 203.0.113.10 leaves the flow to policy 0.",
       presets:[
         {id:"central-snat",label:"PC-1 → Internet: central SNAT",flow:{source:"pc1",destination:"inet1",centralNat:true}},
         {id:"central-real",label:"Internet → Web-1: policy on the real address",flow:{source:"inet1",destination:"web1",dstPort:443,centralNat:true,realIp:true}},
-        {id:"central-vip",label:"Internet → Web-1: policy names the VIP",flow:{source:"inet1",destination:"web1",dstPort:443,centralNat:true}}],
+        {id:"central-public",label:"Internet → Web-1: policy on the public address: policy 0",flow:{source:"inet1",destination:"web1",dstPort:443,centralNat:true,publicIp:true}}],
       verify:["config system settings · set central-nat enable",
         "show firewall central-snat-map  (edit 1 · set srcintf \"port1\" · set dstintf \"port3\" · set orig-addr \"LAN-NET\" · set dst-addr \"all\")",
         "diagnose debug flow trace start 10  (Allowed by Policy-1: · SNAT {hosts.pc1.ip}->203.0.113.1:<port>; ≈ the policy line varies by release)"]},
@@ -452,10 +457,10 @@ const FortiosLab = (() => {
   const available=(preset,cfg)=>{
     const f=preset.flow;
     return Boolean(cfg.fortios)&&f.source!==f.destination&&Boolean(find(cfg,"hosts",f.source))&&Boolean(find(cfg,"hosts",f.destination))&&
-      (!f.realIp||Boolean(cfg.fortios.mistakes?.realIp))&&(!f.centralNat||Boolean(cfg.fortios.centralSnat?.length))&&(f.unavailableSpine===undefined||Boolean(find(cfg,"interfaces",f.unavailableSpine)));
+      (!f.realIp||Boolean(cfg.fortios.mistakes?.realIp))&&(!f.publicIp||Boolean(cfg.fortios.mistakes?.publicIp))&&(!f.centralNat||Boolean(cfg.fortios.centralSnat?.length))&&(f.unavailableSpine===undefined||Boolean(find(cfg,"interfaces",f.unavailableSpine)));
   };
   const unavailableReason=(preset,cfg)=>!cfg.fortios?"needs a fortios section in the configuration":
-    preset.flow.realIp&&!cfg.fortios.mistakes?.realIp?"needs fortios.mistakes.realIp (the policy to rewrite)":preset.flow.centralNat&&!cfg.fortios.centralSnat?.length?"needs fortios.centralSnat (the central SNAT table)":undefined;
+    preset.flow.realIp&&!cfg.fortios.mistakes?.realIp?"needs fortios.mistakes.realIp (the policy to rewrite)":preset.flow.publicIp&&!cfg.fortios.mistakes?.publicIp?"needs fortios.mistakes.publicIp (the policy to rewrite)":preset.flow.centralNat&&!cfg.fortios.centralSnat?.length?"needs fortios.centralSnat (the central SNAT table)":undefined;
   function entitiesFor(pack,cfg) {
     const hosts=new Set(), ifs=new Set();
     for (const preset of pack.presets.filter((p)=>available(p,cfg)))
@@ -489,10 +494,10 @@ const FortiosLab = (() => {
     notes:["The Firewall pack in Fortinet FortiOS mode models one FortiGate in NAT mode, one VDOM (root), with layer 3 ports. A packet that matches no session allocates one and takes the slow path in the order diagnose debug flow prints it: "+
       "a VIP whose extip and extintf match translates the destination first (find DNAT), then the route is looked up on the translated address and the reverse path is checked (loose: some route back to the source must leave by the ingress port), "+
       "then the firewall policy is matched top down in sequence order on srcintf, dstintf, source, destination and service; no match is the implicit deny, policy 0. "+
-      "In policy NAT mode, traffic a VIP translated matches only a policy whose dstaddr names the VIP; set match-vip enable lets a deny policy with dstaddr all catch it too. In central NAT mode, policies name the real address and source NAT comes from the central SNAT table. "+
+      "In policy NAT mode, traffic a VIP translated matches a policy whose dstaddr names the VIP, not one that names the real address; set match-vip enable lets a deny policy with dstaddr all catch it too. In central NAT mode, policies name the real address and source NAT comes from the central SNAT table. "+
       "Source NAT (nat enable without an IP pool: the outgoing interface address) is applied as the packet leaves. A packet that matches a session is forwarded in its direction with the session's NAT; a TCP packet that is not a SYN without a session is dropped (no session matched).",
       "Not modelled: IP pools, port forwarding VIPs and VIP groups, the reverse SNAT a static VIP gives the server's own outbound traffic, hairpin VIPs, security profiles, proxy-based inspection, SD-WAN rules, policy routes, zones, multiple VDOMs, IPsec tunnels (the VPN partner is only routed), "+
-      "strict reverse path (strict-src-check), asymroute, HA, NP offload and IPv6. Some newer releases also match a policy whose dstaddr covers a VIP's mapped address; this model follows the VIP-in-the-policy rule. "+
+      "strict reverse path (strict-src-check), asymroute, HA, NP offload and IPv6. An accept policy with dstaddr all also matches VIP-translated traffic in current 7.x releases (≈); the twin's walk uses the VIP object, the usual design. "+
       "Session serials, translated ports, route flags and the iprope lookup output are illustrative (≈); command output varies by release."],
     links:[["FortiOS Administration Guide: Firewall policy, VIPs and central NAT (Fortinet Document Library)","https://docs.fortinet.com/product/fortigate"],
       ["Fortinet Community: debugging the packet flow (diagnose debug flow)","https://community.fortinet.com/"],
