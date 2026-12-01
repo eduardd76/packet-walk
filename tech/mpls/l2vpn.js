@@ -295,7 +295,7 @@ const MplsL2vpn = (() => {
         "The customer's whole Ethernet frame, MAC addresses included, is the payload: no P router reads it. IS-IS SPF gives "+pathText()+" (metric "+st.cost+")"+(st.ecmp?"; another path has the same metric and a real router would load-share (the twin draws the first)":"")+
         (down&&!path.includes(down)?", avoiding "+name(down)+", which is down":"")+".",
         [["Label stack",imposed.join(" | ")+" (top first)"],["Control word",cw?"Yes":"No"],["IGP path",pathText()+" · metric "+st.cost],["Next hop",name(path[1])]],
-        sros?{cmd:"show router tunnel-table "+remotePe.loopback+"/32",why:remotePe.loopback+"/32, owner isis (0), type sr-isis, next hop "+name(path[1])+", "+(k>1?"label "+st.label:"implicit-null: no label pushed")+
+        sros?{cmd:"show router tunnel-table "+remotePe.loopback+"/32",why:Dialects.srosTunnel(cfg,remotePe,"isis (0)",11,name(path[1]),st.cost)+", "+(k>1?"label "+st.label:"implicit-null: no label pushed")+
           ": SDP "+sdp(srcPe.id,remotePe.id)+" (delivery-type mpls, sr-isis true, far-end "+remotePe.loopback+") rides this tunnel. The service label "+pwLbl+" goes under it: show service id "+svcId+" sdp "+bind(srcPe.id,remotePe.id)+" detail lists it as the egress label ≈."}:
         junos?{cmd:"show route table inet.3 "+remotePe.loopback+"/32",why:remotePe.loopback+"/32 *[L-ISIS/14] to "+name(path[1])+", "+(k>1?"Push "+st.label:"no label pushed (implicit-null)")+": the transport to "+remotePe.loopback+". The PW label "+pwLbl+" goes under it: "+
           (xc?"show route table mpls.0 lists "+sa.ac.interface+" (vc "+svc.pwId+") as L2CKT, Push "+pwLbl+(k>1?", Push "+st.label+"(top)":"")+" ≈.":"show vpls connections instance "+svc.name+" lists it as the outgoing label of the PW to "+remotePe.loopback+".")}:
@@ -375,7 +375,7 @@ const MplsL2vpn = (() => {
         "With the PW down, "+srcPe.name+" drops every frame from "+sa.ac.interface+": it never pushes a label. "+(s.code==="mtu"?"The label mapping from "+farPe.name+" carried MTU "+mtuB+", which "+srcPe.name+" did not accept; the AC is up but the "+dx("xconnect","patch","l2circuit","Epipe")+" is down.":
           s.code==="lsp"?"The PW has a label but no LSP to ride: give "+farPe.name+"'s loopback a prefix-SID (the twin carries PWs over SR only).":"Without the targeted LDP session there is no label mapping at all."),
         [["PW","Down · "+s.short],["Result","Frame dropped at the AC"]],"PW down: "+s.short,
-        sros?{cmd:"show service id "+svcId+" base",why:"SAP "+sa.ac.interface+" Up, spoke-sdp "+spoke+" Down, so the Epipe is down; here the cause is: "+s.short+(s.code==="mtu"?" (set the same service-mtu on both PEs)":"")+"."}:
+        sros?{cmd:"show service id "+svcId+" base",why:"SAP "+sa.ac.interface+" Up, spoke-sdp "+spoke+" Down, so the Epipe is down; here the cause is: "+(s.code==="lsp"?"the SDP is oper Down (no tunnel to its far end), flag SdpOperDown":s.short)+(s.code==="mtu"?" (set the same service-mtu on both PEs)":"")+"."}:
         junos?{cmd:"show l2circuit connections",why:sa.ac.interface+"(vc "+svc.pwId+") rmt "+(s.code==="mtu"?"MM":"not Up")+": the interface is up, the pseudowire is not; here the cause is: "+s.short+"."}:
         dx({cmd:"show l2vpn xconnect",why:svc.name+": ST DN (the AC is UP, the PW is DN). show l2vpn xconnect … detail shows the PW state; here the cause is: "+s.short+"."},
           {cmd:"show patch panel",why:svc.name+": down (the interface connector is up, the pseudowire is down). show patch panel "+svc.name+" detail shows the pseudowire state; here the cause is: "+s.short+"."}),"PW down: "+s.short);
@@ -388,7 +388,7 @@ const MplsL2vpn = (() => {
         farPe.name+" receives the PW label "+remote+(k>1?" alone (the transport label was popped by "+name(path[k-1])+")":"")+". It allocated "+remote+" for "+svcText+", so the label points straight at "+far.interface+": it pops the label"+(cw?", strips the control word":"")+
         " and forwards the frame with no MAC lookup.",
         [["PW label",remote+" (illustrative)"],["Allocated for",svc.name+" · PW from "+srcPe.name],["Result","→ AC "+far.interface]],
-        sros?{cmd:"show router ldp bindings active fec-type services",why:"Service FEC 128, vc-id "+svc.pwId+", peer "+srcPe.loopback+": ingress label "+remote+" (the label "+farPe.name+" advertised): pop"+(cw?", strip the control word":"")+
+        sros?{cmd:"show service id "+svcId+" sdp "+bind(farPe.id,srcPe.id)+" detail",why:"Ingress Label "+remote+" on spoke-sdp "+bind(farPe.id,srcPe.id)+" (vc-id "+svc.pwId+", peer "+srcPe.loopback+": the label "+farPe.name+" advertised): pop"+(cw?", strip the control word":"")+
           ", out of SAP "+far.interface+" in Epipe "+svcId+", no MAC lookup ≈."}:
         junos?{cmd:"show route table mpls.0 label "+remote,why:remote+" *[L2CKT/7] Pop, via "+far.interface+(cw?" (Offset: 4: the control word is stripped)":"")+": the interface of l2circuit "+svc.name+", no MAC lookup ≈."}:
         dx({cmd:"show mpls forwarding labels "+remote,why:"Local Label "+remote+", Outgoing Label Pop, Prefix or ID PW("+srcPe.loopback+":"+svc.pwId+"), outgoing interface "+far.interface+"."},
@@ -434,7 +434,7 @@ const MplsL2vpn = (() => {
         "Copies: "+copies+". "+mesh+
         (local?"The twin follows the copy to "+da.ac.interface+".":up.some((m)=>m.pe===da.pe.id)?"The twin follows the copy to "+da.pe.name+"; the others travel the same way to their own PE.":"None of them reaches "+dst.name+"."),
         [["Copies",copies],["Full mesh","One copy per remote PE: "+memberPws.map((m)=>name(m.pe)+(m.state.up?" sent":" none (PW down)")).join(", ")],["To ACs",acs.join(", ")||"None"],["To PWs",up.map((m)=>name(m.pe)).join(", ")||"None"],...(dn.length?[["Not sent",notSent]]:[])],
-        sros?{cmd:"show service id "+svcId+" sdp",why:"SAPs on "+srcPe.name+": "+bd.acs.filter((a)=>a.pe===srcPe.id).map((a)=>a.interface).join(", ")+"; mesh-SDPs: "+memberPws.map((m)=>bind(srcPe.id,m.pe)+" ("+loop(m.pe)+") "+(m.state.up?"Up":"Down ("+m.state.short+")")).join(", ")+
+        sros?{cmd:"show service id "+svcId+" sdp",why:"SAPs on "+srcPe.name+": "+bd.acs.filter((a)=>a.pe===srcPe.id).map((a)=>a.interface).join(", ")+"; mesh-SDPs: "+memberPws.map((m)=>bind(srcPe.id,m.pe)+" ("+loop(m.pe)+") "+(m.state.up?"Up":"Down ("+(m.state.code==="lsp"?"SDP "+sdp(srcPe.id,m.pe)+" oper Down, flag SdpOperDown: no tunnel to "+loop(m.pe):m.state.short)+")")).join(", ")+
           ". All the mesh-SDPs of a VPLS form one split-horizon group (implicitly) ≈."}:
         junos?{cmd:"show vpls connections instance "+bd.name,why:"Local interfaces: "+bd.acs.filter((a)=>a.pe===srcPe.id).map((a)=>a.interface).join(", ")+"; neighbors: "+memberPws.map((m)=>loop(m.pe)+" "+(m.state.up?"Up":"not Up ("+m.state.short+")")).join(", ")+
           ". All the instance's PWs are in its default mesh group."}:
@@ -444,7 +444,7 @@ const MplsL2vpn = (() => {
       if (!dstPw.state.up) return stop(srcPe.id,"PW down","No copy reaches "+dst.name,
         dst.name+" sits behind "+da.pe.name+", and the "+pwOf(da.pe.id)+" is down: "+dstPw.state.why+". The flood goes everywhere else; "+dst.name+" never gets the frame.",
         [["PW to "+da.pe.name,"Down · "+dstPw.state.short],["Result","No copy for "+dst.name]],"PW to "+da.pe.name+" down",
-        sros?{cmd:"show service id "+svcId+" sdp",why:"Mesh-sdp "+bind(srcPe.id,da.pe.id)+" to "+loop(da.pe.id)+" is Down ("+dstPw.state.short+") ≈."}:
+        sros?{cmd:"show service id "+svcId+" sdp",why:"Mesh-sdp "+bind(srcPe.id,da.pe.id)+" to "+loop(da.pe.id)+" is Down: "+(dstPw.state.code==="lsp"?"SDP "+sdp(srcPe.id,da.pe.id)+" is oper Down (no tunnel to "+loop(da.pe.id)+"), and the binding shows flag SdpOperDown":dstPw.state.short)+" ≈."}:
         junos?{cmd:"show vpls connections instance "+bd.name,why:"The PW to "+loop(da.pe.id)+" is not Up ("+dstPw.state.short+")."}:
         {cmd:"show l2vpn bridge-domain bd-name "+bd.name+" detail",why:"The VFI PW to "+loop(da.pe.id)+" is down ("+dstPw.state.short+")."},"PW to "+da.pe.name+" down: "+dstPw.state.short);
     } else if (local) {
@@ -461,7 +461,7 @@ const MplsL2vpn = (() => {
       da.pe.name+" receives the PW label "+lbl+(k>1?" alone (the transport label was popped by "+name(path[k-1])+")":"")+". It allocated "+lbl+" for its PW to "+srcPe.name+" in "+bd.name+dx(" (VFI)"," (VFI)",""," (mesh-sdp "+bind(da.pe.id,srcPe.id)+")")+", so it pops the label and the frame enters "+bd.name+
       " on that PW. It learns "+src.mac+" on the "+pwOf(srcPe.id,da.pe.id)+": replies will go back on that PW.",
       [["PW label",lbl+" (illustrative)"],["Allocated for",bd.name+" · PW from "+srcPe.name],["Learned",src.mac+" on the PW to "+srcPe.name]],
-      sros?{cmd:"show router ldp bindings active fec-type services",why:"Service FEC 128, vc-id "+bd.pwId+", peer "+srcPe.loopback+": ingress label "+lbl+": pop; the frame enters VPLS "+svcId+" on mesh-sdp "+bind(da.pe.id,srcPe.id)+" ≈."}:
+      sros?{cmd:"show service id "+svcId+" sdp "+bind(da.pe.id,srcPe.id)+" detail",why:"Ingress Label "+lbl+" on mesh-sdp "+bind(da.pe.id,srcPe.id)+" (vc-id "+bd.pwId+", peer "+srcPe.loopback+"): pop; the frame enters VPLS "+svcId+" on mesh-sdp "+bind(da.pe.id,srcPe.id)+" ≈."}:
       junos?{cmd:"show route table mpls.0 label "+lbl,why:lbl+" *[VPLS/7] Pop, via an lsi interface (the PW from "+srcPe.name+"): the frame enters "+bd.name+" on that PW (no-tunnel-services: one lsi logical interface per PW) ≈."}:
       {cmd:"show mpls forwarding labels "+lbl,why:"Local Label "+lbl+", Outgoing Label Pop, Prefix or ID PW("+srcPe.loopback+":"+bd.pwId+"); the disposition is the bridge domain "+bd.name+" (shown as BD= or point2point depending on platform and release)."},
       {hop:true,badge:{text:lbl+" → "+bd.name,tone:"permit"}});
@@ -679,20 +679,20 @@ const MplsL2vpn = (() => {
         "The ingress PE pushes the control word, the service label (S=1) and the SR transport label of the far end (SRGB start + its node SID index); P routers swap only the transport label, the penultimate hop pops it (PHP), and the egress PE pops the service label: straight to the SAP for an Epipe, into the FDB lookup for VPLS.",
         "VPLS: configure service vpls \"VPLS-RED\" service-id 1300 with its SAPs and a mesh-sdp per remote PE (mesh-sdp 4:300 and 5:300 on PE1). MAC addresses are learned in the data plane into the service's FDB: a known MAC goes on one mesh-SDP; unknown unicast and broadcast are flooded to every other SAP and to every remote PE whose mesh-SDP is up, one copy each. "+
         "All the mesh-SDPs of a VPLS form one split-horizon group, implicitly: a frame received on a mesh-SDP is never sent on another mesh-SDP (spoke-SDPs, not walked here, may each be their own). The service has no grouping above it.",
-        "Simplifications: the transport is SR only in the twin (sr-isis true on the SDP; a real SDP may use ldp or rsvp LSPs too): a spoke-SDP or mesh-SDP to a PE without a node SID stays down. Every PE is assumed to run targeted LDP. Service labels and TTLs are illustrative (SR OS allocates dynamic labels from its own range ≈); SR labels, the S bit, push, swap and pop are exact. "+
+        "Simplifications: the transport is SR only in the twin (sr-isis true on the SDP; a real SDP may use ldp or rsvp LSPs too): a spoke-SDP or mesh-SDP to a PE without a node SID stays down. Every PE is assumed to run targeted LDP. Service labels and TTLs are illustrative (SR OS allocates dynamic labels downward from 524287, and the twin shows them that way ≈); SR labels, the S bit, push, swap and pop are exact. "+
         "In the sample, PE3 has no node SID, so the SDP to it has no tunnel and its mesh-SDPs stay down. Port names follow SR OS connector form (1/1/c4/1, SAP 1/1/c4/1:100); the lab file keeps the names it was written with. "+
         "Not modelled: BGP-AD and BGP-signalled VPLS, EVPN-VPWS and EVPN-MPLS, H-VPLS with spoke-SDPs, split-horizon groups on SAPs, MAC move and FDB limits, pseudowire redundancy (endpoints), vc-type vlan, and hash or entropy labels. "+
-        "Commands follow SR OS show commands (show service id <id> base, show service id <id> sdp, show service id <id> fdb detail, show service sdp, show router ldp bindings active fec-type services); output wording varies between releases, and commands marked ≈ quote their output from memory."],
+        "Commands follow SR OS show commands (show service id <id> base, show service id <id> sdp, show service id <id> fdb detail, show service sdp, show router ldp bindings fec-type services); output wording varies between releases, and commands marked ≈ quote their output from memory."],
       packs:{
         vpws:{title:"VPWS: an Epipe",summary:"E1 at PE1 and E2 at PE2 share Epipe XC-100 (service-id 1100): SAP 1/1/c4/1:100 and spoke-sdp 4:100, a point-to-point pseudowire signalled by targeted LDP (vc-id 100) over SDP 4 (sr-isis). PE1 strips E1's VLAN tag, adds a control word (configured: SR OS's default is none), the service label PE2 asked for and PE2's SR label; P1 swaps, P2 pops, PE2 pops the service label and sends the frame out of its SAP with its own tag. No MAC or IP lookup anywhere. The reply uses the label PE1 asked for.",
           verify:["show service id {xconnects.xc100.service} base  ({routers.pe1.name}: Epipe {xconnects.xc100.name}, its SAP and the spoke-SDP to {routers.pe2.loopback} (vc-id {xconnects.xc100.pwId}), Up; the twin numbers an Epipe 1000 + its vc-id)",
             "show service sdp far-end {routers.pe2.loopback} detail  ({routers.pe1.name}: delivery-type mpls, sr-isis, Oper State Up ≈)",
             "show router ldp session  ({routers.pe1.name}: the targeted session to {routers.pe2.loopback} that signals the spoke-SDP)",
-            "show router ldp bindings active fec-type services  ({routers.pe1.name}: vc-id {xconnects.xc100.pwId}, ingress and egress labels, MTU {xconnects.xc100.mtu} ≈)",
+            "show router ldp bindings fec-type services  ({routers.pe1.name}: vc-id {xconnects.xc100.pwId}, ingress and egress labels, MTU {xconnects.xc100.mtu} ≈)",
             "show router tunnel-table {routers.pe2.loopback}/32  ({routers.pe1.name}: the sr-isis tunnel the SDP rides; the service label goes under it)"]},
         mtu:{summary:"XC-200 has MTU 1500 on PE1 and 9000 on PE2. The MTU travels in the LDP label mapping, and a PE must not use a mapping whose MTU differs from its own: the spoke-SDP stays down (a flag like ServiceMTUMismatch ≈), the Epipe is down, and PE1 drops F1's frames at the SAP. The same service-mtu on both sides brings it up.",
           verify:["show service id {xconnects.xc200.service} base  ({routers.pe1.name}: Epipe {xconnects.xc200.name} Down, the spoke-SDP down)",
-            "show router ldp bindings active fec-type services  ({routers.pe1.name}: vc-id {xconnects.xc200.pwId}: local MTU {xconnects.xc200.mtu}, the peer's MTU differs ≈)",
+            "show router ldp bindings fec-type services  ({routers.pe1.name}: vc-id {xconnects.xc200.pwId}: local MTU {xconnects.xc200.mtu}, the peer's MTU differs ≈)",
             "show router ldp session  ({routers.pe1.name}: the targeted session to {routers.pe2.loopback} is up: the spoke-SDP is down for the MTU alone)"]},
         "vpls-known":{summary:"VPLS-RED is a VPLS service (service-id 1300) on PE1, PE2 and PE3 with a mesh-sdp to each remote PE (vc-id 300). R2's MAC is already in PE1's FDB on the mesh-SDP to PE2, so R1's frame goes on that one mesh-SDP: push PE2's SR label and the service label PE2 allocated for PE1; PE2 looks the MAC up and sends it out of its SAP.",
           verify:["show service id {bridgeDomains.red.service} fdb detail  ({routers.pe1.name}: VPLS {bridgeDomains.red.name}: R2's MAC learned on the mesh-SDP to {routers.pe2.name}; the twin numbers a VPLS 1000 + its vc-id)",
@@ -701,7 +701,7 @@ const MplsL2vpn = (() => {
         "vpls-flood":{summary:"R2's MAC is not learned yet, so PE1 floods: one copy to its other SAP (R4) and one per remote PE over the mesh-SDPs. PE3 has no node SID, so the SDP to it has no sr-isis tunnel and its mesh-SDP stays down: it gets no copy, and R3 is unreachable. PE2 delivers its copy on its SAPs only.",
           verify:["show service sdp far-end {routers.pe3.loopback} detail  ({routers.pe1.name}: the SDP to {routers.pe3.name} is down: no tunnel ≈)",
             "show router tunnel-table {routers.pe3.loopback}/32  ({routers.pe1.name}: no sr-isis tunnel: {routers.pe3.name} advertises no node SID)",
-            "show router ldp bindings active fec-type services  ({routers.pe1.name}: vc-id {bridgeDomains.red.pwId} toward {routers.pe2.loopback} and {routers.pe3.loopback} ≈)"]},
+            "show router ldp bindings fec-type services  ({routers.pe1.name}: vc-id {bridgeDomains.red.pwId} toward {routers.pe2.loopback} and {routers.pe3.loopback} ≈)"]},
         "split-horizon":{summary:"R2 broadcasts an ARP request. PE2 sends one copy per remote PE; PE1 receives it on a mesh-SDP and floods it to its two SAPs, never to another mesh-SDP: the mesh-SDPs of a VPLS form one split-horizon group, every PE already got its own copy, and relaying between them would loop frames around a mesh that runs no spanning tree.",
           verify:["show service id {bridgeDomains.red.service} sdp  ({routers.pe1.name}: VPLS {bridgeDomains.red.name}: the mesh-SDPs, one split-horizon group)",
             "show service sdp far-end {routers.pe2.loopback} detail  ({routers.pe1.name}: the SDP the copy from {routers.pe2.name} arrives on ≈)"]}}},

@@ -114,16 +114,30 @@ const MplsDialects = (() => {
     .replace(/\bImport RT\b/g,"Import targets").replace(/\bVPNv4\b/g,"VPN-IPv4")
     .replace(/\bRTs? (\d+:\d+(?:, \d+:\d+)*)(?: ≠ (\d+:\d+))?/g,(m,l,r)=>target(l)+(r?" ≠ target:"+r:""))
     .replace(/\bimports only (\d+:\d+(?:, \d+:\d+)*)/g,(m,l)=>"imports only "+target(l))
-    .replace(/\b[Bb]ridge domain\b/g,"VPLS service").replace(/\bloopback(s?)\b/g,(m,pl)=>pl?"system addresses":"system address").replace(/\bPW ID\b/g,"vc-id");
+    .replace(/\b[Bb]ridge domain\b/g,"VPLS service").replace(/\bloopback(s?)\b/g,(m,pl)=>pl?"system addresses":"system address").replace(/\bPW ID\b/g,"vc-id")
+    .replace(/\bno LSP to (\d+\.\d+\.\d+\.\d+)/g,"SDP oper Down (no tunnel to $1, flag SdpOperDown)").replace(/\badvertises no prefix-SID\b/g,"advertises no node SID");
+  // SR OS allocates dynamic labels (LDP, RSVP, service, dynamic adjacency SIDs, binding SIDs from a reserved block in
+  // the dynamic range) downward from 524287: the walks' illustrative 24000 + n is shown as 524287 − n. SR labels stay.
+  const srosLabels=(text)=>typeof text==="string"?text.replace(/(?<![\d.:/])24\d{3}(?!\d)/g,(m)=>String(524287-(Number(m)-24000))):text;
+  const deepLabels=(v)=>typeof v==="string"?srosLabels(v):Array.isArray(v)?v.map(deepLabels):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,deepLabels(x)])):v;
+  // One tunnel-table row, the same in every flavor (the TunnelId is illustrative: 524288 + the far end's place in the lab).
+  const srosTunnel=(cfg,far,owner,pref,nexthop,metric)=>far.loopback+"/32  Owner "+owner+"  Encap MPLS  TunnelId "+(524289+Math.max(0,cfg.routers.findIndex((r)=>r.id===far.id)))+" ≈  Pref "+pref+"  Nexthop "+nexthop+"  Metric "+metric;
+  // Step titles and labels in SR OS terms: VPRN (not VRF), SAP (not AC), spoke-SDP or mesh-SDP and service label (not PW).
+  const srosTitle=(text,sdp)=>typeof text!=="string"?text:text
+    .replace(/\bin VRF\b/g,"in VPRN").replace(/^VRF lookup$/,"VPRN lookup").replace(/^AC\b/,"SAP").replace(/\bACs\b/g,"SAPs")
+    .replace(/\bPW label\b/g,"service label").replace(/\bPW(?= and transport)/g,"service")
+    .replace(/\bPW (\d+)\b/g,sdp+" (vc-id $1)").replace(/\bPWs\b/g,sdp+"s").replace(/\bPW\b/g,sdp);
   function srosRun(run) {
+    const sdp=/mesh-sdp|^VPLS/i.test(String(run.service??""))?"mesh-SDP":"spoke-SDP";
     for (const s of run.steps) {
       for (const k of ["label","title","detail"]) s[k]=srosWords(s[k]);
+      for (const k of ["label","title"]) s[k]=srosTitle(s[k],sdp);
       s.facts=s.facts.map(([k,v])=>[srosWords(k),srosWords(v)]);
-      if (s.badge) s.badge={...s.badge,text:srosWords(s.badge.text)};
+      if (s.badge) s.badge={...s.badge,text:srosTitle(srosWords(s.badge.text),sdp)};
       if (s.check) s.check={...s.check,why:srosWords(s.check.why)};
     }
-    for (const k of ["stopText","deliverText"]) if (run[k]) run[k]=srosWords(run[k]);
-    return Core.net.colonRun(run);
+    for (const k of ["stopText","deliverText","service"]) if (run[k]) run[k]=srosTitle(srosWords(run[k]),sdp);
+    return deepLabels(Core.net.colonRun(run));
   }
   // Service IDs: a VPRN takes its RD's assigned number (10.0.0.1:100 → 100); an Epipe or a VPLS 1000 + its vc-id (pwId).
   function srosServiceId(cfg,kind,id) {
@@ -166,7 +180,7 @@ const MplsDialects = (() => {
     return cache.get(cfg);
   }
   return {list,picker,orderedLdp,eosInterface,eosText,eosTunnel,eosConfig,junosInterface,junosPhysical,junosText,junosWords,junosRun,junosLsp,lspName:junosLsp,junosConfig,
-    srosPort,srosSap,srosText,srosWords,srosRun,srosServiceId,srosSdpId,srosConfig,labFor};
+    srosPort,srosSap,srosText,srosWords,srosRun,srosLabels,srosTunnel,srosServiceId,srosSdpId,srosConfig,labFor};
 })();
 
 if (typeof module!=="undefined") module.exports=MplsDialects;

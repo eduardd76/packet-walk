@@ -35,6 +35,9 @@ const FORBIDDEN_SROS = [
   /VPNv4/, /\bRTs? \d/, /bridge domain/i, /\bxconnect\b/i, /pseudowire class/, /NX-OS/, /SR Linux/, /network-instance/, /\[sros\?\]/, /\[junos\?\]/, /undefined/];
 const leaks = (text) => FORBIDDEN_SROS.filter((re) => re.test(text)).map(String);
 
+// The one listed exception to packet parity: SR OS shows the dynamic, illustrative labels (VPN, LDP, RSVP, service,
+// adjacency and binding SIDs) the SR OS way, downward from 524287 (D.srosLabels); SR labels are the same.
+const xrBare = (stack) => bare(stack.map((l) => ({...l, fields: l.fields.map(([k, v]) => [k, D.srosLabels(v)])})));
 const sameAsXr = (flavor) => {
   const xrRuns = new Map(runsOf(variant("iosxr", flavor), false));
   const kit = variant("sros", flavor).useCases, runs = runsOf(variant("sros", flavor), true);
@@ -46,8 +49,8 @@ const sameAsXr = (flavor) => {
     if (orderedDiffers(kit.resolveFlow(p, C.demo), ref)) continue;
     assert.equal(run.outcome, ref.outcome, id);
     assert.deepEqual(run.steps.map((s) => s.id + "@" + s.at), ref.steps.map((s) => s.id + "@" + s.at), id);
-    assert.deepEqual(bare(run.packet), bare(ref.packet), id);
-    assert.deepEqual(run.steps.map((s) => bare(s.packet)), ref.steps.map((s) => bare(s.packet)), id);
+    assert.deepEqual(bare(run.packet), xrBare(ref.packet), id);
+    assert.deepEqual(run.steps.map((s) => bare(s.packet)), ref.steps.map((s) => xrBare(s.packet)), id);
   }
 };
 const noLeaks = (flavor) => {
@@ -296,19 +299,19 @@ describe("SR OS SR-TE + TI-LFA", () => {
     assert.match(pop.check.why, /PE3/);
     assert.equal(step(run, "pop-1").check.cmd, "show router isis prefix-sids");
   });
-  test("tilfa-link: P1's backup NHLFE from the fp-tunnel-table, with the repair stack", () => {
+  test("tilfa-link: P1's alternative next hop from the route table, with the repair stack", () => {
     const run = sr("te", {source: "ha1", destination: "ha2", unavailableSpine: "link:p1-p2"}), rep = step(run, "repair");
-    assert.equal(rep.check.cmd, "show router fp-tunnel-table 1 10.0.0.4/32");
+    assert.equal(rep.check.cmd, "show router route-table 10.0.0.4/32 alternative");
     assert.equal(rep.check.on, "P1");
     assert.match(rep.check.why, /backup/i);
     assert.match(rep.check.why, /loopfree-alternate ti-lfa/);
     assert.match(rep.check.why, /max-sr-frr-labels/);
-    assert.match(rep.check.why, /repair stack \[\d+ 16004\]/);
+    assert.match(rep.check.why, /repair stack \[5\d{5} 16004\]/);
     assert.doesNotMatch(rep.check.why, /load-balance|post-convergence|node-protection/);
   });
-  test("tilfa-node names node-protection; converged presets point at lfa-coverage", () => {
+  test("tilfa-node names node-protect; converged presets point at lfa-coverage", () => {
     const node = step(sr("te", {source: "ha1", destination: "ha2", unavailableSpine: "p1"}), "repair");
-    assert.match(node.check.why, /loopfree-alternate ti-lfa node-protection/);
+    assert.match(node.check.why, /loopfree-alternate ti-lfa node-protect\b/);
     for (const u of ["link:p1-p2", "p1"]) {
       const res = step(sr("te", {source: "ha1", destination: "ha2", unavailableSpine: u, converged: true}), "resolve");
       assert.equal(res.check.cmd, "show router tunnel-table 10.0.0.4/32");
@@ -409,7 +412,7 @@ describe("SR OS L2VPN", () => {
     assert.match(xc.check.why, /delivery-type mpls/);
     assert.match(xc.check.why, /sr-isis/);
     assert.match(xc.detail, /service-id 1100/);
-    assert.equal(step(r, "pw-label").check.cmd, "show router ldp bindings active fec-type services");
+    assert.equal(step(r, "pw-label").check.cmd, "show service id 1100 sdp 1:100 detail");
     assert.equal(step(r, "impose").check.cmd, "show router tunnel-table 10.0.0.4/32");
     assert.equal(r.outcome, "deliver");
   });
@@ -459,5 +462,28 @@ describe("SR OS L2VPN", () => {
     for (const re of [/Epipe/, /spoke-sdp/, /delivery-type mpls/, /control word is off by default/, /service-mtu/, /mesh-sdp/, /split-horizon group/, /≈/])
       assert.match(notes, re);
     assert.doesNotMatch(notes, /bridge group|BG-RED/);
+  });
+});
+
+describe("SR OS dynamic labels", () => {
+  test("dynamic labels count down from 524287 (VPN, LDP, RSVP, service, adjacency and binding SIDs); SR labels stay", () => {
+    assert.equal(D.srosLabels("VPN label 24006, SR 16004, 10.0.24.1"), "VPN label 524281, SR 16004, 10.0.24.1");
+    const a = sr("l3vpn", {source: "ha1", destination: "ha2"});
+    assert.deepEqual(step(a, "impose").packet.filter((l) => l.id === "lsp" || l.id === "vpn").map((l) => l.fields[0][1]), ["16004", "524281"]);
+    for (const f of FLAVORS) for (const [id, run] of runsOf(variant("sros", f), false)) {
+      for (const t of runTexts(run)) assert.doesNotMatch(t, /(?<![\d.:/])24\d{3}(?!\d)/, id + ": " + t);
+      for (const s of run.steps) for (const l of s.packet) for (const [, v] of l.fields) assert.doesNotMatch(v, /^24\d{3}$/, id + " x-ray");
+    }
+  });
+  test("one tunnel-table row in every flavor, and titles in SR OS terms", () => {
+    const row = /^10\.0\.0\.4\/32 {2}Owner \S+(?: \(0\))? {2}Encap MPLS {2}TunnelId 524292 ≈ {2}Pref \d+ {2}Nexthop P1 {2}Metric \d+/;
+    assert.match(step(sr("l3vpn", {source: "ha1", destination: "ha2"}), "resolve").check.why, row);
+    assert.match(step(sr("te", {source: "ha1", destination: "ha2", unavailableSpine: "link:p1-p2"}), "resolve").check.why, row);
+    assert.match(step(sr("rsvp", {source: "ha1", destination: "ha2"}), "autoroute").check.why, row);
+    assert.match(step(sr("l2vpn", {source: "e1", destination: "e2"}), "impose").check.why, row);
+    assert.equal(step(sr("l3vpn", {source: "ha1", destination: "ha2"}), "ingress").title, "Put the packet in VPRN CUST-A");
+    const e = sr("l2vpn", {source: "e1", destination: "e2"});
+    assert.equal(step(e, "ingress").label, "SAP");
+    assert.doesNotMatch([...e.steps.flatMap((s) => [s.label, s.title])].join(" "), /\bPW\b|\bAC\b/);
   });
 });
