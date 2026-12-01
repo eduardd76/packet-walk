@@ -1,0 +1,163 @@
+"use strict";
+// Firewall pack (Cisco ASA 9.x / FTD Lina): sample firewall and validation.
+// One routed-mode ASA: named interfaces with security levels, static routes, network objects, NAT rules in their
+// three sections, ACLs and the access-group that binds each one inbound on an interface, and the hosts around it.
+const FirewallConfig = (() => {
+  const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
+  const {ipNumber,parsePrefix,inPrefix,isMac}=Core.net;
+
+  const demo = {
+    version:1, name:"ASA-1", platform:"ASA 9.x",
+    // id is the nameif. level is the security-level (0–100). ip is the interface address with its prefix length.
+    interfaces:[
+      {id:"inside",hw:"GigabitEthernet0/1",ip:"10.1.1.1/24",level:100,mac:"5000.0001.0001"},
+      {id:"dmz",hw:"GigabitEthernet0/2",ip:"172.16.1.1/24",level:50,mac:"5000.0001.0002"},
+      {id:"outside",hw:"GigabitEthernet0/0",ip:"203.0.113.1/24",level:0,mac:"5000.0001.0000"}],
+    // Static routes (route <nameif> <network> <mask> <next hop>); connected routes come from the interfaces.
+    routes:[{id:"default",prefix:"0.0.0.0/0",interface:"outside",nextHop:"203.0.113.254"}],
+    // Hosts around the firewall. A host outside every connected subnet is reached through a route on its interface.
+    hosts:[
+      {id:"pc1",name:"PC-1",interface:"inside",ip:"10.1.1.10",mac:"0050.5600.0110"},
+      {id:"web1",name:"Web-1",interface:"dmz",ip:"172.16.1.10",mac:"0050.5600.1610"},
+      {id:"inet1",name:"Internet host",interface:"outside",ip:"198.51.100.20"},
+      {id:"vpn1",name:"VPN partner",interface:"outside",ip:"192.168.50.10"}],
+    // object network <id>: host <value> or subnet <value>.
+    objects:[
+      {id:"obj-web1",type:"host",value:"172.16.1.10"},
+      {id:"WEB1-PUBLIC",type:"host",value:"203.0.113.10"},
+      {id:"INSIDE-NET",type:"subnet",value:"10.1.1.0/24"},
+      {id:"VPN-NET",type:"subnet",value:"192.168.50.0/24"}],
+    // NAT rules. Section 1 and 3 (manual, "twice" NAT) keep the order they are listed in; section 2 (auto NAT, inside an
+    // object) is ordered by the ASA itself: static before dynamic, then the longest prefix, the lowest address, the name.
+    nat:[
+      {id:"vpn-exempt",section:1,realIf:"inside",mappedIf:"outside",
+        source:{type:"static",real:"INSIDE-NET",mapped:"INSIDE-NET"},destination:{type:"static",mapped:"VPN-NET",real:"VPN-NET"},
+        noProxyArp:true,routeLookup:true},
+      {id:"web-static",section:2,object:"obj-web1",realIf:"dmz",mappedIf:"outside",type:"static",mapped:"WEB1-PUBLIC"},
+      {id:"inside-pat",section:2,object:"INSIDE-NET",realIf:"inside",mappedIf:"outside",type:"dynamic",mapped:"interface"}],
+    // Extended ACLs. src/dst: any, an object ID, or an address (10.1.1.10) or prefix (10.1.1.0/24). port: eq <port>.
+    accessLists:[
+      {id:"outside_in",entries:[{action:"permit",protocol:"tcp",src:"any",dst:"obj-web1",port:443}]},
+      // The classic pre-8.3 habit: the ACL names the public (mapped) address. Applied only by the "mistaken ACL" option.
+      {id:"outside_in_mapped",entries:[{action:"permit",protocol:"tcp",src:"any",dst:"WEB1-PUBLIC",port:443}]}],
+    // access-group <acl> in interface <nameif>
+    accessGroups:[{acl:"outside_in",interface:"outside"}],
+    // What the "Apply the mistaken ACL" option binds instead: access-group outside_in_mapped in interface outside.
+    mistakenAcl:{acl:"outside_in_mapped",interface:"outside"},
+    sameSecurityPermit:false
+  };
+
+  function validate(cfg) {
+    const check=(test,message)=>{if(!test)throw new Error(message);};
+    const text=(v)=>typeof v==="string"&&v.trim().length>0&&v.length<=80;
+    const name=(v)=>typeof v==="string"&&/^[a-zA-Z][\w-]{0,31}$/.test(v);
+    const unique=(values,label)=>{const seen=new Set();for(const v of values){check(!seen.has(v),"Duplicate "+label+": "+v+".");seen.add(v);}};
+    check(cfg&&cfg.version===1&&text(cfg.name),"Use version 1 and a firewall name.");
+    const groups={interfaces:[2,16],routes:[0,64],hosts:[2,100],objects:[0,200],nat:[0,100],accessLists:[0,50],accessGroups:[0,16]};
+    const index={};
+    for (const [key,[min,max]] of Object.entries(groups)) {
+      const items=cfg[key]??(min===0?[]:undefined);
+      check(Array.isArray(items)&&items.length>=min&&items.length<=max,"Expected "+min+"–"+max+" entries in "+key+(Array.isArray(items)?" (found "+items.length+").":"."));
+      if (key!=="accessGroups") {
+        for (const item of items) check(item&&name(item.id),"Each "+key+" entry needs an ID (a letter, then letters, digits, - or _; up to 32).");
+        unique(items.map(({id})=>id),key+" ID");
+        index[key]=new Map(items.map((item)=>[item.id,item]));
+      }
+    }
+    // Interfaces: nameif, security level, address, non-overlapping subnets.
+    index.subnets=new Map();
+    for (const i of cfg.interfaces) {
+      check(text(i.hw),"Interface "+i.id+" needs its hardware name (for example GigabitEthernet0/1).");
+      check(Number.isInteger(i.level)&&i.level>=0&&i.level<=100,"Interface "+i.id+": security-level is a whole number 0–100.");
+      const p=/\//.test(i.ip??"")&&parsePrefix(i.ip);
+      check(p&&p.length>=8&&p.length<=30&&p.ip!==p.network&&p.ip!==p.network+p.size-1,"Interface "+i.id+" needs its address with a prefix length, for example 10.1.1.1/24.");
+      check(i.mac===undefined||isMac(i.mac),"Interface "+i.id+": the MAC looks like 5000.0001.0001.");
+      for (const [other,q] of index.subnets) check(!inPrefix(p,q.network)&&!inPrefix(q,p.network),"Interfaces "+other+" and "+i.id+" have overlapping subnets.");
+      index.subnets.set(i.id,p);
+    }
+    unique(cfg.interfaces.map(({hw})=>hw),"hardware interface");
+    const subnetOf=(ip)=>[...index.subnets].find(([,p])=>inPrefix(p,ipNumber(ip)))?.[0];
+    for (const r of cfg.routes) {
+      const p=parsePrefix(r.prefix);
+      check(p&&p.network===p.ip,"Route "+r.id+": the prefix must look like 0.0.0.0/0 or 192.168.50.0/24.");
+      check(index.interfaces.has(r.interface),"Route "+r.id+" names interface "+r.interface+", which does not exist.");
+      check(ipNumber(r.nextHop)!==null&&subnetOf(r.nextHop)===r.interface,"Route "+r.id+": next hop "+r.nextHop+" must be inside the subnet of "+r.interface+".");
+    }
+    unique(cfg.routes.map(({prefix})=>prefix),"route prefix");
+    // A host sits on a connected subnet of its interface, or behind a route that leaves through that interface.
+    const routeIf=(ip)=>{
+      const n=ipNumber(ip);let best=null;
+      for (const r of cfg.routes) { const p=parsePrefix(r.prefix); if (inPrefix(p,n)&&(!best||p.length>best.length)) best={...p,iface:r.interface}; }
+      return best?.iface;
+    };
+    for (const h of cfg.hosts) {
+      check(text(h.name),"Host "+h.id+" needs a name.");
+      check(index.interfaces.has(h.interface),h.name+" names interface "+h.interface+", which does not exist.");
+      check(ipNumber(h.ip)!==null,h.name+" needs an IPv4 address.");
+      const on=subnetOf(h.ip)??routeIf(h.ip);
+      check(on===h.interface,h.name+": "+h.ip+" is not reachable through "+h.interface+(on?" (the firewall reaches it through "+on+")":" (no connected subnet or route covers it)")+".");
+      check(h.mac===undefined||isMac(h.mac),h.name+": the MAC looks like 0050.5600.0110.");
+      check(!cfg.interfaces.some((i)=>i.ip.split("/")[0]===h.ip),h.name+" uses an interface address of the firewall.");
+    }
+    unique(cfg.hosts.map(({ip})=>ip),"host address");
+    // Objects.
+    for (const o of cfg.objects) {
+      check(o.type==="host"||o.type==="subnet","Object "+o.id+": type is host or subnet.");
+      if (o.type==="host") check(ipNumber(o.value)!==null,"Object "+o.id+": a host object holds one address, for example 172.16.1.10.");
+      else { const p=parsePrefix(o.value); check(p&&p.network===p.ip,"Object "+o.id+": a subnet object holds a prefix, for example 10.1.1.0/24."); }
+    }
+    const isAddress=(v)=>v==="any"||index.objects.has(v)||ipNumber(v)!==null||(/\//.test(v??"")&&parsePrefix(v)?.network===parsePrefix(v)?.ip);
+    const size=(ref)=>{const o=index.objects.get(ref);return o?o.type==="host"?32:parsePrefix(o.value).length:null;};
+    // NAT rules.
+    const ifRef=(v)=>v==="any"||index.interfaces.has(v);
+    for (const r of cfg.nat) {
+      check([1,2,3].includes(r.section),"NAT rule "+r.id+": section is 1 (manual, before auto NAT), 2 (auto NAT) or 3 (manual, after auto).");
+      check(ifRef(r.realIf)&&ifRef(r.mappedIf),"NAT rule "+r.id+": realIf and mappedIf must be interface names (or any).");
+      if (r.section===2) {
+        check(index.objects.has(r.object),"NAT rule "+r.id+": auto NAT lives in a network object; object "+r.object+" does not exist.");
+        check(r.type==="static"||r.type==="dynamic","NAT rule "+r.id+": type is static or dynamic.");
+        if (r.type==="static") {
+          check(index.objects.has(r.mapped)||ipNumber(r.mapped)!==null,"NAT rule "+r.id+": static needs a mapped object or address.");
+          const m=index.objects.has(r.mapped)?size(r.mapped):32;
+          check(m===size(r.object),"NAT rule "+r.id+": the mapped address must be the same size as "+r.object+".");
+        } else check(r.mapped==="interface"||ipNumber(r.mapped)!==null||index.objects.get(r.mapped)?.type==="host","NAT rule "+r.id+": dynamic PAT maps to interface or one address.");
+      } else {
+        const s=r.source, d=r.destination;
+        check(s&&(s.type==="static"||s.type==="dynamic")&&index.objects.has(s.real)&&(s.mapped==="interface"||index.objects.has(s.mapped)),
+          "NAT rule "+r.id+": source needs a type (static or dynamic) and real and mapped objects that exist.");
+        if (s.type==="static") check(size(s.real)===size(s.mapped),"NAT rule "+r.id+": static source objects must be the same size.");
+        if (d) {
+          check(d.type==="static"&&index.objects.has(d.mapped)&&index.objects.has(d.real),"NAT rule "+r.id+": destination is static, with mapped and real objects that exist.");
+          check(size(d.real)===size(d.mapped),"NAT rule "+r.id+": destination objects must be the same size.");
+        }
+        check(!r.routeLookup||s.type==="static"&&s.real===s.mapped,"NAT rule "+r.id+": route-lookup is only allowed on identity NAT.");
+      }
+    }
+    // ACLs and access-groups.
+    for (const acl of cfg.accessLists) {
+      check(Array.isArray(acl.entries)&&acl.entries.length>0&&acl.entries.length<=100,"ACL "+acl.id+" needs 1–100 entries.");
+      acl.entries.forEach((e,i)=>{
+        const where="ACL "+acl.id+" line "+(i+1);
+        check(e.action==="permit"||e.action==="deny",where+": action is permit or deny.");
+        check(["ip","tcp","udp","icmp"].includes(e.protocol),where+": protocol is ip, tcp, udp or icmp.");
+        check(isAddress(e.src)&&isAddress(e.dst),where+": src and dst are any, an object, an address or a prefix.");
+        check(e.port===undefined||(e.protocol==="tcp"||e.protocol==="udp")&&Number.isInteger(e.port)&&e.port>=1&&e.port<=65535,where+": port (eq) is 1–65535 and only for tcp or udp.");
+      });
+    }
+    for (const g of cfg.accessGroups) {
+      check(index.accessLists.has(g.acl),"access-group: ACL "+g.acl+" does not exist.");
+      check(index.interfaces.has(g.interface),"access-group "+g.acl+": interface "+g.interface+" does not exist.");
+    }
+    unique(cfg.accessGroups.map(({interface:i})=>i),"access-group on one interface (one inbound ACL per interface)");
+    const m=cfg.mistakenAcl;
+    if (m) check(index.accessLists.has(m.acl)&&index.interfaces.has(m.interface),"mistakenAcl needs an existing ACL and interface.");
+    check(cfg.sameSecurityPermit===undefined||typeof cfg.sameSecurityPermit==="boolean","sameSecurityPermit is true or false.");
+    // Every name in one namespace on the ASA command line must be unique: objects and ACLs share none with interfaces here.
+    unique([...cfg.objects.map(({id})=>id),...cfg.accessLists.map(({id})=>id)],"object or ACL name");
+    return index;
+  }
+
+  return {demo,validate};
+})();
+
+if (typeof module!=="undefined") module.exports=FirewallConfig;
