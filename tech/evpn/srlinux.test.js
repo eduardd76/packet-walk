@@ -96,7 +96,7 @@ const run = (p, dialect, cfg = demo) => M.trace(cfg, C.validate(cfg), {...P.reso
 const SHARED = demo.vpcPairs[0].vip, OWN = new Set(demo.leaves.map((l) => l.vtep));
 test("Call 1: the vPC presets are unavailable on SR Linux with the reason; the hosts stay in the lab", () => {
   const vpc = kit.packs.find((u) => u.id === "vpc");
-  assert.equal(vpc.title, "vPC / MLAG (not used on SR Linux)");
+  assert.equal(vpc.title, "Shared-VTEP pair / MC-LAG (not used on SR Linux)");
   for (const p of vpc.presets) {
     assert.equal(kit.available(p, demo), false, p.id);
     assert.equal(kit.unavailableReason(p, demo), REASON, p.id);
@@ -195,6 +195,26 @@ test("SR Linux commands", () => {
   assert.equal(cmd(runPreset("bridging/bridge", "srl"), "ingress"), "show interface ethernet-1/1.0");
   assert.equal(cmd(runPreset("esi/esi-alias", "srl"), "ingress"), "show interface ethernet-1/5.0");
   assert.equal(cmd(runPreset("esi/esi-bias", "srl"), "ingress"), "show system network-instance ethernet-segments ES-1");
+});
+test("SR Linux review fixes: anycast-gw-mac, arpnd per subinterface, counters, ES peer entry, gateway ARP, border summary", () => {
+  const route = runPreset("routing/route", "srl");
+  assert.match(step(runPreset("routing/gateway", "srl"), "deliver").detail, /anycast-gw anycast-gw-mac/);
+  assert.equal(step(route, "gateway").check.approx, false);
+  assert.equal(step(route, "egress-lookup").check.cmd, "show arpnd arp-entries interface irb0 subinterface 20");
+  assert.equal(step(route, "deliver").check.cmd, "show interface ethernet-1/2 detail");
+  assert.match(step(route, "lookup").detail, /ipv4 arp learn-unsolicited true/);
+  assert.match(step(runPreset("silent/first", "srl"), "stop").check.why, /ipv4 arp learn-unsolicited true, required with anycast-gw/);
+  assert.match(step(runPreset("esi/esi-down", "srl"), "egress-lookup").check.why, /type evpn, on lag20\.0 \(the local ES\)/);
+  assert.match(step(runPreset("esi/esi-alias", "srl"), "egress-lookup").check.why, /type learnt/);
+  const gw = step(runPreset("routing/gateway", "srl"), "deliver").detail;
+  assert.match(gw, /irb0\.10 answers ARP for its anycast-gw address whatever the proxy-ARP setting/);
+  assert.doesNotMatch(gw, /Proxy-ARP is on/);
+  assert.match(kit.packs.find((u) => u.id === "border").summary, /Type-5 \/32 host routes/);
+  const lines = kit.packs.flatMap((u) => u.verify.map((v) => kit.resolve(v, demo)));
+  assert.ok(lines.includes("info from state interface irb0 subinterface 20 anycast-gw  (every leaf: anycast-gw-mac 20:20:00:00:00:aa)"));
+  assert.ok(!lines.some((l) => /anycast-mac/.test(l)));
+  const alias = M.trace(lab3, C.validate(lab3), {source: "app3", destination: "web6", protocol: "TCP", dstPort: 8080, dialect: "srl"});
+  assert.match(step(alias, "lookup").detail, /installs the same ARP entry \(type evpn\) on irb0\.10 .*ipv4 arp host-route populate evpn/);
 });
 test("irOnly is inert without the term", () => {
   const nx = M.trace(demo, index, {source: "app2", destination: "app1", traffic: "arp", dialect: "nxos"});

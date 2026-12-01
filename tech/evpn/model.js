@@ -137,7 +137,7 @@ const EvpnLab = (() => {
     const flood=arpFlood||unknown;
     const glean=!arp&&!bridged&&!learned;
     const vrf=src.vrf, srcVni=src.vni, dstVni=dst.vni;
-    // Symmetric IRB as Type-5 host routes (rt5Hosts: SR Linux, the EVPN interface-less model) changes the words, not the packet.
+    // Symmetric IRB as Type-5 host routes (rt5Hosts: the interface-less design the SR Linux dialect uses) changes the words, not the packet.
     const rt5=T.rt5Hosts, labels=rt5?rt5.labels(dstVni,vrf):"L2VNI "+dstVni.vni+" · L3VNI "+vrf.l3vni;
     // Packets that never leave the ingress leaf (a flood's remote copies are mentioned, not drawn).
     const local=gatewayArp||suppressed||sameLeaf||glean;
@@ -248,7 +248,7 @@ const EvpnLab = (() => {
         srcEs,dstEs,aliasing,esDf,localBias,esVteps,esGone:esGone&&index.leaves.get(esGone),esLink:esGone!==undefined&&esGone===esLink,
         // A segment's members by VTEP IP (the DF candidate order).
         esMembers:(es)=>es.leaves.map((id)=>index.leaves.get(id)).sort((a,b)=>Core.net.ipNumber(a.vtep)-Core.net.ipNumber(b.vtep)),
-        srcDf:localBias?dfOf(srcEs,srcVni.vlan):undefined};
+        srcDf:localBias?dfOf(srcEs,srcVni.vlan):undefined,dstLearner:dst.leaf};
       for (const s of steps) s.check=D.check(s,ctx);
       const packet=packetsFor(steps,{...ctx,gwMac:cfg.anycastGatewayMac,sameLeaf,protocol,srcPort,dstPort,floodCount:floodList.length,
         arpTarget:gatewayArp?gw(srcVni):dst.ip});
@@ -294,7 +294,9 @@ const EvpnLab = (() => {
       inStep("deliver","Anycast GW","The leaf answers for the anycast gateway",
         "Every leaf with VNI "+srcVni.vni+" owns the same gateway IP and the same MAC ("+cfg.anycastGatewayMac+", "+T.gatewayMacSrc+"). "+
         ingress+" answers the request itself, and a host that moves to another leaf keeps the same gateway. "+
-        (srcVni.suppressArp?T.supOn+", so the request is not flooded into the fabric.":
+        // A dialect whose gateway answers ARP whatever the suppression setting says so instead (SR Linux).
+        (T.gatewayArpAnswer?T.gatewayArpAnswer(srcVni.vlan)+(srcVni.suppressArp?"":" Like any broadcast the request is also flooded in VNI "+srcVni.vni+" to the other VTEPs; only the local leaf answers it."):
+        srcVni.suppressArp?T.supOn+", so the request is not flooded into the fabric.":
           T.supOff+", so like any broadcast the request is also flooded in VNI "+srcVni.vni+" to the other VTEPs; only the local leaf answers it."),
         [["Answered by",ingress+" · "+T.sviIf(srcVni.vlan)],["Reply MAC",cfg.anycastGatewayMac],["Sent to",src.port+" · VLAN "+srcVni.vlan],
          ["Also flooded",srcVni.suppressArp?"No":"Yes, in VNI "+srcVni.vni]]);
