@@ -41,6 +41,8 @@ test("srx validation rejects broken references", () => {
   rejects((S) => { S.nat.proxyArp[0].address = "198.51.100.10/32"; }, /must be inside the subnet of outside/);
   rejects((S) => { S.nat.destination[0].rules[0].then.pool = "none"; }, /then pool names a pool/);
   rejects((S) => { S.interfaces.inside = "eth0"; }, /logical interface/);
+  rejects((S) => { S.nat.source.push({id: "again", from: {zone: "trust"}, to: {zone: "untrust"}, rules: [{id: "again-out", match: {source: "0.0.0.0/0"}, then: "interface"}]}); },
+    /srx\.nat\.source rule-sets trust-to-untrust and again have the same from and to context/);
 });
 
 // ---- Lookups ----
@@ -81,7 +83,9 @@ test("PC-1 → Internet: the 13 first-path blocks, policy on the original source
   assert.ok(step(run, "snat").packet.find((l) => l.id === "l4").approx.includes("ports"), "the NAT port is illustrative");
   assert.equal(fact(step(run, "snat"), "Rule"), "trust-to-untrust / trust-out");
   assert.equal(fact(step(run, "zone"), "To-zone"), "untrust");
-  assert.equal(step(run, "egress").packet[0].fields[0][1], "5000.0001.0000");
+  assert.equal(step(run, "egress").packet[0].fields[0][1], "50:00:00:01:00:00", "Junos MACs in colon form");
+  assert.match(step(run, "egress").check.why, /^\S+ 203\.0\.113\.254 ge-0\/0\/0\.0/);
+  assert.match(step(run, "setup").check.why, /Timeout: 20,/, "the first packet gets the TCP initial timeout");
   assert.match(step(run, "ingress").check.cmd, /^set security flow traceoptions file flow-trace · set security flow traceoptions flag basic-datapath · set security flow traceoptions packet-filter F1 source-prefix 10\.1\.1\.10\/32 destination-prefix 198\.51\.100\.20\/32/);
   assert.match(step(run, "ingress").check.cmd, /show log flow-trace$/);
   assert.match(step(run, "route").check.cmd, /^show route 198\.51\.100\.20 table inet\.0$/);
@@ -165,6 +169,7 @@ test("policy order: global SSH permit, HTTPS to the default policy, dmz → trus
   assert.equal(ssh.outcome, "deliver");
   assert.equal(fact(step(ssh, "policy"), "Policy"), "admin-ssh-to-dmz");
   assert.equal(fact(step(ssh, "policy"), "Scope"), "Global");
+  assert.match(step(ssh, "policy").check.why, /From zones: trust · To zones: dmz/);
   const https = trace({source: "pc1", destination: "web1", dstPort: 443});
   assert.equal(https.outcome, "deny"); assert.equal(fact(step(https, "policy"), "Scope"), "Default policy");
   const back = trace({source: "web1", destination: "pc1", dstPort: 443});
@@ -184,13 +189,23 @@ test("replies take the fast path: the Out wing reverses the translation, no poli
   assert.deepEqual(pc.steps.map((s) => s.leg), [1, 1, 1, 2, 2, 2], "legs split at nat");
 });
 
-test("asymmetric return: first pak not syn, dropped on the session step", () => {
+test("asymmetric, a permitted flow: NAT, route and policy run first, then first pak not syn at session creation", () => {
+  const run = trace({source: "pc1", destination: "inet1", asymmetric: true});
+  assert.equal(run.outcome, "deny");
+  assert.deepEqual(ids(run), FIRST.slice(0, 11));
+  assert.ok(!step(run, "session").drop, "the session miss does not drop by itself");
+  assert.equal(fact(step(run, "policy"), "Policy"), "trust-to-internet");
+  assert.ok(step(run, "setup").drop);
+  assert.match(step(run, "setup").check.why, /first pak not syn/);
+  assert.match(step(run, "setup").detail, /set security flow tcp-session no-syn-check/);
+  assert.equal(run.stopText, "Dropped: first packet not SYN");
+});
+
+test("asymmetric return with no permitting policy: the default policy decides before any SYN check", () => {
   const run = trace({source: "inet1", destination: "pc1", srcPort: 443, dstPort: 51000, asymmetric: true});
   assert.equal(run.outcome, "deny");
-  assert.deepEqual(ids(run), ["ingress", "session"]);
-  assert.ok(step(run, "session").drop);
-  assert.match(step(run, "session").check.why, /first pak not syn/);
-  assert.match(step(run, "session").detail, /set security flow tcp-session no-syn-check/);
+  assert.deepEqual(ids(run), TO_POLICY);
+  assert.equal(fact(step(run, "policy"), "Policy"), "default-policy (deny-all)");
 });
 
 // ---- Screens, proxy-ARP, traffic to the SRX ----
@@ -201,7 +216,7 @@ test("spoofed source on ge-0/0/0.0: the ip spoofing screen drops it; without the
   assert.ok(step(run, "screen").drop);
   assert.equal(fact(step(run, "ingress"), "Interface"), "ge-0/0/0.0");
   assert.equal(step(run, "screen").check.cmd, "show security screen statistics zone untrust");
-  assert.match(step(run, "screen").detail, /no reverse path check of its own/);
+  assert.match(step(run, "screen").detail, /no reverse path check unless rpf-check or the ip spoofing screen is configured/);
   const cfg = clone(); delete cfg.srx.zones[2].screen;
   const open = traceOn(cfg, {source: "pc1", destination: "web1", spoof: true});
   assert.ok(ids(open).includes("policy"), "no screen, no reverse path check");
@@ -219,7 +234,8 @@ test("proxy-ARP removed: the inbound packet never arrives; interface source NAT 
 test("traffic to the SRX itself is explained (host-inbound-traffic), not walked", () => {
   const run = trace({source: "inet1", destination: "ext", externalIp: "203.0.113.1", protocol: "ICMP"});
   assert.equal(run.outcome, "unsupported");
-  assert.equal(step(run, "stop").check.cmd, "show security zones security-zone untrust detail");
+  assert.equal(step(run, "stop").check.cmd, "show configuration security zones security-zone untrust host-inbound-traffic");
+  assert.match(step(run, "stop").check.why, /system-services \{ ping; \}/);
   assert.match(step(run, "stop").detail, /host-inbound-traffic/);
   assert.equal(run.nodes.app.label, "SRX-1 · Routing Engine");
 });

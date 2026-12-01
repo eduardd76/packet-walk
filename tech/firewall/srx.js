@@ -24,6 +24,8 @@ const SrxLab = (() => {
   // Keep the host bits: 172.16.1.10 in 172.16.1.10/32 → the same position in 203.0.113.10/32.
   const shift=(ip,from,to)=>ipString(to.network+(ipNumber(ip)-from.network));
   const SCORE={interface:3,zone:2,routingInstance:1};
+  // Junos prints MACs in colon form: 5000.0001.0002 → 50:00:00:01:00:02.
+  const jmac=(m)=>m&&/^[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}$/i.test(m)?m.replace(/\./g,"").match(/../g).join(":").toLowerCase():m;
   const ctxKind=(c)=>Object.keys(c??{}).find((k)=>k in SCORE);
   const ctxText=(c,S)=>c.interface!==undefined?"interface "+S.interfaces[c.interface]:c.zone!==undefined?"zone "+c.zone:"routing-instance "+c.routingInstance;
 
@@ -97,6 +99,7 @@ const SrxLab = (() => {
       const sets=N[kind]??[];
       check(Array.isArray(sets)&&sets.length<=32,"srx.nat."+kind+" is a list of up to 32 rule-sets.");
       unique(sets.map((rs)=>rs.id),"srx.nat."+kind+" rule-set");
+      if (kind==="source") { const ctxs=new Map(); for (const rs of sets) { const k=JSON.stringify([rs.from,rs.to]); check(!ctxs.has(k),"srx.nat.source rule-sets "+ctxs.get(k)+" and "+rs.id+" have the same from and to context (Junos refuses it at commit)."); ctxs.set(k,rs.id); } }
       unique(sets.flatMap((rs)=>(rs.rules??[]).map((r)=>r.id)),"srx.nat."+kind+" rule name");
       for (const rs of sets) {
         const w="srx.nat."+kind+" rule-set "+rs.id;
@@ -207,7 +210,6 @@ const SrxLab = (() => {
         return ck(tf,"<"+sp(p.src,p.sport)+"->"+sp(p.dst,p.dport)+";"+proto+",0x0> matched filter F1: · flow_process_pkt: in <"+c.inIfl+">, out <N/A> (≈ the lines vary by release): the trace names the ingress logical interface.");
       case "session":
         if (c.sess) return ck(sess(c.sess.client,c.sess.preNatDst),c.sess.lines.join(" · ")+": the packet matches the "+(c.sess.wing==="out"?"Out":"In")+" wing.");
-        if (c.noSyn) return ck(tf,"packet dropped, first pak not syn (≈): no session matches and the TCP packet is not a SYN. "+sess(p.src,p.dst)+" shows Total sessions: 0.");
         return ck(sess(p.src,p.dst),"Total sessions: 0. In the trace: no session found, start first path. in_tunnel - 0x0, from_cp_flag - 0 (≈).");
       case "screen":
         if (!c.screen) return ck("show configuration security zones security-zone "+c.inZone,"No screen statement in zone "+c.inZone+": no screen options are checked for packets entering it.",false);
@@ -231,7 +233,7 @@ const SrxLab = (() => {
       case "policy": {
         const m=c.sec;
         const out=m.scope==="default"?"Policy: default-policy-logical-system-00, action-type: "+(m.permits?"permit":"deny")+" (≈ the name and index vary by release)":
-          "Policy: "+m.policy.name+", action-type: "+m.policy.then+", State: enabled, Index: "+m.index+" (≈) · From zone: "+(m.scope==="global"?"(global)":m.policy.from)+", To zone: "+(m.scope==="global"?"(global)":m.policy.to)+
+          "Policy: "+m.policy.name+", action-type: "+m.policy.then+", State: enabled, Index: "+m.index+" (≈) · "+(m.scope==="global"?"From zones: "+(m.policy.fromZone??"any")+" · To zones: "+(m.policy.toZone??"any"):"From zone: "+m.policy.from+", To zone: "+m.policy.to)+
           " · Destination addresses: "+m.policy.destination.map((a)=>a==="any"?"any":a+": "+ipString(c.addrs.get(a).network)+"/"+c.addrs.get(a).length).join(", ")+" · Application: "+m.policy.application.join(", ");
         const tr=m.permits?"packet passed, Permitted by policy "+polName(m).replace(/ .*/,"")+"("+m.index+") (≈)":"packet dropped, denied by policy · Denied by policy "+(m.scope==="default"?"default-policy-logical-system-00":m.policy.name)+"("+m.index+"), dropping pkt (≈)";
         return ck(m.scope==="global"?"show security policies global policy-name "+m.policy.name+" detail · "+mp(c.inZone,c.outZone):mp(c.inZone,c.outZone),out+". In the trace: "+tr+".");
@@ -247,15 +249,16 @@ const SrxLab = (() => {
           (c.snat.rule.then==="off"?"off":c.snat.rule.then==="interface"?"interface":c.snat.rule.then.pool)+" · Translation hits goes up (≈). In the trace: flow_first_src_xlate: nat_src_xlated: "+(c.snat.rule.then==="off"?"False":"True")+", nat_src_xlate_failed: False"+
           (c.snat.rule.then==="off"?"":" · "+sp(p.src,p.sport)+" -> "+sp(c.mappedSrc,c.mappedSport)+" (port ≈)")+".");
       case "setup":
+        if (c.noSyn) return ck(tf,"packet dropped, first pak not syn (≈): the policy permitted, but the TCP packet is not a SYN, so no session is created. "+sess(p.src,p.dst)+" shows Total sessions: 0.");
         return ck(sess(p.src,p.dst),c.sessLines.join(" · ")+" (≈ the session ID and the policy index are illustrative). In the trace: flow_first_install_session (≈).");
       case "nat":
         return ck(sess(c.sess.client,c.sess.preNatDst),c.sess.lines.join(" · ")+": the "+(c.sess.wing==="out"?"Out":"In")+" wing already holds the translated addresses; no NAT rule and no policy is looked up.");
-      case "egress": return ck("show arp no-resolve interface "+c.outIfl,(c.nextHopMac??"<MAC>")+" "+c.nextHop+" "+c.outIfl+": the entry the frame is built from.");
+      case "egress": return ck("show arp no-resolve interface "+c.outIfl,(c.nextHopMac??"<MAC>")+" "+c.nextHop+" "+c.outIfl+" none: the entry the frame is built from (MAC Address · Address · Interface · Flags).");
       case "deliver": return ck("show interfaces "+c.outIfl+" statistics","Output packets of "+c.outIfl+" go up as the frame leaves toward "+c.dstLabel+".");
       case "stop":
         if (c.inDown) return ck("show interfaces "+c.inIfl+" terse",c.inIfl+" is down.");
         if (c.noArp) return ck("show security nat proxy-arp","No proxy-ARP entry for "+p.dst+" on "+c.inIfl+". set security nat proxy-arp interface "+c.inIfl+" address "+p.dst+"/32 adds it.");
-        if (c.self) return ck("show security zones security-zone "+c.inZone+" detail","Allowed host-inbound traffic: "+c.hostInbound+". Traffic to "+c.fw+" itself is decided by host-inbound-traffic on the zone (and any lo0.0 firewall filter), not by transit security policies.");
+        if (c.self) return ck("show configuration security zones security-zone "+c.inZone+" host-inbound-traffic",c.hostInboundCfg+": the services zone "+c.inZone+" accepts for "+c.fw+" itself (show interfaces "+c.inIfl+" extensive | match \"host-inbound\" shows the same per interface). Traffic to "+c.fw+" itself is decided by host-inbound-traffic on the zone (and any lo0.0 firewall filter), not by transit security policies.");
         if (c.noHost) return ck("show arp no-resolve interface "+c.outIfl,"No entry for "+c.realDst+": the ARP request gets no reply and the packet is dropped (≈ the trace line varies by release).");
         return ck("show route "+c.realDst+" table inet.0","No route.");
       default: return null;
@@ -271,7 +274,7 @@ const SrxLab = (() => {
       ...(srcDesc||dstDesc?{desc:[...(srcDesc?["src"]:[]),...(dstDesc?["dst"]:[])]}:{})});
     const ip=(src,dst)=>({id:"ip",name:"IP",group:orig,fields:[["src",src],["dst",dst]]});
     const p=c.pkt;
-    const arrival=[eth(c.arrivalMac.v,c.inIf.mac??c.inIfl+" MAC",c.arrivalMac.desc,!c.inIf.mac),ip(p.src,p.dst),l4(p.sport,p.dport,Boolean(c.sess?.pat))];
+    const arrival=[eth(c.arrivalMac.v,jmac(c.inIf.mac)??c.inIfl+" MAC",c.arrivalMac.desc,!c.inIf.mac),ip(p.src,p.dst),l4(p.sport,p.dport,Boolean(c.sess?.pat))];
     const dstNat=(stack)=>c.realDst!==p.dst?{stack:stack.map((l)=>l.id==="ip"?ip(p.src,c.realDst):l),read:{ip:["dst"]}}:{read:{ip:["dst"]}};
     return Xray.walk(steps,arrival,(s,stack)=>({
       ingress:()=>({read:{eth:["dst"]}}),
@@ -284,7 +287,7 @@ const SrxLab = (() => {
       "reverse-static":()=>c.rstat?{stack:stack.map((l)=>l.id==="ip"?ip(c.mappedSrc,c.realDst):l),read:{ip:["src"]}}:{read:{ip:["src"]}},
       snat:()=>c.snat&&c.snat.rule.then!=="off"&&!c.rstat?{stack:stack.map((l)=>l.id==="ip"?ip(c.mappedSrc,c.realDst):l.id==="l4"?l4(c.mappedSport,p.dport,true):l),read:{ip:["src"]}}:c.rstat?{}:{read:{ip:["src"]}},
       nat:()=>c.rewrite?{stack:stack.map((l)=>l.id==="ip"?ip(c.rewrite.src,c.rewrite.dst):l.id==="l4"?l4(c.rewrite.sport,c.rewrite.dport,false):l),read:{ip:["src","dst"]}}:{read:{ip:["src","dst"]}},
-      egress:()=>({stack:stack.map((l)=>l.id==="eth"?eth(c.outIf.mac??c.outIfl+" MAC",c.nextHopMac??c.nextHop+" MAC",!c.outIf.mac,!c.nextHopMac):l)}),
+      egress:()=>({stack:stack.map((l)=>l.id==="eth"?eth(jmac(c.outIf.mac)??c.outIfl+" MAC",c.nextHopMac??c.nextHop+" MAC",!c.outIf.mac,!c.nextHopMac):l)}),
     })[s.id]?.());
   }
 
@@ -346,7 +349,7 @@ const SrxLab = (() => {
     const noSyn=replying&&!sess&&protocol==="TCP";
 
     // ---- Decisions (first path) ----
-    const live=!sess&&!noSyn&&!inDown&&!noArp&&!spoofDrop&&!self;
+    const live=!sess&&!inDown&&!noArp&&!spoofDrop&&!self;
     const nctx={fromIf:inIf.id,fromZone:inZone,src:pkt.src,dst:pkt.dst,dport:pkt.dport};
     const stat=live&&staticOn?natLookup("static",index,nctx):null;
     const staticInactive=live&&!staticOn&&index.srxNat.static.length?natLookup("static",index,nctx):null;
@@ -370,12 +373,12 @@ const SrxLab = (() => {
     const reached=outIf&&(onLink?cfg.hosts.find((h)=>h.ip===realDst&&h.interface===outIf.id)??(dstHost.ip===realDst&&dstHost.interface===outIf.id?dstHost:null):
       cfg.hosts.find((h)=>h.ip===realDst)??(dstHost.ip===realDst?dstHost:{name:"Host "+realDst,ip:realDst}));
     const noHost=Boolean(outIf)&&!reached;
-    const nextHopMac=onLink?reached?.mac:null;
+    const nextHopMac=onLink?jmac(reached?.mac):null;
     const dstLabel=reached?reached.name+(onLink?"":" via "+nextHop):realDst+" (no host)";
     const sessId=sess?sess.id:String(20000+[pkt.src,pkt.dst].reduce((a,ip)=>a+(ipNumber(ip)%9973),pkt.sport+pkt.dport)%40000);
     const pName=sec?.scope==="default"?"default-policy-logical-system-00":sec?.policy?.name;
     // show security flow session: In = the first packet as received, Out = the reply as it will arrive (translations reversed).
-    const sessLines=sec?.permits?["Session ID: "+sessId+", Policy name: "+pName+"/"+sec.index+", Timeout: "+(protocol==="TCP"?1800:protocol==="UDP"?60:2)+", Valid",
+    const sessLines=sec?.permits?["Session ID: "+sessId+", Policy name: "+pName+"/"+sec.index+", Timeout: "+(protocol==="TCP"?20:protocol==="UDP"?60:2)+", Valid",
       "In: "+sp(pkt.src,pkt.sport)+" --> "+sp(pkt.dst,pkt.dport)+";"+protocol.toLowerCase()+", Conn Tag: 0x0, If: "+inIfl+", Pkts: 1, Bytes: 60",
       "Out: "+sp(realDst,pkt.dport)+" --> "+sp(mappedSrc,mappedSport)+";"+protocol.toLowerCase()+", Conn Tag: 0x0, If: "+outIfl+", Pkts: 0, Bytes: 0"]:[];
 
@@ -396,15 +399,16 @@ const SrxLab = (() => {
     const steps=[];
     const add=(id,label,title,detail,facts,extra={})=>steps.push({id,label,title,at:"srx1",detail,facts,...extra});
     const upstream=Base.routeLookup(cfg,src.ip)?.nextHop;
-    const arrivalMac=remote(src)||spoofIf?{v:(spoofIf?cfg.routes.find((r)=>r.interface===inIf.id)?.nextHop??"router":upstream??"router")+" MAC",desc:true}:src.mac?{v:src.mac,desc:false}:{v:src.name+" MAC",desc:true};
+    const arrivalMac=remote(src)||spoofIf?{v:(spoofIf?cfg.routes.find((r)=>r.interface===inIf.id)?.nextHop??"router":upstream??"router")+" MAC",desc:true}:src.mac?{v:jmac(src.mac),desc:false}:{v:src.name+" MAC",desc:true};
     const rewrite=sess?{src:sess.preNatDst,sport:pkt.sport,dst:sess.realSrc,dport:sess.realSport}:null;
+    const hostInboundCfg=(()=>{const hi=index.srxZones.get(inZone)?.hostInbound??{};return "host-inbound-traffic { "+(hi.services?.length?"system-services { "+hi.services.join("; ")+"; } ":"")+(hi.protocols?.length?"protocols { "+hi.protocols.join("; ")+"; } ":"")+"}";})();
     const hostInbound=(()=>{const hi=index.srxZones.get(inZone)?.hostInbound??{};return [...(hi.services??[]).map((s)=>"system-services "+s),...(hi.protocols??[]).map((s)=>"protocols "+s)].join(", ")||"none";})();
     const finish=(outcome,extra={})=>{
       const turn=steps.findIndex((s)=>s.id==="reverse-static"||s.id==="nat");
       steps.forEach((s,i)=>{s.leg=turn>=0&&i>=turn?2:1;});
       const legs=[{label:"Ingress "+inIfl},...(outIf?[{label:"Egress "+outIfl}]:[])];
       const ctx={S,fw,cfg,ifl,inIf,inIfl,inZone,outIf,outIfl,outZone,pkt,route,outDown,stat,staticInactive,rstatInactive,dnat,realDst,sec,rstat,snat,mappedSrc,mappedSport,nextHop,nextHopMac,
-        dstLabel,sess,noSyn,noHost,inDown,noArp,self,screen,spoofDrop,back,protocol,sessLines,rewrite,arrivalMac,hostInbound,addrs:index.addrs};
+        dstLabel,sess,noSyn,noHost,inDown,noArp,self,screen,spoofDrop,back,protocol,sessLines,rewrite,arrivalMac,hostInbound,hostInboundCfg,addrs:index.addrs};
       for (const s of steps) s.check=checkFor(s,ctx);
       const packet=packetsFor(steps,ctx);
       const session=outcome==="deliver"&&!sess?{id:sessId,inIf:inIf.id,outIf:outIf.id,client:pkt.src,realSrc:pkt.src,realSport:pkt.sport,mappedSrc,mappedSport,pat,preNatDst:pkt.dst,realDst,
@@ -442,17 +446,15 @@ const SrxLab = (() => {
     } else {
       add("session","Session","Session lookup: "+(noSyn?"miss, and not a SYN":"miss, first path"),
         noSyn?"No session matches "+tuple(pkt.src,pkt.sport,pkt.dst,pkt.dport)+". "+(flow.asymmetric?"The first packets took another path (asymmetric routing), so "+fw+" never saw the SYN and holds no session. ":"")+
-          "A TCP packet that is not a SYN cannot start a session: it is dropped (\"first pak not syn\", ≈) before any NAT, route or policy lookup. A permitting policy does not help. "+
-          "Fix the path so both directions cross the same SRX; set security flow tcp-session no-syn-check turns the check off for every session and is the last resort.":
+          "The packet still takes the first path: screens, NAT, route, zones and the policy search run as for any first packet. The SYN check comes when the session would be created: a policy that denies decides first, and a permitted packet that is not a SYN is dropped there (\"first pak not syn\").":
           "No session matches "+tuple(pkt.src,pkt.sport,pkt.dst,pkt.dport)+(replying&&protocol!=="TCP"?" (for "+protocol+" this packet is simply treated as a new one)":"")+
           ". "+fw+" takes the first path: screens, static and destination NAT, route, zones, policy, reverse static and source NAT, then the session is installed. Only then do later packets take the fast path.",
-        [["Lookup","Miss"],["TCP flags",protocol!=="TCP"?"—":noSyn?"ACK (not SYN)":"SYN"],["Path",noSyn?"Drop":"First path"]],noSyn?{drop:true,badge:{text:"✕ first pak not syn",tone:"deny"}}:{});
-      if (noSyn) return finish("deny",{stopText:"Dropped: first packet not SYN"});
+        [["Lookup","Miss"],["TCP flags",protocol!=="TCP"?"—":noSyn?"ACK (not SYN)":"SYN"],["Path","First path"]]);
     }
     const scText=screen?"Zone "+inZone+" has screen "+screen.id+(screen.ipSpoofing?" with ip spoofing: "+fw+" looks up the route back to the source "+pkt.src+"; it must leave by "+inIfl+".":" (no ip spoofing option).")+" Screens run on every packet, on the first path and the fast path.":
-      "Zone "+inZone+" has no screen: nothing is checked here. The SRX has no reverse path check of its own; only the ip spoofing screen does that.";
+      "Zone "+inZone+" has no screen: nothing is checked here. The SRX does no reverse path check unless rpf-check or the ip spoofing screen is configured.";
     add("screen","Screen",spoofDrop?"Dropped by the ip spoofing screen":screen?"Screen "+screen.id+": pass":"No screen on zone "+inZone,
-      spoofDrop?scText+" The route back to "+pkt.src+" leaves by "+(back?ifl(back.iface):"no interface")+", not "+inIfl+": the packet is dropped before any NAT or policy lookup. Without this screen the SRX has no reverse path check of its own, and the packet would go on.":scText,
+      spoofDrop?scText+" The route back to "+pkt.src+" leaves by "+(back?ifl(back.iface):"no interface")+", not "+inIfl+": the packet is dropped before any NAT or policy lookup. Without this screen the SRX does no reverse path check unless rpf-check or the ip spoofing screen is configured, and the packet would go on.":scText,
       [["Screen",screen?screen.id:"None"],["IP spoofing",screen?.ipSpoofing?(spoofDrop?pkt.src+" via "+(back?ifl(back.iface):"none")+", not "+inIfl+" ✕":pkt.src+" via "+inIfl+" ✓"):"Not configured"]],
       spoofDrop?{drop:true,badge:{text:"✕ ip spoofing",tone:"deny"}}:{});
     if (spoofDrop) return finish("deny",{stopText:"Dropped by screen "+screen.id+" (ip spoofing)"});
@@ -499,7 +501,7 @@ const SrxLab = (() => {
     }
     add("route","Route","Route lookup: "+route.text+" → "+outIfl,
       "The route is looked up in inet.0 for "+(realDst!==pkt.dst?"the translated destination ":"")+realDst+": "+(route.connected?route.text+" is directly connected on "+outIfl:route.text+" via "+route.nextHop+" on "+outIfl)+"."+
-      (realDst!==pkt.dst?" The original "+pkt.dst+" would route elsewhere; it no longer matters.":"")+" No reverse path check happens here.",
+      (realDst!==pkt.dst?" The original "+pkt.dst+" would route elsewhere; it no longer matters.":"")+" No reverse path check happens here (rpf-check on the interface is not modelled).",
       [["Route",route.text+(route.connected?" · Direct":" via "+route.nextHop)],["Egress",outIfl],["Table","inet.0"]]);
     add("zone","Zone","To-zone "+outZone,
       "The egress interface "+outIfl+" is in zone "+outZone+": the to-zone. It comes from the route to "+(realDst!==pkt.dst?"the translated address":"the destination")+", not from the address the client used. The policy lookup is from zone "+inZone+" to zone "+outZone+"."+
@@ -534,6 +536,13 @@ const SrxLab = (() => {
         "No source rule-set from "+inZone+" to "+outZone+" has a rule for "+pkt.src+": the source stays "+pkt.src+".",
       [["Rule",rstat?"Skipped: reverse static matched":snat?snat.ruleSet.id+" / "+snat.rule.id:"None"],["Source",rstat?mappedSrc+" (from reverse static)":pat?sp(pkt.src,pkt.sport)+" → "+sp(mappedSrc,mappedSport)+" ≈":pkt.src+" (unchanged)"]],
       pat&&!rstat?{badge:{text:"SNAT → "+mappedSrc,tone:"rewrite"}}:snat&&!rstat?{badge:{text:"source-nat off",tone:"permit"}}:{});
+    if (noSyn) {
+      add("setup","Session","Dropped: first pak not syn",
+        "Policy "+pName+" permits, so "+fw+" would now create the session, but the packet is not a SYN and the TCP SYN check is on (the default): it is dropped and no session is installed (\"packet dropped, first pak not syn\", ≈). "+
+        "Fix the path so both directions cross the same SRX; set security flow tcp-session no-syn-check turns the check off for every session and is the last resort.",
+        [["Session","None"],["TCP flags","ACK (not SYN)"],["Policy",pName]],{drop:true,badge:{text:"✕ first pak not syn",tone:"deny"}});
+      return finish("deny",{stopText:"Dropped: first packet not SYN"});
+    }
     add("setup","Session","Install session "+sessId+" ≈",
       "The policy permits, so the session is installed with two wings: In "+sp(pkt.src,pkt.sport)+" → "+sp(pkt.dst,pkt.dport)+" on "+inIfl+", and Out "+sp(realDst,pkt.dport)+" → "+sp(mappedSrc,mappedSport)+" on "+outIfl+
       " (the reply as it will arrive, translations reversed). Later packets in either direction match a wing and take the fast path.",
@@ -544,7 +553,7 @@ const SrxLab = (() => {
       return finish("unreachable",{stopText:"No host at "+realDst});
     }
     add("egress","Egress","Out of "+outIfl+" to "+nextHop,
-      fw+" resolves "+nextHop+(route.connected?" (the destination itself, connected)":" (the route's next hop)")+" with ARP on "+outIfl+" and rewrites the Ethernet header: source "+(outIf.mac??"its "+outIfl+" MAC")+", destination "+(nextHopMac??nextHop+"'s MAC")+".",
+      fw+" resolves "+nextHop+(route.connected?" (the destination itself, connected)":" (the route's next hop)")+" with ARP on "+outIfl+" and rewrites the Ethernet header: source "+(jmac(outIf.mac)??"its "+outIfl+" MAC")+", destination "+(nextHopMac??nextHop+"'s MAC")+".",
       [["Interface",outIfl],["Next hop",nextHop+(route.connected?" (connected)":"")]]);
     add("deliver","Deliver","Deliver to "+dstLabel,"The frame leaves "+outIfl+(route.connected?" to "+dstLabel+".":" to "+nextHop+", which routes it on to "+realDst+".")+
       (mappedSrc!==pkt.src?" The receiver sees the source "+mappedSrc+", never "+pkt.src+".":""),[["Host",dstLabel],["Source seen",sp(mappedSrc,mappedSport)]]);
@@ -611,16 +620,17 @@ const SrxLab = (() => {
         "show security match-policies from-zone trust to-zone dmz source-ip {hosts.pc1.ip} destination-ip {hosts.web1.ip} source-port 51000 destination-port 22 protocol tcp",
         "show security policies default-policy  (Default policy: deny-all)"]},
     {id:"state",group:"State",title:"Sessions, asymmetric return and spoofing",
-      summary:"A reply matches the Out wing of the session its first packet installed: fast path, no policy, the translation reversed. Without the session a TCP packet that is not a SYN is dropped. PC-1's address arriving on ge-0/0/0.0 is dropped by the ip spoofing screen of zone untrust: without that screen the SRX does no reverse path check at all.",
+      summary:"A reply matches the Out wing of the session its first packet installed: fast path, no policy, the translation reversed. Without a session a TCP packet that is not a SYN still takes the first path: if no policy permits it, the policy drops it; if one does, it is dropped when the session would be created (first pak not syn). PC-1's address arriving on ge-0/0/0.0 is dropped by the ip spoofing screen of zone untrust: without that screen the SRX does no reverse path check at all.",
       presets:[
         {id:"reply",label:"Web-1 replies (destination NAT reversed)",flow:{source:"web1",destination:"inet1",srcPort:443,dstPort:51000,reply:true}},
         {id:"snat-reply",label:"Internet replies to PC-1 (source NAT reversed)",flow:{source:"inet1",destination:"pc1",srcPort:443,dstPort:51000,reply:true}},
-        {id:"asymmetric",label:"Asymmetric return: first pak not syn",flow:{source:"inet1",destination:"pc1",srcPort:443,dstPort:51000,asymmetric:true}},
+        {id:"asymmetric",label:"PC-1 → Internet, SYN took another path: first pak not syn",flow:{source:"pc1",destination:"inet1",asymmetric:true}},
+        {id:"asymmetric-return",label:"Asymmetric return to PC-1: default-policy first",flow:{source:"inet1",destination:"pc1",srcPort:443,dstPort:51000,asymmetric:true}},
         {id:"spoof",label:"PC-1's address on ge-0/0/0.0: ip spoofing",flow:{source:"pc1",destination:"web1",dstPort:443,spoof:true}}],
       verify:["show security flow session source-prefix {hosts.inet1.ip}/32  (In and Out wings, Policy name)",
         "show log flow-trace  (packet dropped, first pak not syn ≈)",
         "show security screen statistics zone untrust  (IP spoofing counter)",
-        "show security zones security-zone untrust detail  (Screen: untrust-screen; Allowed host-inbound traffic: ping: traffic to the SRX itself is decided here, not by policies)"]},
+        "show configuration security zones security-zone untrust host-inbound-traffic  (system-services { ping; }: traffic to the SRX itself is decided here, not by policies)"]},
     {id:"proxy-arp",group:"NAT",title:"Proxy-ARP for a translated address",
       summary:"203.0.113.10 is inside the ge-0/0/0.0 subnet but belongs to no interface: the upstream router ARPs for it, and only a proxy-ARP entry makes the SRX answer. Without it the packet is never sent to the SRX. Interface source NAT needs no entry: the replies are addressed to the interface itself.",
       presets:[
@@ -660,7 +670,7 @@ const SrxLab = (() => {
     failable:{label:"Interface down",choices:(cfg)=>cfg.interfaces.map(({id})=>[id,cfg.srx.interfaces[id]])},
     options:[
       {key:"reply",label:"Reply in an existing session",default:false,title:"The packet answers a session the other direction installed: if that direction was permitted, it matches the session's Out wing and takes the fast path."},
-      {key:"asymmetric",label:"First packet took another path (asymmetric)",default:false,title:"A reply whose SYN never crossed this SRX: no session, so a TCP packet that is not a SYN is dropped (first pak not syn)."},
+      {key:"asymmetric",label:"First packet took another path (asymmetric)",default:false,title:"A packet whose SYN never crossed this SRX: no session. It takes the first path; if a policy permits it, it is dropped when the session would be created (first pak not syn)."},
       {key:"spoof",label:"Source address arrives on another interface",default:false,title:"The packet carries the source's address but enters on another interface: the ip spoofing screen, if the zone has one, drops it."},
       {key:"publicIp",label:"Policy on the public address",default:false,title:"Rewrite the policy in srx.mistakes.publicIp to name the public (pre-NAT) address instead of the real one."},
       {key:"staticEnabled",label:"Static NAT rule-set active",default:false,title:"Activate the static NAT rule-set: it is looked up before destination NAT and translates both ways."},
@@ -675,8 +685,8 @@ const SrxLab = (() => {
     notes:["The Firewall pack in Juniper SRX mode models one SRX in flow mode (Junos 23.x, unified policies off), the default routing instance (inet.0) and layer 3 logical interfaces in security zones. A packet that matches no session takes the first path in the documented order: "+
       "screens of the ingress zone, static NAT, destination NAT (not consulted when static NAT matched), route lookup on the translated destination, the to-zone from the egress interface, the policy lookup, reverse static NAT, source NAT (not consulted when reverse static matched), then the session is installed with an In and an Out wing. "+
       "The policy therefore sees the translated destination and the original source. Policies are checked zone-pair first (in order), then global, then the default policy (deny-all); intra-zone traffic also needs a policy. "+
-      "NAT rule-sets are chosen by context, interface before zone before routing-instance (for source NAT the to context first), and rules are checked in order, first match wins; when no rule in a rule-set matches, the twin tries the next rule-set (≈). "+
-      "A translated address in an interface subnet needs proxy-ARP. The SRX does no reverse path check unless the ip spoofing screen is on. A packet that matches a session's wing takes the fast path (screens, the wing's translation, no policy); a TCP packet that is not a SYN without a session is dropped.",
+      "NAT rule-sets are chosen by context, interface before zone before routing-instance (for source NAT the to context first), and rules are checked in order, first match wins; when no rule in a rule-set matches, the twin tries the next rule-set (≈, not documented). "+
+      "A translated address in an interface subnet needs proxy-ARP. The SRX does no reverse path check unless rpf-check (unicast RPF on the interface, not modelled) or the ip spoofing screen is configured. A packet that matches a session's wing takes the fast path (screens, the wing's translation, no policy); a TCP packet that is not a SYN without a session is dropped.",
       "Traffic to the SRX itself (its interface addresses) is decided by host-inbound-traffic on the zone or interface (and a filter on lo0.0), not by transit policies; the twin explains it and stops there. "+
       "Not modelled: unified policies and AppFW, IDP, content security, ALGs, persistent NAT, NAT pool port ranges and overflow, NAT64 and IPv6, other routing instances, logical systems and tenants, chassis cluster, packet mode and selective packet services, services offload, IPsec (the VPN partner is only routed), "+
       "per-packet firewall filters and policers, junos-host zone policies, and screens other than ip spoofing. Flow trace lines, session IDs, policy indexes, counters and translated ports are illustrative (≈); output varies by release."],
