@@ -112,7 +112,7 @@ const MplsDialects = (() => {
     .replace(/\bImport RT\b/g,"Import targets").replace(/\bVPNv4\b/g,"VPN-IPv4")
     .replace(/\bRTs? (\d+:\d+(?:, \d+:\d+)*)(?: ≠ (\d+:\d+))?/g,(m,l,r)=>target(l)+(r?" ≠ target:"+r:""))
     .replace(/\bimports only (\d+:\d+(?:, \d+:\d+)*)/g,(m,l)=>"imports only "+target(l))
-    .replace(/\b[Bb]ridge domain\b/g,"VPLS service");
+    .replace(/\b[Bb]ridge domain\b/g,"VPLS service").replace(/\bloopback\b/g,"system address");
   function srosRun(run) {
     for (const s of run.steps) {
       for (const k of ["label","title","detail"]) s[k]=srosWords(s[k]);
@@ -136,7 +136,14 @@ const MplsDialects = (() => {
     for (const r of far) if (!ids.has(r.id)) { let n=1; while (used.has(n)) n++; used.add(n); ids.set(r.id,n); }
     return ids.get(farPe);
   }
-  const srosConfig=(cfg)=>renamed(cfg,srosSap,junosLsp);
+  // The lab with SR OS names, and each service's ID (service) for the walks and the verify lines ({vrfs.a-pe1.service}).
+  function srosConfig(cfg) {
+    const next=renamed(cfg,srosSap,junosLsp);
+    for (const v of next.vrfs??[]) v.service=srosServiceId(cfg,"vprn",v.id);
+    for (const x of next.xconnects??[]) x.service=srosServiceId(cfg,"epipe",x.id);
+    for (const b of next.bridgeDomains??[]) b.service=srosServiceId(cfg,"vpls",b.id);
+    return next;
+  }
   // Every site and attachment circuit needs an SR OS name (port 0 has none); otherwise the walk keeps the lab's names.
   const srosMappable=(cfg)=>[...(cfg.sites??[]),...(cfg.xconnects??[]).flatMap((x)=>[x.a,x.b]),...(cfg.bridgeDomains??[]).flatMap((b)=>b.acs??[]),
     ...(cfg.l2hosts??[]).map((h)=>h.attach)].every((a)=>!a||typeof a.interface!=="string"||srosParts(a.interface)!==null);

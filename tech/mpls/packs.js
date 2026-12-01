@@ -159,7 +159,42 @@ const MplsPacks = (() => {
   };
 
   // Nokia SR OS (7750 SR, MD-CLI, SR OS 24.x): the same use cases and presets, with SR OS show commands.
-  const sros={};
+  const sros={
+    l3vpn:{summary:"A1 at PE1 talks to A2 at PE2 in VPRN CUST-A (service 100). PE1 holds a VPN-IPv4 route whose next hop is PE2's system address and resolves it in the tunnel table (auto-bind-tunnel over SR-ISIS, never the route table), pushes two labels (the SR transport label and the VPN label), the P routers swap the top label, P2 pops it (PHP) and PE2 reads the VPN label.",
+      verify:["show service id {vrfs.a-pe1.service} base  ({routers.pe1.name}: VPRN {vrfs.a-pe1.name}, interface to-ce-{sites.a1.id} on sap {sites.a1.interface}, Up)",
+        "show router bgp routes vpn-ipv4 {sites.a2.prefix} hunt  ({routers.pe1.name}: RD {vrfs.a-pe2.rd}, next hop {routers.pe2.loopback}, the VPN label, the target community)",
+        "show router {vrfs.a-pe1.service} route-table {sites.a2.prefix} extensive  ({routers.pe1.name}: BGP VPN, next hop {routers.pe2.loopback} (tunneled:SR-ISIS))",
+        "show router tunnel-table {routers.pe2.loopback}/32  ({routers.pe1.name}: owner isis (0), Pref 11, the SR label: SRGB start + index {routers.pe2.sidIndex})",
+        "show router isis prefix-sids  ({routers.p1.name}: index {routers.pe2.sidIndex} for {routers.pe2.loopback}/32, the same label in and out; {routers.p2.name} pops it)",
+        "show router bgp routes vpn-ipv4 {sites.a2.prefix} hunt  ({routers.pe2.name}: advertised with the VPN label; the lab's per-prefix label is label-mode next-hop)"]},
+    ldp:{summary:"The same VPN, with LDP as the transport. Every router binds its own label to PE2's system address, so the transport label changes at every hop, unlike SR. LDP also needs every router on the path: P3 runs none, and with ordered control (how SR OS LDP works) no router upstream of it ever gets a label for PE3's system address. PE1 has no LDP tunnel to PE3 in the tunnel table, the VPN-IPv4 route stays unresolved, and PE1 drops the packet itself.",
+      verify:["show router ldp bindings active prefixes prefix {routers.pe2.loopback}/32  ({routers.pe1.name}: the egress label is the one {routers.p1.name} advertised; each router's values differ)",
+        "show router tunnel-table {routers.pe2.loopback}/32  ({routers.pe1.name}: owner ldp, Pref 9 ≈, preferred over SR-ISIS (11) unless tunnel-table-pref is lowered)",
+        "show router ldp bindings active prefixes prefix {routers.pe2.loopback}/32  ({routers.p1.name}: ingress label ≠ egress label)",
+        "show router ldp session  ({routers.p2.name}: no session with {routers.p3.name})",
+        "show router tunnel-table {routers.pe3.loopback}/32  ({routers.pe1.name}: no LDP tunnel: ordered control, no binding ever reached it)"]},
+    "explicit-null":{summary:"With PHP the penultimate P pops the transport label and the VPN label arrives alone (SR-ISIS node SIDs request PHP by default ≈; for LDP and RSVP it is implicit-null-label, believed disabled by default ≈). With the lab's explicit-null the penultimate P swaps to label 0 instead, and the egress PE still sees the transport label's TC bits; SR OS's own non-PHP form keeps a real label to the egress ≈.",
+      verify:["show router isis prefix-sids  ({routers.p2.name}: the node SID of {routers.pe2.loopback}/32; pop by default, a swap to 0 with explicit-null)",
+        "show router isis database {routers.pe2.name}.00-00 detail  (the prefix-SID of {routers.pe2.loopback}/32 and its flags ≈)",
+        "show router ldp bindings active prefixes prefix {routers.pe2.loopback}/32  ({routers.p2.name}: with LDP, implicit null from {routers.pe2.name} only with implicit-null-label enabled ≈)"]},
+    rd:{summary:"CUST-B uses the same prefixes and host addresses as CUST-A. Different route distinguishers keep the two VPN-IPv4 routes apart; the targets decide which VPRN imports which. CUST-B uses label-mode vrf (one label per VPRN, the SR OS default), so PE2 does an IP lookup. A1 has no route to C2: another VPRN is another table.",
+      verify:["show router bgp routes vpn-ipv4 {sites.b2.prefix}  ({routers.pe1.name}: {sites.b2.prefix} twice, under RD {vrfs.a-pe2.rd} and RD {vrfs.b-pe2.rd})",
+        "show router bgp routes vpn-ipv4 {sites.b2.prefix} hunt  ({routers.pe2.name}: VPRN {vrfs.b-pe2.name} advertises one label for the whole VPRN: label-mode vrf)",
+        "show router {vrfs.a-pe1.service} route-table {hosts.hc2.ip}  ({routers.pe1.name}: no entry)"]},
+    rt:{summary:"CUST-C on PE1 imports target:65000:30 but PE2 exports target:65000:300: a typo. No VPRN on PE1 accepts the route (vrf-target or vrf-import), so PE1 does not even keep it, and C1 → C2 dies at the VPRN lookup, while C2 → C1 works because PE2's import is right. Import is decided by route targets alone.",
+      verify:["show service id {vrfs.c-pe1.service} base  ({routers.pe1.name}: VPRN {vrfs.c-pe1.name}; its vrf-target does not match what {routers.pe2.name} exports)",
+        "show router bgp routes vpn-ipv4 {sites.c2.prefix} hunt  ({routers.pe2.name}: advertised with the export target)",
+        "show router bgp routes vpn-ipv4 {sites.c2.prefix}  ({routers.pe1.name}: not listed: no VPRN imports it; mp-bgp-keep would keep it ≈, still not imported)",
+        "show router {vrfs.c-pe2.service} route-table {hosts.hc1.ip}  ({routers.pe2.name}: via {routers.pe1.loopback}: the other direction is fine)"]},
+    "no-sid":{summary:"PE3 has no node SID on its system interface. PE1 receives the VPN-IPv4 route to A3 with next hop 10.0.0.5, but a VPN-IPv4 next hop resolves only through the tunnel table and there is no SR-ISIS tunnel to it: the route stays unresolved, never enters VPRN CUST-A's route table, and PE1 drops the packet. A VPN route alone is not enough; the next hop needs a tunnel.",
+      verify:["show router tunnel-table {routers.pe3.loopback}/32  ({routers.pe1.name}: no entry: {routers.pe3.name} advertises no node SID)",
+        "show router isis prefix-sids  ({routers.pe1.name}: no SID for {routers.pe3.loopback}/32)",
+        "show router bgp routes vpn-ipv4 {sites.a3.prefix} hunt  ({routers.pe1.name}: received, next hop {routers.pe3.loopback} unresolved)"]},
+    reroute:{summary:"P1 fails. IS-IS recomputes the path to PE2's system address over the PE1–P2 link; the SR label stays the same because it is global, and P2 is now the penultimate hop. With PE2 itself down, the next hop of its VPN-IPv4 routes no longer resolves in the tunnel table, and the routes are then withdrawn.",
+      verify:["show router isis routes {routers.pe2.loopback}/32  ({routers.pe1.name}: via {routers.p2.name} once {routers.p1.name} is down)",
+        "show router tunnel-table {routers.pe2.loopback}/32  ({routers.pe1.name}: the same SR label, now to {routers.p2.name})",
+        "show router bgp routes vpn-ipv4 {sites.a2.prefix} hunt  ({routers.pe1.name}: with {routers.pe2.name} down the next hop is unresolved, then the route is withdrawn)"]},
+  };
 
   // L3VPN + SR is the default flavor; every other flavor brings its own use cases (and may bring schema, preset rules).
   // A dialect kit (EOS, Junos, SR OS) takes the flavor's eos, junos or sros texts: {packs: {useCaseId: {title?, summary?, verify?, labels?}},

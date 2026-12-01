@@ -136,8 +136,93 @@ describe("SR OS plumbing", () => {
 });
 
 describe("SR OS L3VPN + SR", () => {
-  test.todo("every available preset walks like IOS XR except the LDP ordered-control walk");
-  test.todo("every step has an SR OS command, and no SR OS text uses another vendor's word");
+  test("every available preset walks like IOS XR except the LDP ordered-control walk", () => sameAsXr("l3vpn"));
+  test("every step has an SR OS command, and no SR OS text uses another vendor's word", () => noLeaks("l3vpn"));
+  test("A1 → A2: VPRN 100, auto-bind-tunnel over SR-ISIS, two labels", () => {
+    const run = sr("l3vpn", {source: "ha1", destination: "ha2"});
+    assert.equal(run.outcome, "deliver");
+    assert.equal(run.nodes.web.port, "1/1/c1/1 · vprn CUST-A");
+    const ing = step(run, "ingress").check;
+    assert.equal(ing.cmd, "show service id 100 base");
+    assert.match(ing.why, /sap 1\/1\/c1\/1/);
+    assert.match(ing.why, /interface "to-ce-a1"/);
+    const look = step(run, "lookup").check;
+    assert.equal(look.cmd, "show router 100 route-table 172.16.2.0/24 extensive");
+    assert.match(look.why, /10\.0\.0\.4 \(tunneled:SR-ISIS\)/);
+    const res = step(run, "resolve").check;
+    assert.equal(res.cmd, "show router tunnel-table 10.0.0.4/32");
+    for (const re of [/isis \(0\)/, /Pref 11/, /auto-bind-tunnel resolution filter/, /resolution-filter sr-isis/, /never the route table/]) assert.match(res.why, re);
+    const imp = step(run, "impose").check;
+    assert.equal(imp.cmd, "show router fp-tunnel-table 1 10.0.0.4/32");
+    assert.match(imp.why, /show router bgp routes vpn-ipv4/);
+    const swap = step(run, "swap-1").check;
+    assert.equal(swap.cmd, "show router isis prefix-sids");
+    assert.match(swap.why, /ipv4-node-sid index 4/);
+    assert.match(swap.why, /sr-labels start 16000/);
+    const vpn = step(run, "vpn-label").check;
+    assert.match(vpn.why, /label-mode next-hop/);
+    assert.match(vpn.why, /SR OS's default is label-mode vrf/);
+    assert.equal(step(run, "deliver").check.cmd, "show router 100 arp");
+    assert.doesNotMatch(all(run), /Unlabelled|inet\.3|routing instance/);
+  });
+  test("B1 → B2: per-VRF label is the SR OS default", () => {
+    const run = sr("l3vpn", {source: "hb1", destination: "hb2"});
+    assert.match(step(run, "vpn-label").check.why, /label-mode vrf \(the SR OS default\)/);
+    assert.equal(step(run, "egress-lookup").check.cmd, "show router 200 route-table 172.16.2.10");
+  });
+  test("A1 → A2 over LDP: LDP 9 beats SR-ISIS 11", () => {
+    const run = sr("l3vpn", {source: "ha1", destination: "ha2", ldp: true});
+    const res = step(run, "resolve");
+    assert.equal(res.check.cmd, "show router tunnel-table 10.0.0.4/32");
+    assert.match(res.check.why, /ldp/);
+    assert.match(res.check.why, /Pref 9/);
+    assert.equal(step(run, "swap-1").check.cmd, "show router ldp bindings active prefixes prefix 10.0.0.4/32");
+    assert.match(res.detail, /LDP originates only the system address by default/);
+  });
+  test("ldp-broken: ordered control stops the walk at PE1", () => {
+    const run = sr("l3vpn", {source: "ha1", destination: "ha3", ldp: true});
+    assert.deepEqual(run.steps.map((s) => s.id + "@" + s.at), ["ingress@pe1", "lookup@pe1", "resolve@pe1", "stop@pe1"]);
+    assert.equal(run.outcome, "unreachable");
+    const why = step(run, "resolve").check.why;
+    assert.match(why, /ordered control/);
+    assert.match(why, /no LDP tunnel to 10\.0\.0\.5/);
+    assert.ok(xr("l3vpn", {source: "ha1", destination: "ha3", ldp: true}).steps.some((s) => s.id === "unlabelled"), "IOS XR still walks to the Unlabelled hop");
+  });
+  test("no-sid and pe2-down: the VPN route is unresolved", () => {
+    const noSid = step(sr("l3vpn", {source: "ha1", destination: "ha3"}), "stop").check;
+    assert.equal(noSid.cmd, "show router bgp routes vpn-ipv4 172.16.3.0/24 hunt");
+    assert.match(noSid.why, /no tunnel/);
+    const down = step(sr("l3vpn", {source: "ha1", destination: "ha2", unavailableSpine: "pe2"}), "stop").check;
+    assert.equal(down.cmd, "show router bgp routes vpn-ipv4 172.16.2.0/24 hunt");
+    assert.match(down.why, /next hop unreachable/);
+  });
+  test("rt typo: no VPRN imports target:65000:300", () => {
+    const run = sr("l3vpn", {source: "hc1", destination: "hc2"}), why = step(run, "stop").check.why;
+    assert.match(why, /vrf-target|vrf-import/);
+    assert.match(why, /mp-bgp-keep/);
+    assert.match(all(run), /target:65000:300/);
+  });
+  test("PHP and explicit-null words", () => {
+    const php = step(sr("l3vpn", {source: "ha1", destination: "ha2"}), "penultimate").check.why;
+    assert.match(php, /implicit-null-label/);
+    const exp = step(sr("l3vpn", {source: "ha1", destination: "ha2", explicitNull: true}), "penultimate");
+    assert.match(exp.check.why, /swaps to 0|swap to 0|label 0/);
+    assert.match(exp.check.why, /real label/);
+    assert.match(exp.check.why, /UHP/);
+  });
+  test("SR OS L3VPN notes and use cases", () => {
+    const tech = variant("sros", "l3vpn"), notes = tech.ui.notes.join(" ");
+    for (const re of [/auto-bind-tunnel/, /tunnel-table-pref/, /label-mode vrf/, /ordered control/, /mpls-labels sr-labels start 16000 end 23999/, /ttl-propagate vprn-local/]) assert.match(notes, re);
+    const kit = tech.useCases;
+    for (const u of kit.packs) {
+      assert.ok(u.verify.length > 0, u.id);
+      for (const v of u.verify) {
+        const line = kit.resolve(v, C.demo);
+        assert.doesNotMatch(line, /\{[a-zA-Z]+\.[\w.-]+\}/, line);
+        assert.match(line, /^show (router|service)/, line);
+      }
+    }
+  });
 });
 describe("SR OS SR-TE + TI-LFA", () => {
   test.todo("every available preset walks like IOS XR");
