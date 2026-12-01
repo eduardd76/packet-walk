@@ -128,7 +128,98 @@ describe("Junos plumbing", () => {
   });
 });
 
-describe("Junos L3VPN + SR", () => { test.todo("goldens, parity and leak tests"); });
+describe("Junos L3VPN + SR", () => {
+  test("every available preset walks like IOS XR (outcome, steps, packets) except the LDP ordered-control walk", () => sameAsXr("l3vpn"));
+  test("every step has a Junos command, and no Junos text uses another vendor's word", () => noLeaks("l3vpn"));
+  test("A1 → A2: the VRF is a routing instance, the VPN route resolves its protocol next hop in inet.3 (L-ISIS), two labels pushed", () => {
+    const r = jn("l3vpn", {source: "ha1", destination: "ha2"});
+    assert.equal(r.nodes.web.port, "ge-0/0/1.0 · CUST-A");
+    assert.equal(step(r, "ingress").check.cmd, "show route instance CUST-A detail");
+    assert.equal(step(r, "ingress").check.on, "PE1");
+    const lookup = step(r, "lookup").check;
+    assert.equal(lookup.cmd, "show route table CUST-A.inet.0 172.16.2.10 detail");
+    assert.match(lookup.why, /Protocol next hop 10\.0\.0\.4/);
+    assert.match(lookup.why, /bgp\.l3vpn\.0/);
+    assert.match(lookup.why, /inet\.3/);
+    const resolve = step(r, "resolve").check;
+    assert.equal(resolve.cmd, "show route table inet.3 10.0.0.4/32");
+    assert.match(resolve.why, /L-ISIS\/14/);
+    assert.match(resolve.why, /srgb start-label 16000/);
+    assert.equal(step(r, "impose").check.cmd, "show route forwarding-table vpn CUST-A destination 172.16.2.10 extensive");
+    assert.match(step(r, "impose").check.why, /Push 24006, Push 16004\(top\)/);
+    assert.equal(step(r, "swap-1").check.cmd, "show route table mpls.0 label 16004");
+    assert.equal(step(r, "swap-1").check.on, "P1");
+    assert.match(step(r, "penultimate").check.why, /16004\(S=0\)/);
+    const vpn = step(r, "vpn-label").check;
+    assert.equal(vpn.cmd, "show route table mpls.0 label 24006");
+    assert.match(vpn.why, /per-next-hop/);
+    assert.match(vpn.why, /ge-0\/0\/1\.0/);
+    assert.equal(step(r, "deliver").check.cmd, "show arp vpn CUST-A");
+  });
+  test("LDP: an LDP route in inet.3 (LDP/9 over L-ISIS/14), show ldp database for the binding", () => {
+    const r = jn("l3vpn", {source: "ha1", destination: "ha2", ldp: true});
+    const resolve = step(r, "resolve");
+    assert.equal(resolve.check.cmd, "show route table inet.3 10.0.0.4/32");
+    assert.match(resolve.check.why, /LDP\/9/);
+    assert.match(resolve.check.why, /show ldp database/);
+    assert.match(resolve.detail, /LDP \(9\) over L-ISIS \(14\)/);
+  });
+  test("CUST-B uses vrf-table-label: the label points at an lsi interface, then an IP lookup", () => {
+    const r = jn("l3vpn", {source: "hb1", destination: "hb2"});
+    assert.match(step(r, "vpn-label").check.why, /vrf-table-label/);
+    assert.match(step(r, "vpn-label").check.why, /\blsi\b/);
+    assert.equal(step(r, "egress-lookup").check.cmd, "show route table CUST-B.inet.0 172.16.2.10");
+  });
+  test("explicit-null names the Junos knobs and swaps to 0 at the penultimate hop", () => {
+    const r = jn("l3vpn", {source: "ha1", destination: "ha2", explicitNull: true});
+    assert.match(all(r), /source-packet-routing explicit-null/);
+    assert.match(step(r, "penultimate").check.why, /Swap 0/);
+    const ldp = jn("l3vpn", {source: "ha1", destination: "ha2", explicitNull: true, ldp: true});
+    assert.match(all(ldp), /protocols ldp explicit-null/);
+  });
+  test("no prefix-SID and PE2 down: the VPN route is hidden (Unusable next hop), never installed and dropped by a P router", () => {
+    const a3 = jn("l3vpn", {source: "ha1", destination: "ha3"});
+    assert.deepEqual(a3.steps.map((s) => s.id + "@" + s.at), ["ingress@pe1", "lookup@pe1", "resolve@pe1", "stop@pe1"]);
+    assert.match(step(a3, "stop").check.cmd, /^show route table bgp\.l3vpn\.0 10\.0\.0\.5:100:172\.16\.3\.0\/24 hidden extensive$/);
+    assert.match(step(a3, "stop").check.why, /Unusable/);
+    assert.match(step(a3, "resolve").detail, /hidden/);
+    assert.doesNotMatch(all(a3), /first P drops it/);
+    const down = jn("l3vpn", {source: "ha1", destination: "ha2", unavailableSpine: "pe2"});
+    assert.match(step(down, "lookup").check.cmd, /bgp\.l3vpn\.0 .* hidden extensive$/);
+    assert.match(step(down, "lookup").check.why, /Unusable/);
+  });
+  test("RT typo: no vrf-import accepts the route, so PE1 does not keep it (keep all would)", () => {
+    const r = jn("l3vpn", {source: "hc1", destination: "hc2"});
+    assert.match(step(r, "stop").check.why, /vrf-import/);
+    assert.match(step(r, "stop").check.why, /keep all/);
+    assert.match(step(r, "stop").detail, /keep all/);
+  });
+  test("LDP ordered control: with P3 running no LDP the walk stops at PE1, with no inet.3 route and the VPN route hidden", () => {
+    const r = jn("l3vpn", {source: "ha1", destination: "ha3", ldp: true});
+    assert.equal(r.outcome, "unreachable");
+    assert.deepEqual(r.steps.map((s) => s.id + "@" + s.at), ["ingress@pe1", "lookup@pe1", "resolve@pe1", "stop@pe1"]);
+    assert.match(step(r, "resolve").detail, /ordered control/);
+    assert.match(step(r, "resolve").detail, /inet\.3/);
+    assert.match(step(r, "resolve").check.why, /ordered control/);
+    assert.doesNotMatch(all(r), /Unlabelled/);
+    // IOS XR is unchanged: the Unlabelled hop on P2 and the drop on P3.
+    assert.deepEqual(xr("l3vpn", {source: "ha1", destination: "ha3", ldp: true}).steps.map((s) => s.id + "@" + s.at),
+      ["ingress@pe1", "lookup@pe1", "resolve@pe1", "impose@pe1", "swap-1@p1", "unlabelled@p2", "stop@p3"]);
+  });
+  test("the notes teach the Junos defaults: per-next-hop labels, vrf-table-label, the SRGB, the label pool, no-propagate-ttl, ordered control", () => {
+    const notes = variant("junos", "l3vpn").ui.notes.join(" ");
+    for (const re of [/per next hop/, /vrf-table-label/, /srgb start-label 16000 index-range 8000/, /299776/, /no-propagate-ttl/, /ordered control/, /inet\.3/])
+      assert.match(notes, re);
+    const ldp = variant("junos", "l3vpn").ui.options.find((o) => o.key === "ldp");
+    assert.match(ldp.title, /LDP \(9\) over L-ISIS \(14\)/);
+  });
+  test("verify lines use Junos commands and names", () => {
+    const ui = uiOf(variant("junos", "l3vpn")), lines = ui.packs.flatMap((u) => u.verify);
+    assert.ok(lines.some((l) => /^show route table bgp\.l3vpn\.0/.test(l)));
+    assert.ok(lines.some((l) => /^show route table inet\.3/.test(l)));
+    assert.ok(lines.some((l) => /ge-0\/0\/1\.0/.test(l)));
+  });
+});
 describe("Junos SR-TE + TI-LFA", () => { test.todo("goldens, parity and leak tests"); });
 describe("Junos RSVP-TE + FRR", () => { test.todo("goldens, parity and leak tests"); });
 describe("Junos L2VPN", () => { test.todo("goldens, parity and leak tests"); });
