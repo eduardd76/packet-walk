@@ -117,9 +117,9 @@ const CampusMcast = (() => {
       for (const r of M.receivers.values()) {
         const s=igmp(r.id,G);
         if (!s.joined) continue;
-        if (!s.accepted) { failures.push({router:I.nets.get(r.network).router,kind:"igmp",receiver:r.id,why:s.why}); continue; }
+        if (!s.accepted) { failures.push({router:M.lans.get(r.vlan).dr.router,kind:"igmp",receiver:r.id,why:s.why}); continue; }
         if (s.mode==="include"&&!s.sources.includes(Sip)) continue;
-        const n=I.nets.get(r.network);
+        const lan=M.lans.get(r.vlan), n={...I.nets.get(r.network),router:lan.dr.router,interface:lan.iface};   // only the VLAN's DR joins and forwards onto it
         if (!net.up(n.router)) { failures.push({router:n.router,kind:"down",receiver:r.id}); continue; }
         let l=lhrs.find((x)=>x.router===n.router);
         if (!l) lhrs.push(l={router:n.router,nets:[],receivers:[]});
@@ -167,7 +167,7 @@ const CampusMcast = (() => {
       // (*,G): every LHR joins toward the RP.
       const onRpt=[];
       for (const l of lhrs) {
-        const e=starAt(l.router); e.flags="SJC";
+        const e=starAt(l.router); e.flags=flow.sptInfinity?"SC":"SJC";
         for (const n of l.nets) addOil(e,n.interface,n.id,"IGMP report");
         if (l.router===rpRouter||join(l.router,"starG",starAt).ok) onRpt.push(l);
       }
@@ -195,12 +195,12 @@ const CampusMcast = (() => {
       // The RP joins the source while its shared tree still needs S.
       if (rpRouter&&net.up(rpRouter)&&rpRouter!==fhr) {
         const left=(routers[rpRouter]?.starG?.oil??[]).filter((o)=>!pruned.get(rpRouter)?.has(o.iface));
-        const e=sgAt(rpRouter,left.length?"T":"P");
+        const e=sgAt(rpRouter,left.length?"T":"PT");
         if (left.length) { for (const o of left) addOil(e,o.iface,o.to,"inherited from (*,G)"); join(rpRouter,"sg",(Y)=>sgAt(Y,Y===fhr?"FT":"T")); }
         else if (routers[rpRouter]?.starG) e.prunedBy=[...pruned.get(rpRouter)??[]];
       }
       // A router left with an (S,G) entry and a null OIL is pruned (flag P); the others keep their flags.
-      for (const [X,e] of Object.entries(routers)) if (e.sg&&X!==fhr&&!e.sg.oil.length) e.sg.flags="P";
+      for (const [X,e] of Object.entries(routers)) if (e.sg&&X!==fhr&&X!==rpRouter&&!e.sg.oil.length) e.sg.flags="P";
       return {...base,mode:"asm",rp,pruned};
     }
     return {rpOf,rpf,igmp,tree,joinPath,net,pimOn,pimOff,wrongRp,down,groupOf,ownerRouter,mroutes:flow.mroute?M.mroutes:[]};

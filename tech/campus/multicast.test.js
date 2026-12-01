@@ -52,13 +52,31 @@ test("Video-1 → 239.1.1.1, steady state: the source tree via Core-1, one copy 
   assert.match(step(run, "replicate-2").check.cmd, /^show ip mroute 239\.1\.1\.1 10\.2\.10\.20$/);
   assert.match(step(run, "snoop").check.cmd, /^show ip igmp snooping groups vlan 10 239\.1\.1\.1$/);
   assert.ok(run.steps.every((s) => s.check?.cmd && s.packet?.length), "every step has a command and a packet");
+  assert.equal(step(run, "deliver").check.cmd, "show ip igmp interface Vlan10");
+  assert.match(step(run, "deliver").check.why, /IGMP querying router is 10\.1\.10\.2 \(this system\).*designated router \(DR\) is 10\.1\.10\.2 \(this system\)/);
+  assert.match(step(run, "deliver-3").check.why, /IGMP querying router is 10\.1\.20\.2.*DR\) is 10\.1\.20\.3 \(this system\)/);
+  assert.match(facts(run, "replicate-3"), /Not DR on Vlan10: Dist-2/);
+  assert.match(step(walk("video-1", "video", {first: true}), "rpf").check.why, /^Acl: MCAST-ASM, Static.*RP: 10\.255\.0\.4/);
 });
 
 test("first packet: Register to the RP, decapsulated down the shared tree, then SPT joins, (S,G,rpt) prunes and Register-Stop", () => {
   const run = walk("video-1", "video", {first: true});
   assert.equal(run.outcome, "deliver");
   assert.deepEqual(ids(run), ["ingress", "rpf", "register", "rp-decap", "rpf-2", "replicate", "snoop", "deliver", "deliver-2",
-    "rpf-3", "replicate-2", "snoop-2", "deliver-3", "spt-join", "spt-join-2", "spt-join-3", "spt-join-4", "spt-join-5", "rpt-prune", "rpt-prune-2", "register-stop"]);
+    "rpf-3", "replicate-2", "snoop-2", "deliver-3", "rp-join", "rp-join-2", "rpf-4", "register-stop",
+    "spt-join", "spt-join-2", "spt-join-3", "spt-join-4", "spt-join-5", "rpt-prune", "rpt-prune-2", "sg-prune"]);
+  // The RP joins the source, native packets reach it, then Register-Stop; only then the last-hop routers switch over.
+  assert.deepEqual(["rp-join", "rp-join-2", "rpf-4", "register-stop"].map((id) => step(run, id).at), ["core2", "dc1", "core2", "dc1"]);
+  assert.equal(step(run, "rp-join").from, "rp-decap");
+  assert.equal(field(step(run, "rp-join"), "pim", "upstream neighbor"), "10.0.0.30");
+  assert.match(facts(run, "rp-join-2"), /Outgoing interface list: Te1\/1\/2, Forward/);
+  assert.equal(step(run, "rpf-4").leg, 1); assert.equal(field(step(run, "rpf-4"), "ip", "TTL"), "31");
+  assert.match(facts(run, "spt-join-3"), /Outgoing interface list: Te1\/1\/1, Forward\/Sparse; Te1\/1\/2, Forward/, "Te1/1/2 stays until the RP prunes");
+  const pr = step(run, "sg-prune");
+  assert.equal(pr.at, "dc1"); assert.equal(field(pr, "pim", "upstream neighbor"), "10.0.0.30");
+  assert.match(field(pr, "pim", "prunes"), /\(10\.2\.10\.20, 239\.1\.1\.1\)/);
+  assert.match(facts(run, "sg-prune"), /flags: FT;.*Outgoing interface list: Te1\/1\/1, Forward\/Sparse$/);
+  assert.match(facts(run, "rpt-prune-2"), /flags: PT/);
   const reg = step(run, "register");
   assert.deepEqual([field(reg, "outer-ip", "src"), field(reg, "outer-ip", "dst")], ["10.0.0.30", "10.255.0.4"]);
   assert.equal(layer(reg, "pim").group, "PIM Register · unicast to the RP");
@@ -74,6 +92,7 @@ test("first packet: Register to the RP, decapsulated down the shared tree, then 
   assert.deepEqual(["rpt-prune", "rpt-prune-2"].map((id) => [step(run, id).at, step(run, id).from]), [["core2", "spt-join"], ["core2", "spt-join-4"]]);
   assert.match(field(step(run, "rpt-prune"), "pim", "prunes"), /10\.2\.10\.20.*rpt/i);
   const stop = step(run, "register-stop");
+  assert.equal(stop.hop, true);
   assert.equal(stop.at, "dc1"); assert.equal(field(stop, "ip", "src"), "10.255.0.4"); assert.equal(field(stop, "ip", "dst"), "10.0.0.30");
   assert.deepEqual(run.legs.map((l) => l.label.split(" · ")[0]), ["Multicast data", "PIM Register", "PIM control"]);
   assert.equal(reg.leg, 2); assert.equal(step(run, "spt-join").leg, 3); assert.equal(step(run, "deliver").leg, 1);
@@ -84,7 +103,7 @@ test("first packet: Register to the RP, decapsulated down the shared tree, then 
 test("spt-threshold infinity: the data stays on the shared tree, DC-1 → Core-2 → both distribution routers", () => {
   const run = walk("video-1", "video", {sptInfinity: true});
   assert.deepEqual(run.steps.filter((s) => s.id.startsWith("replicate")).map((s) => s.at), ["dc1", "core2", "dist1", "dist2"]);
-  assert.match(facts(run, "rpf-3"), /\(\*, 239\.1\.1\.1\).*Te1\/1\/2/);
+  assert.match(facts(run, "rpf-3"), /\(\*, 239\.1\.1\.1\), RP 10\.255\.0\.4, flags: SC;.*Te1\/1\/2/);
   assert.equal(step(run, "replicate-2").badge.text, "OIL ×2");
   assert.deepEqual(recv(run), {"pc-a": "deliver", "pc-c": "deliver", "pc-b": "deliver"});
 });
@@ -104,8 +123,9 @@ test("Trainer: TTL 8 reaches PC-A with 5; Dist-2 does not forward out Vlan20 (th
   assert.equal(field(step(run, "deliver"), "ip", "TTL"), "5");
   const d2 = step(run, "replicate-4");
   assert.equal(d2.at, "dist2"); assert.equal(d2.drop, true); assert.equal(step(run, "rpf-4").from, "replicate-2");
-  assert.match(d2.result, /TTL 5 below threshold 16/);
+  assert.match(d2.result, /TTL 5 not above threshold 16/);
   assert.match(d2.check.cmd, /^show ip multicast interface Vlan20$/);
+  assert.match(d2.check.why, /Internet address is 10\.1\.20\.3\/24/, "the SVI's own address, never the HSRP VIP");
   assert.ok(!run.steps.some((s) => s.at === "acc2"));
   assert.deepEqual(recv(run), {"pc-a": "deliver", "pc-b": "unreachable"});
 });
@@ -137,6 +157,13 @@ test("PC-B joins 239.1.1.1: IGMPv3 report, snooping learns Gi1/0/9, Dist-2 (*,G)
   assert.match(field(step(run, "ingress"), "igmp", "type"), /v3 Membership Report/);
   assert.match(facts(run, "snoop"), /Gi1\/0\/9/);
   assert.match(facts(run, "igmp"), /\(\*, 239\.1\.1\.1\), RP 10\.255\.0\.4/);
+  assert.match(facts(run, "igmp"), /Interface: Vlan20 · 10\.1\.20\.3/);
+  assert.match(facts(run, "igmp"), /PIM on Vlan20: Dist-1 10\.1\.20\.2 \(DR priority 1\) and Dist-2 10\.1\.20\.3 \(DR priority 200\)/);
+  assert.match(facts(run, "igmp"), /IGMP querier: Dist-1 10\.1\.20\.2 \(lowest address\)/);
+  assert.match(facts(run, "igmp"), /Not DR on Vlan20: Dist-1: .*no OIL/);
+  assert.equal(step(run, "igmp").check.cmd, "show ip pim interface Vlan20");
+  assert.match(step(run, "igmp").check.why, /DR Prior 200, DR 10\.1\.20\.3/);
+  assert.doesNotMatch(JSON.stringify(run.steps), /10\.1\.20\.1(?!\d)/, "no HSRP VIP in PIM or IGMP");
   assert.equal(field(step(run, "join"), "pim", "upstream neighbor"), "10.0.0.14");
   assert.deepEqual([field(step(run, "join"), "ip", "dst"), field(step(run, "join"), "ip", "TTL")], ["224.0.0.13", "1"]);
   assert.match(field(step(run, "join"), "pim", "joins"), /\(\*, 239\.1\.1\.1\).*RP 10\.255\.0\.4/);
@@ -155,6 +182,7 @@ test("SSM: PC-B joins (10.2.10.23, 232.1.1.1) straight to the source via Core-1,
   assert.deepEqual(["join", "join-2"].map((id) => field(step(run, id), "pim", "upstream neighbor")), ["10.0.0.10", "10.0.0.26"]);
   assert.match(field(step(run, "ingress"), "igmp", "record"), /INCLUDE \{10\.2\.10\.23\}/);
   assert.match(field(step(run, "join"), "pim", "joins"), /\(10\.2\.10\.23, 232\.1\.1\.1\)/);
+  assert.match(facts(run, "igmp"), /\(10\.2\.10\.23, 232\.1\.1\.1\), flags: sTI/);
   assert.equal(run.nodes.app.label, "Feed-1 · 10.2.10.23");
   assert.ok(!JSON.stringify(run.steps.map((s) => s.facts)).includes("10.255.0.4"), "no RP in SSM");
 });
@@ -248,4 +276,27 @@ test("the use cases and their presets (the README's Multicast table), with the f
   const r = tech.trace(mapped, tech.validate(mapped), {source: "video-1", destination: "g:video", traffic: "data"});
   assert.equal(field(r.steps.find((s) => s.id === "deliver"), "ip", "TTL"), "1", "the mapped TTL follows");
   assert.equal(tech.ui.checkFlow({source: "video-1", destination: "pc-a"}), "Pick a group as the destination.");
+});
+
+test("ttl-threshold forwards only a TTL above the threshold: leaving with exactly 16 is dropped, 17 passes", () => {
+  const at = (ttl) => {
+    const c = JSON.parse(JSON.stringify(cfg)); c.mcast.sources.find((s) => s.id === "trainer").ttl = ttl;
+    return tech.trace(c, tech.validate(c), {source: "trainer", destination: "g:trainer", traffic: "data"});
+  };
+  assert.equal(at(19).receivers.find((r) => r.id === "pc-b").outcome, "unreachable", "19 → leaves Dist-2 with 16");
+  assert.equal(at(20).receivers.find((r) => r.id === "pc-b").outcome, "deliver", "20 → leaves Dist-2 with 17");
+});
+
+test("first packet: the RP's (S,G) keeps flag T while an interface is left, PT once its OIL is Null", () => {
+  const run = walk("video-1", "video", {first: true});
+  assert.match(facts(run, "rpt-prune"), /flags: T;.*Outgoing interface list: Te1\/0\/2, Forward/);
+  assert.match(facts(run, "rpt-prune-2"), /flags: PT;.*Outgoing interface list: Null/);
+});
+
+test("every mapper entity type has a schema, a label and a sample item with a name (nested mcast/… types included)", () => {
+  const kit = tech.useCases;
+  for (const u of kit.packs) for (const {type, id} of kit.entitiesFor(u, cfg)) {
+    assert.ok(kit.schema[type]?.length && kit.typeLabels[type], type);
+    assert.ok(kit.find(cfg, type, id)?.name, type + "/" + id + " has a name for the heading");
+  }
 });

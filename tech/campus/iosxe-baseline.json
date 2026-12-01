@@ -27927,7 +27927,7 @@
       "approx": true,
       "on": "DC-1",
       "cmd": "show ip pim rp mapping 239.1.1.1",
-      "why": "Group(s): 239.1.0.0/16, Static, RP: 10.255.0.4 (?), ACL MCAST-ASM."
+      "why": "Acl: MCAST-ASM, Static; RP: 10.255.0.4 (?) (the ACL permits 239.1.0.0/16)."
      },
      "packet": [
       {
@@ -28328,6 +28328,18 @@
        "→ 10.1.10.0/24 (PC-A and PC-C)"
       ],
       [
+       "DR",
+       "Dist-1 10.1.10.2 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.10.2 (lowest address)"
+      ],
+      [
+       "Not DR on Vlan10",
+       "Dist-2: hears the reports, holds the IGMP group, no OIL for Vlan10, no join"
+      ],
+      [
        "TTL",
        "30 → 29"
       ]
@@ -28496,6 +28508,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-1",
+       "Vlan10 · 239.1.1.1 · EXCLUDE · last reporter 10.1.10.10"
       ]
      ],
      "id": "deliver",
@@ -28506,8 +28522,8 @@
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan10, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.10.10."
+      "cmd": "show ip igmp interface Vlan10",
+      "why": "Vlan10 is up, line protocol is up; Internet address is 10.1.10.2/24; IGMP is enabled on interface; Current IGMP host version is 2; IGMP querying router is 10.1.10.2 (this system); Multicast designated router (DR) is 10.1.10.2 (this system)."
      },
      "packet": [
       {
@@ -28574,6 +28590,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-1",
+       "Vlan10 · 239.1.1.1 · EXCLUDE · last reporter 10.1.10.13"
       ]
      ],
      "id": "deliver-2",
@@ -28587,8 +28607,8 @@
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan10, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.10.13."
+      "cmd": "show ip igmp interface Vlan10",
+      "why": "Vlan10 is up, line protocol is up; Internet address is 10.1.10.2/24; IGMP is enabled on interface; Current IGMP host version is 2; IGMP querying router is 10.1.10.2 (this system); Multicast designated router (DR) is 10.1.10.2 (this system)."
      },
      "packet": [
       {
@@ -28733,6 +28753,18 @@
       [
        "OIL Vlan20",
        "→ 10.1.20.0/24 (PC-B)"
+      ],
+      [
+       "DR",
+       "Dist-2 10.1.20.3 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.20.2 (lowest address); querier ≠ DR is normal"
+      ],
+      [
+       "Not DR on Vlan20",
+       "Dist-1: hears the reports, holds the IGMP group, no OIL for Vlan20, no join"
       ],
       [
        "TTL",
@@ -28900,6 +28932,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-2",
+       "Vlan20 · 239.1.1.1 · EXCLUDE · last reporter 10.1.20.10"
       ]
      ],
      "id": "deliver-3",
@@ -28912,8 +28948,8 @@
      "check": {
       "approx": true,
       "on": "Dist-2",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan20, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.20.10."
+      "cmd": "show ip igmp interface Vlan20",
+      "why": "Vlan20 is up, line protocol is up; Internet address is 10.1.20.3/24; IGMP is enabled on interface; Current IGMP host version is 3; IGMP querying router is 10.1.20.2; Multicast designated router (DR) is 10.1.20.3 (this system)."
      },
      "packet": [
       {
@@ -29441,7 +29477,7 @@
       "approx": true,
       "on": "DC-1",
       "cmd": "show ip pim rp mapping 239.1.1.1",
-      "why": "Group(s): 239.1.0.0/16, Static, RP: 10.255.0.4 (?), ACL MCAST-ASM."
+      "why": "Acl: MCAST-ASM, Static; RP: 10.255.0.4 (?) (the ACL permits 239.1.0.0/16)."
      },
      "leg": 1,
      "packet": [
@@ -29725,7 +29761,7 @@
       ],
       [
        "Entry",
-       "(*, 239.1.1.1), RP 10.255.0.4, flags: SJC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.6; Outgoing interface list: Vlan10, Forward/Sparse"
+       "(*, 239.1.1.1), RP 10.255.0.4, flags: SC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.6; Outgoing interface list: Vlan10, Forward/Sparse"
       ]
      ],
      "id": "rpf-2",
@@ -29800,11 +29836,23 @@
      "facts": [
       [
        "Entry",
-       "(*, 239.1.1.1), RP 10.255.0.4, flags: SJC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.6; Outgoing interface list: Vlan10, Forward/Sparse"
+       "(*, 239.1.1.1), RP 10.255.0.4, flags: SC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.6; Outgoing interface list: Vlan10, Forward/Sparse"
       ],
       [
        "OIL Vlan10",
        "→ 10.1.10.0/24 (PC-A and PC-C)"
+      ],
+      [
+       "DR",
+       "Dist-1 10.1.10.2 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.10.2 (lowest address)"
+      ],
+      [
+       "Not DR on Vlan10",
+       "Dist-2: hears the reports, holds the IGMP group, no OIL for Vlan10, no join"
       ],
       [
        "TTL",
@@ -29820,7 +29868,7 @@
       "approx": true,
       "on": "Dist-1",
       "cmd": "show ip mroute 239.1.1.1",
-      "why": "(*, 239.1.1.1), RP 10.255.0.4, flags: SJC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.6; Outgoing interface list: Vlan10, Forward/Sparse."
+      "why": "(*, 239.1.1.1), RP 10.255.0.4, flags: SC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.6; Outgoing interface list: Vlan10, Forward/Sparse."
      },
      "leg": 1,
      "packet": [
@@ -29977,6 +30025,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-1",
+       "Vlan10 · 239.1.1.1 · EXCLUDE · last reporter 10.1.10.10"
       ]
      ],
      "id": "deliver",
@@ -29987,8 +30039,8 @@
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan10, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.10.10."
+      "cmd": "show ip igmp interface Vlan10",
+      "why": "Vlan10 is up, line protocol is up; Internet address is 10.1.10.2/24; IGMP is enabled on interface; Current IGMP host version is 2; IGMP querying router is 10.1.10.2 (this system); Multicast designated router (DR) is 10.1.10.2 (this system)."
      },
      "leg": 1,
      "packet": [
@@ -30056,6 +30108,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-1",
+       "Vlan10 · 239.1.1.1 · EXCLUDE · last reporter 10.1.10.13"
       ]
      ],
      "id": "deliver-2",
@@ -30069,8 +30125,8 @@
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan10, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.10.13."
+      "cmd": "show ip igmp interface Vlan10",
+      "why": "Vlan10 is up, line protocol is up; Internet address is 10.1.10.2/24; IGMP is enabled on interface; Current IGMP host version is 2; IGMP querying router is 10.1.10.2 (this system); Multicast designated router (DR) is 10.1.10.2 (this system)."
      },
      "leg": 1,
      "packet": [
@@ -30137,7 +30193,7 @@
       ],
       [
        "Entry",
-       "(*, 239.1.1.1), RP 10.255.0.4, flags: SJC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.14; Outgoing interface list: Vlan20, Forward/Sparse"
+       "(*, 239.1.1.1), RP 10.255.0.4, flags: SC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.14; Outgoing interface list: Vlan20, Forward/Sparse"
       ]
      ],
      "id": "rpf-3",
@@ -30212,11 +30268,23 @@
      "facts": [
       [
        "Entry",
-       "(*, 239.1.1.1), RP 10.255.0.4, flags: SJC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.14; Outgoing interface list: Vlan20, Forward/Sparse"
+       "(*, 239.1.1.1), RP 10.255.0.4, flags: SC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.14; Outgoing interface list: Vlan20, Forward/Sparse"
       ],
       [
        "OIL Vlan20",
        "→ 10.1.20.0/24 (PC-B)"
+      ],
+      [
+       "DR",
+       "Dist-2 10.1.20.3 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.20.2 (lowest address); querier ≠ DR is normal"
+      ],
+      [
+       "Not DR on Vlan20",
+       "Dist-1: hears the reports, holds the IGMP group, no OIL for Vlan20, no join"
       ],
       [
        "TTL",
@@ -30232,7 +30300,7 @@
       "approx": true,
       "on": "Dist-2",
       "cmd": "show ip mroute 239.1.1.1",
-      "why": "(*, 239.1.1.1), RP 10.255.0.4, flags: SJC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.14; Outgoing interface list: Vlan20, Forward/Sparse."
+      "why": "(*, 239.1.1.1), RP 10.255.0.4, flags: SC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.14; Outgoing interface list: Vlan20, Forward/Sparse."
      },
      "leg": 1,
      "packet": [
@@ -30386,6 +30454,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-2",
+       "Vlan20 · 239.1.1.1 · EXCLUDE · last reporter 10.1.20.10"
       ]
      ],
      "id": "deliver-3",
@@ -30398,8 +30470,8 @@
      "check": {
       "approx": true,
       "on": "Dist-2",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan20, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.20.10."
+      "cmd": "show ip igmp interface Vlan20",
+      "why": "Vlan20 is up, line protocol is up; Internet address is 10.1.20.3/24; IGMP is enabled on interface; Current IGMP host version is 3; IGMP querying router is 10.1.20.2; Multicast designated router (DR) is 10.1.20.3 (this system)."
      },
      "leg": 1,
      "packet": [
@@ -30450,6 +30522,371 @@
          "ports",
          "51000 → 5004"
         ]
+       ]
+      }
+     ]
+    },
+    {
+     "facts": [
+      [
+       "Join to",
+       "10.0.0.30 (DC-1) out of Te1/0/4"
+      ],
+      [
+       "(*, 239.1.1.1) OIL",
+       "Te1/0/1, Forward/Sparse; Te1/0/2, Forward/Sparse"
+      ]
+     ],
+     "id": "rp-join",
+     "at": "core2",
+     "label": "RP join",
+     "title": "RP Core-2 joins (10.2.10.20, 239.1.1.1) toward the source: 10.0.0.30",
+     "detail": "The Register told the RP that 10.2.10.20 sends to 239.1.1.1 and the (*,G) OIL is not empty, so Core-2 joins (10.2.10.20, 239.1.1.1) toward the source at once: RPF O 10.2.10.0/24 [110/16] → Te1/0/4, a PIM Join/Prune out of Te1/0/4 to 224.0.0.13, upstream neighbour 10.0.0.30 (DC-1). Until the native packets arrive it keeps decapsulating Registers.",
+     "check": {
+      "approx": true,
+      "on": "Core-2",
+      "cmd": "show ip rpf 10.2.10.20",
+      "why": "RPF information for ? (10.2.10.20): RPF interface: Te1/0/4, RPF neighbor: ? (10.0.0.30), RPF route/mask: 10.2.10.0/24, RPF type: unicast (ospf 1)."
+     },
+     "from": "rp-decap",
+     "leg": 3,
+     "packet": [
+      {
+       "id": "eth",
+       "name": "Ethernet",
+       "group": "Control packet",
+       "fields": [
+        [
+         "src",
+         "00ab.0004.0001"
+        ],
+        [
+         "dst",
+         "0100.5e00.000d"
+        ],
+        [
+         "type",
+         "0x0800 IPv4"
+        ]
+       ]
+      },
+      {
+       "id": "ip",
+       "name": "IP",
+       "group": "Control packet",
+       "fields": [
+        [
+         "src",
+         "10.0.0.29"
+        ],
+        [
+         "dst",
+         "224.0.0.13"
+        ],
+        [
+         "TTL",
+         "1"
+        ],
+        [
+         "protocol",
+         "103 PIM"
+        ]
+       ]
+      },
+      {
+       "id": "pim",
+       "name": "PIM Join/Prune",
+       "group": "Control packet",
+       "fields": [
+        [
+         "upstream neighbor",
+         "10.0.0.30"
+        ],
+        [
+         "group",
+         "239.1.1.1"
+        ],
+        [
+         "joins",
+         "(10.2.10.20, 239.1.1.1) · S-bit"
+        ],
+        [
+         "holdtime",
+         "210 s"
+        ]
+       ],
+       "read": [
+        "upstream neighbor"
+       ]
+      }
+     ]
+    },
+    {
+     "facts": [
+      [
+       "Join from",
+       "10.0.0.29 (Core-2) on Te1/1/2"
+      ],
+      [
+       "Entry",
+       "(10.2.10.20, 239.1.1.1), flags: FT; Incoming interface: Vlan100, RPF nbr 0.0.0.0; Outgoing interface list: Te1/1/2, Forward/Sparse"
+      ]
+     ],
+     "id": "rp-join-2",
+     "at": "dc1",
+     "label": "Join",
+     "title": "DC-1 adds Te1/1/2: the RP is on the source tree",
+     "detail": "The RP's join arrives on Te1/1/2: DC-1 adds it to (10.2.10.20, 239.1.1.1)'s OIL. The native packets now flow to the RP, alongside the Registers.",
+     "check": {
+      "approx": true,
+      "on": "DC-1",
+      "cmd": "show ip mroute 239.1.1.1 10.2.10.20",
+      "why": "(10.2.10.20, 239.1.1.1), flags: FT; Incoming interface: Vlan100, RPF nbr 0.0.0.0; Outgoing interface list: Te1/1/2, Forward/Sparse."
+     },
+     "hop": true,
+     "leg": 3,
+     "packet": [
+      {
+       "id": "eth",
+       "name": "Ethernet",
+       "group": "Control packet",
+       "fields": [
+        [
+         "src",
+         "00ab.0004.0001"
+        ],
+        [
+         "dst",
+         "0100.5e00.000d"
+        ],
+        [
+         "type",
+         "0x0800 IPv4"
+        ]
+       ]
+      },
+      {
+       "id": "ip",
+       "name": "IP",
+       "group": "Control packet",
+       "fields": [
+        [
+         "src",
+         "10.0.0.29"
+        ],
+        [
+         "dst",
+         "224.0.0.13"
+        ],
+        [
+         "TTL",
+         "1"
+        ],
+        [
+         "protocol",
+         "103 PIM"
+        ]
+       ]
+      },
+      {
+       "id": "pim",
+       "name": "PIM Join/Prune",
+       "group": "Control packet",
+       "fields": [
+        [
+         "upstream neighbor",
+         "10.0.0.30"
+        ],
+        [
+         "group",
+         "239.1.1.1"
+        ],
+        [
+         "joins",
+         "(10.2.10.20, 239.1.1.1) · S-bit"
+        ],
+        [
+         "holdtime",
+         "210 s"
+        ]
+       ],
+       "read": [
+        "upstream neighbor"
+       ]
+      }
+     ]
+    },
+    {
+     "facts": [
+      [
+       "Arrived on",
+       "Te1/0/4"
+      ],
+      [
+       "RPF (source 10.2.10.20)",
+       "Te1/0/4 · neighbour 10.0.0.30 (DC-1) · O 10.2.10.0/24 [110/16]"
+      ],
+      [
+       "Entry",
+       "(10.2.10.20, 239.1.1.1), flags: T; Incoming interface: Te1/0/4, RPF nbr 10.0.0.30; Outgoing interface list: Te1/0/1, Forward/Sparse; Te1/0/2, Forward/Sparse"
+      ]
+     ],
+     "id": "rpf-4",
+     "at": "core2",
+     "label": "RPF",
+     "title": "Native (10.2.10.20, 239.1.1.1) reaches the RP on Te1/0/4",
+     "detail": "The first packets that follow the RP's join arrive natively on Te1/0/4, the RP's RPF interface for 10.2.10.20 (O 10.2.10.0/24 [110/16]): the RPF check passes and (10.2.10.20, 239.1.1.1) on Core-2 forwards them out of the OIL it inherits from (*, 239.1.1.1): Te1/0/1 and Te1/0/2. The same packets still arrive inside Registers too, so the RP now stops them.",
+     "check": {
+      "approx": true,
+      "on": "Core-2",
+      "cmd": "show ip mroute 239.1.1.1 10.2.10.20",
+      "why": "(10.2.10.20, 239.1.1.1), flags: T; Incoming interface: Te1/0/4, RPF nbr 10.0.0.30; Outgoing interface list: Te1/0/1, Forward/Sparse; Te1/0/2, Forward/Sparse."
+     },
+     "hop": true,
+     "leg": 1,
+     "packet": [
+      {
+       "id": "eth",
+       "name": "Ethernet",
+       "group": "Ethernet · source MAC rewritten per routed hop",
+       "fields": [
+        [
+         "src",
+         "00ab.0005.0001"
+        ],
+        [
+         "dst",
+         "0100.5e01.0101"
+        ],
+        [
+         "type",
+         "0x0800 IPv4"
+        ]
+       ]
+      },
+      {
+       "id": "ip",
+       "name": "IP",
+       "group": "Original packet",
+       "fields": [
+        [
+         "src",
+         "10.2.10.20"
+        ],
+        [
+         "dst",
+         "239.1.1.1"
+        ],
+        [
+         "TTL",
+         "31"
+        ]
+       ],
+       "read": [
+        "src"
+       ]
+      },
+      {
+       "id": "l4",
+       "name": "UDP",
+       "group": "Original packet",
+       "fields": [
+        [
+         "ports",
+         "51000 → 5004"
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "facts": [
+      [
+       "Register-Stop",
+       "10.255.0.4 → 10.0.0.30"
+      ],
+      [
+       "Entry",
+       "(10.2.10.20, 239.1.1.1), flags: FT; Incoming interface: Vlan100, RPF nbr 0.0.0.0; Outgoing interface list: Te1/1/2, Forward/Sparse"
+      ]
+     ],
+     "id": "register-stop",
+     "at": "dc1",
+     "label": "Reg-Stop",
+     "title": "RP Core-2 sends Register-Stop to DC-1",
+     "detail": "Native packets arrive on the source tree, so the Registers are no longer needed: Core-2 sends a Register-Stop, unicast from 10.255.0.4 to the register source 10.0.0.30, and DC-1 stops encapsulating (it keeps sending Null-Registers now and then to probe). DC-1's OIL is now Te1/1/2 (toward the RP).",
+     "result": "Register-Stop: DC-1 stops registering",
+     "check": {
+      "approx": true,
+      "on": "DC-1",
+      "cmd": "show ip mroute 239.1.1.1 10.2.10.20",
+      "why": "(10.2.10.20, 239.1.1.1), flags: FT; Incoming interface: Vlan100, RPF nbr 0.0.0.0; Outgoing interface list: Te1/1/2, Forward/Sparse: no Tunnel0 (register) in the OIL any more."
+     },
+     "hop": true,
+     "leg": 3,
+     "packet": [
+      {
+       "id": "eth",
+       "name": "Ethernet",
+       "group": "Control packet",
+       "fields": [
+        [
+         "src",
+         "00ab.0004.0001"
+        ],
+        [
+         "dst",
+         "00ab.0005.0001"
+        ],
+        [
+         "type",
+         "0x0800 IPv4"
+        ]
+       ]
+      },
+      {
+       "id": "ip",
+       "name": "IP",
+       "group": "Control packet",
+       "fields": [
+        [
+         "src",
+         "10.255.0.4"
+        ],
+        [
+         "dst",
+         "10.0.0.30"
+        ],
+        [
+         "TTL",
+         "255"
+        ],
+        [
+         "protocol",
+         "103 PIM"
+        ]
+       ]
+      },
+      {
+       "id": "pim",
+       "name": "PIM Register-Stop",
+       "group": "Control packet",
+       "fields": [
+        [
+         "type",
+         "Register-Stop"
+        ],
+        [
+         "group",
+         "239.1.1.1"
+        ],
+        [
+         "source",
+         "10.2.10.20"
+        ]
+       ],
+       "read": [
+        "type"
        ]
       }
      ]
@@ -30561,7 +30998,7 @@
       ],
       [
        "Entry",
-       "(10.2.10.20, 239.1.1.1), flags: T; Incoming interface: Te1/0/4, RPF nbr 10.0.0.26; Outgoing interface list: Te1/0/1, Forward/Sparse; Te1/0/2, Forward/Sparse"
+       "(10.2.10.20, 239.1.1.1), flags: T; Incoming interface: Te1/0/4, RPF nbr 10.0.0.26; Outgoing interface list: Te1/0/1, Forward/Sparse"
       ]
      ],
      "id": "spt-join-2",
@@ -30573,7 +31010,7 @@
       "approx": true,
       "on": "Core-1",
       "cmd": "show ip mroute 239.1.1.1 10.2.10.20",
-      "why": "(10.2.10.20, 239.1.1.1), flags: T; Incoming interface: Te1/0/4, RPF nbr 10.0.0.26; Outgoing interface list: Te1/0/1, Forward/Sparse; Te1/0/2, Forward/Sparse."
+      "why": "(10.2.10.20, 239.1.1.1), flags: T; Incoming interface: Te1/0/4, RPF nbr 10.0.0.26; Outgoing interface list: Te1/0/1, Forward/Sparse."
      },
      "hop": true,
      "leg": 3,
@@ -30656,19 +31093,19 @@
       ],
       [
        "Entry",
-       "(10.2.10.20, 239.1.1.1), flags: FT; Incoming interface: Vlan100, RPF nbr 0.0.0.0; Outgoing interface list: Te1/1/1, Forward/Sparse"
+       "(10.2.10.20, 239.1.1.1), flags: FT; Incoming interface: Vlan100, RPF nbr 0.0.0.0; Outgoing interface list: Te1/1/1, Forward/Sparse; Te1/1/2, Forward/Sparse"
       ]
      ],
      "id": "spt-join-3",
      "at": "dc1",
      "label": "SPT join",
      "title": "DC-1 adds the interface: it is the source's router",
-     "detail": "The join arrives on Te1/1/1: DC-1 adds Te1/1/1 to (10.2.10.20, 239.1.1.1)'s OIL. 10.2.10.20 is directly connected here, so the join stops: the source tree is complete.",
+     "detail": "The join arrives on Te1/1/1: DC-1 adds Te1/1/1 to (10.2.10.20, 239.1.1.1)'s OIL. 10.2.10.20 is directly connected here, so the join stops: the source tree reaches Dist-1.",
      "check": {
       "approx": true,
       "on": "DC-1",
       "cmd": "show ip mroute 239.1.1.1 10.2.10.20",
-      "why": "(10.2.10.20, 239.1.1.1), flags: FT; Incoming interface: Vlan100, RPF nbr 0.0.0.0; Outgoing interface list: Te1/1/1, Forward/Sparse."
+      "why": "(10.2.10.20, 239.1.1.1), flags: FT; Incoming interface: Vlan100, RPF nbr 0.0.0.0; Outgoing interface list: Te1/1/1, Forward/Sparse; Te1/1/2, Forward/Sparse."
      },
      "hop": true,
      "leg": 3,
@@ -30853,7 +31290,7 @@
      "at": "core1",
      "label": "SPT join",
      "title": "Core-1 already joined: adds the interface",
-     "detail": "The join arrives on Te1/0/2: Core-1 adds Te1/0/2 to (10.2.10.20, 239.1.1.1)'s OIL. It already has the entry and joined upstream for another router, so no new join leaves.",
+     "detail": "The join arrives on Te1/0/2: Core-1 adds Te1/0/2 to (10.2.10.20, 239.1.1.1)'s OIL. It is already on the source tree, so no new join leaves.",
      "check": {
       "approx": true,
       "on": "Core-1",
@@ -30942,6 +31379,10 @@
       [
        "Pruned",
        "(10.2.10.20, 239.1.1.1, rpt) on Te1/0/1"
+      ],
+      [
+       "Entry now",
+       "(10.2.10.20, 239.1.1.1), flags: T; Incoming interface: Te1/0/4, RPF nbr 10.0.0.30; Outgoing interface list: Te1/0/2, Forward/Sparse"
       ]
      ],
      "id": "rpt-prune",
@@ -30953,7 +31394,7 @@
       "approx": true,
       "on": "Core-2",
       "cmd": "show ip mroute 239.1.1.1 10.2.10.20",
-      "why": "(10.2.10.20, 239.1.1.1), flags: P; Incoming interface: Te1/0/4, RPF nbr 10.0.0.30; Outgoing interface list: Null: the (S,G,rpt) prunes removed Te1/0/1."
+      "why": "(10.2.10.20, 239.1.1.1), flags: T; Incoming interface: Te1/0/4, RPF nbr 10.0.0.30; Outgoing interface list: Te1/0/2, Forward/Sparse."
      },
      "from": "spt-join",
      "leg": 3,
@@ -31037,18 +31478,22 @@
       [
        "Pruned",
        "(10.2.10.20, 239.1.1.1, rpt) on Te1/0/2"
+      ],
+      [
+       "Entry now",
+       "(10.2.10.20, 239.1.1.1), flags: PT; Incoming interface: Te1/0/4, RPF nbr 10.0.0.30; Outgoing interface list: Null"
       ]
      ],
      "id": "rpt-prune-2",
      "at": "core2",
      "label": "RPT prune",
      "title": "Dist-2 prunes (10.2.10.20, 239.1.1.1, rpt) off the shared tree",
-     "detail": "Once (10.2.10.20, 239.1.1.1) packets arrive on the source tree (the T flag is set), Dist-2 still gets a copy down the shared tree. Its RPF neighbour for the source (10.0.0.10) differs from the one for the RP (10.0.0.14), so it sends an (S,G,rpt) prune toward the RP, out of Te1/1/2: Core-2 stops sending this source's packets out of Te1/0/2 but keeps (*, 239.1.1.1) for every other source. Only now, with the source tree delivering, is the shared tree pruned.",
+     "detail": "Once (10.2.10.20, 239.1.1.1) packets arrive on the source tree (the T flag is set), Dist-2 still gets a copy down the shared tree. Its RPF neighbour for the source (10.0.0.10) differs from the one for the RP (10.0.0.14), so it sends an (S,G,rpt) prune toward the RP, out of Te1/1/2: Core-2 stops sending this source's packets out of Te1/0/2 but keeps (*, 239.1.1.1) for every other source. Only now, with the source tree delivering, is the shared tree pruned. Core-2's (10.2.10.20, 239.1.1.1) OIL is now Null (flags PT).",
      "check": {
       "approx": true,
       "on": "Core-2",
       "cmd": "show ip mroute 239.1.1.1 10.2.10.20",
-      "why": "(10.2.10.20, 239.1.1.1), flags: P; Incoming interface: Te1/0/4, RPF nbr 10.0.0.30; Outgoing interface list: Null: the (S,G,rpt) prunes removed Te1/0/2."
+      "why": "(10.2.10.20, 239.1.1.1), flags: PT; Incoming interface: Te1/0/4, RPF nbr 10.0.0.30; Outgoing interface list: Null."
      },
      "from": "spt-join-4",
      "leg": 3,
@@ -31126,29 +31571,25 @@
     {
      "facts": [
       [
-       "Register-Stop",
-       "10.255.0.4 → 10.0.0.30"
+       "Prune",
+       "10.0.0.29 (Core-2) → 10.0.0.30 on Te1/1/2"
       ],
       [
-       "DC entry now",
+       "Entry",
        "(10.2.10.20, 239.1.1.1), flags: FT; Incoming interface: Vlan100, RPF nbr 0.0.0.0; Outgoing interface list: Te1/1/1, Forward/Sparse"
-      ],
-      [
-       "RP entry now",
-       "(10.2.10.20, 239.1.1.1), flags: P; Incoming interface: Te1/0/4, RPF nbr 10.0.0.30; Outgoing interface list: Null"
       ]
      ],
-     "id": "register-stop",
+     "id": "sg-prune",
      "at": "dc1",
-     "label": "Reg-Stop",
-     "title": "RP Core-2 sends Register-Stop to DC-1",
-     "detail": "When the first Register arrived, Core-2 joined (10.2.10.20, 239.1.1.1) toward the source; when the native packets arrive it sends a Register-Stop, unicast from 10.255.0.4 to the register source 10.0.0.30, and DC-1 stops encapsulating. With every last-hop router pruned off the shared tree its (S,G) OIL is now Null (flag P), so Core-2 also prunes (10.2.10.20, 239.1.1.1) toward DC-1: DC-1's OIL keeps only Te1/1/1.",
-     "result": "Source tree in place: DC-1 stops registering",
+     "label": "(S,G) prune",
+     "title": "RP Core-2 prunes (10.2.10.20, 239.1.1.1) toward DC-1",
+     "detail": "Every last-hop router left the shared tree for this source, so Core-2's (10.2.10.20, 239.1.1.1) OIL is Null (flags PT): it sends an (S,G) prune out of its RPF interface Te1/0/4 to 10.0.0.30. DC-1 removes Te1/1/2 from the OIL: the source tree now runs DC-1 → Te1/1/1 only, and the RP keeps (*, 239.1.1.1) for the next source.",
+     "result": "Source tree in place: DC-1 → Te1/1/1",
      "check": {
       "approx": true,
       "on": "DC-1",
       "cmd": "show ip mroute 239.1.1.1 10.2.10.20",
-      "why": "(10.2.10.20, 239.1.1.1), flags: FT; Incoming interface: Vlan100, RPF nbr 0.0.0.0; Outgoing interface list: Te1/1/1, Forward/Sparse: no Tunnel0 (register) in the OIL any more."
+      "why": "(10.2.10.20, 239.1.1.1), flags: FT; Incoming interface: Vlan100, RPF nbr 0.0.0.0; Outgoing interface list: Te1/1/1, Forward/Sparse."
      },
      "hop": true,
      "leg": 3,
@@ -31164,7 +31605,7 @@
         ],
         [
          "dst",
-         "00ab.0005.0001"
+         "0100.5e00.000d"
         ],
         [
          "type",
@@ -31179,15 +31620,15 @@
        "fields": [
         [
          "src",
-         "10.255.0.4"
+         "10.0.0.29"
         ],
         [
          "dst",
-         "10.0.0.30"
+         "224.0.0.13"
         ],
         [
          "TTL",
-         "255"
+         "1"
         ],
         [
          "protocol",
@@ -31197,24 +31638,28 @@
       },
       {
        "id": "pim",
-       "name": "PIM Register-Stop",
+       "name": "PIM Join/Prune",
        "group": "Control packet",
        "fields": [
         [
-         "type",
-         "Register-Stop"
+         "upstream neighbor",
+         "10.0.0.30"
         ],
         [
          "group",
          "239.1.1.1"
         ],
         [
-         "source",
-         "10.2.10.20"
+         "prunes",
+         "(10.2.10.20, 239.1.1.1)"
+        ],
+        [
+         "holdtime",
+         "210 s"
         ]
        ],
        "read": [
-        "type"
+        "prunes"
        ]
       }
      ]
@@ -31705,7 +32150,7 @@
       "approx": true,
       "on": "DC-1",
       "cmd": "show ip pim rp mapping 239.1.1.1",
-      "why": "Group(s): 239.1.0.0/16, Static, RP: 10.255.0.4 (?), ACL MCAST-ASM."
+      "why": "Acl: MCAST-ASM, Static; RP: 10.255.0.4 (?) (the ACL permits 239.1.0.0/16)."
      },
      "packet": [
       {
@@ -32025,7 +32470,7 @@
       ],
       [
        "Entry",
-       "(*, 239.1.1.1), RP 10.255.0.4, flags: SJC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.6; Outgoing interface list: Vlan10, Forward/Sparse"
+       "(*, 239.1.1.1), RP 10.255.0.4, flags: SC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.6; Outgoing interface list: Vlan10, Forward/Sparse"
       ]
      ],
      "id": "rpf-3",
@@ -32099,11 +32544,23 @@
      "facts": [
       [
        "Entry",
-       "(*, 239.1.1.1), RP 10.255.0.4, flags: SJC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.6; Outgoing interface list: Vlan10, Forward/Sparse"
+       "(*, 239.1.1.1), RP 10.255.0.4, flags: SC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.6; Outgoing interface list: Vlan10, Forward/Sparse"
       ],
       [
        "OIL Vlan10",
        "→ 10.1.10.0/24 (PC-A and PC-C)"
+      ],
+      [
+       "DR",
+       "Dist-1 10.1.10.2 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.10.2 (lowest address)"
+      ],
+      [
+       "Not DR on Vlan10",
+       "Dist-2: hears the reports, holds the IGMP group, no OIL for Vlan10, no join"
       ],
       [
        "TTL",
@@ -32119,7 +32576,7 @@
       "approx": true,
       "on": "Dist-1",
       "cmd": "show ip mroute 239.1.1.1",
-      "why": "(*, 239.1.1.1), RP 10.255.0.4, flags: SJC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.6; Outgoing interface list: Vlan10, Forward/Sparse."
+      "why": "(*, 239.1.1.1), RP 10.255.0.4, flags: SC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.6; Outgoing interface list: Vlan10, Forward/Sparse."
      },
      "packet": [
       {
@@ -32274,6 +32731,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-1",
+       "Vlan10 · 239.1.1.1 · EXCLUDE · last reporter 10.1.10.10"
       ]
      ],
      "id": "deliver",
@@ -32284,8 +32745,8 @@
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan10, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.10.10."
+      "cmd": "show ip igmp interface Vlan10",
+      "why": "Vlan10 is up, line protocol is up; Internet address is 10.1.10.2/24; IGMP is enabled on interface; Current IGMP host version is 2; IGMP querying router is 10.1.10.2 (this system); Multicast designated router (DR) is 10.1.10.2 (this system)."
      },
      "packet": [
       {
@@ -32352,6 +32813,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-1",
+       "Vlan10 · 239.1.1.1 · EXCLUDE · last reporter 10.1.10.13"
       ]
      ],
      "id": "deliver-2",
@@ -32365,8 +32830,8 @@
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan10, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.10.13."
+      "cmd": "show ip igmp interface Vlan10",
+      "why": "Vlan10 is up, line protocol is up; Internet address is 10.1.10.2/24; IGMP is enabled on interface; Current IGMP host version is 2; IGMP querying router is 10.1.10.2 (this system); Multicast designated router (DR) is 10.1.10.2 (this system)."
      },
      "packet": [
       {
@@ -32432,7 +32897,7 @@
       ],
       [
        "Entry",
-       "(*, 239.1.1.1), RP 10.255.0.4, flags: SJC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.14; Outgoing interface list: Vlan20, Forward/Sparse"
+       "(*, 239.1.1.1), RP 10.255.0.4, flags: SC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.14; Outgoing interface list: Vlan20, Forward/Sparse"
       ]
      ],
      "id": "rpf-4",
@@ -32506,11 +32971,23 @@
      "facts": [
       [
        "Entry",
-       "(*, 239.1.1.1), RP 10.255.0.4, flags: SJC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.14; Outgoing interface list: Vlan20, Forward/Sparse"
+       "(*, 239.1.1.1), RP 10.255.0.4, flags: SC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.14; Outgoing interface list: Vlan20, Forward/Sparse"
       ],
       [
        "OIL Vlan20",
        "→ 10.1.20.0/24 (PC-B)"
+      ],
+      [
+       "DR",
+       "Dist-2 10.1.20.3 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.20.2 (lowest address); querier ≠ DR is normal"
+      ],
+      [
+       "Not DR on Vlan20",
+       "Dist-1: hears the reports, holds the IGMP group, no OIL for Vlan20, no join"
       ],
       [
        "TTL",
@@ -32526,7 +33003,7 @@
       "approx": true,
       "on": "Dist-2",
       "cmd": "show ip mroute 239.1.1.1",
-      "why": "(*, 239.1.1.1), RP 10.255.0.4, flags: SJC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.14; Outgoing interface list: Vlan20, Forward/Sparse."
+      "why": "(*, 239.1.1.1), RP 10.255.0.4, flags: SC; Incoming interface: Te1/1/2, RPF nbr 10.0.0.14; Outgoing interface list: Vlan20, Forward/Sparse."
      },
      "packet": [
       {
@@ -32678,6 +33155,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-2",
+       "Vlan20 · 239.1.1.1 · EXCLUDE · last reporter 10.1.20.10"
       ]
      ],
      "id": "deliver-3",
@@ -32690,8 +33171,8 @@
      "check": {
       "approx": true,
       "on": "Dist-2",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan20, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.20.10."
+      "cmd": "show ip igmp interface Vlan20",
+      "why": "Vlan20 is up, line protocol is up; Internet address is 10.1.20.3/24; IGMP is enabled on interface; Current IGMP host version is 3; IGMP querying router is 10.1.20.2; Multicast designated router (DR) is 10.1.20.3 (this system)."
      },
      "packet": [
       {
@@ -33169,7 +33650,7 @@
       "approx": true,
       "on": "DC-1",
       "cmd": "show ip pim rp mapping 239.1.1.2",
-      "why": "Group(s): 239.1.0.0/16, Static, RP: 10.255.0.4 (?), ACL MCAST-ASM."
+      "why": "Acl: MCAST-ASM, Static; RP: 10.255.0.4 (?) (the ACL permits 239.1.0.0/16)."
      },
      "packet": [
       {
@@ -33728,7 +34209,7 @@
       "approx": true,
       "on": "DC-1",
       "cmd": "show ip pim rp mapping 239.1.1.3",
-      "why": "Group(s): 239.1.0.0/16, Static, RP: 10.255.0.4 (?), ACL MCAST-ASM."
+      "why": "Acl: MCAST-ASM, Static; RP: 10.255.0.4 (?) (the ACL permits 239.1.0.0/16)."
      },
      "packet": [
       {
@@ -34129,6 +34610,18 @@
        "→ 10.1.10.0/24 (PC-A)"
       ],
       [
+       "DR",
+       "Dist-1 10.1.10.2 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.10.2 (lowest address)"
+      ],
+      [
+       "Not DR on Vlan10",
+       "Dist-2: hears the reports, holds the IGMP group, no OIL for Vlan10, no join"
+      ],
+      [
        "TTL",
        "6 → 5"
       ]
@@ -34294,6 +34787,10 @@
       [
        "TTL on arrival",
        "5"
+      ],
+      [
+       "IGMP group on Dist-1",
+       "Vlan10 · 239.1.1.3 · EXCLUDE · last reporter 10.1.10.10"
       ]
      ],
      "id": "deliver",
@@ -34304,8 +34801,8 @@
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip igmp groups 239.1.1.3 detail",
-      "why": "Interface: Vlan10, Group: 239.1.1.3, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.10.10."
+      "cmd": "show ip igmp interface Vlan10",
+      "why": "Vlan10 is up, line protocol is up; Internet address is 10.1.10.2/24; IGMP is enabled on interface; Current IGMP host version is 2; IGMP querying router is 10.1.10.2 (this system); Multicast designated router (DR) is 10.1.10.2 (this system)."
      },
      "packet": [
       {
@@ -34449,7 +34946,19 @@
       ],
       [
        "OIL Vlan20",
-       "→ 10.1.20.0/24 (PC-B) · not forwarded: TTL 5 below threshold 16"
+       "→ 10.1.20.0/24 (PC-B) · not forwarded: TTL 5 not above threshold 16"
+      ],
+      [
+       "DR",
+       "Dist-2 10.1.20.3 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.20.2 (lowest address); querier ≠ DR is normal"
+      ],
+      [
+       "Not DR on Vlan20",
+       "Dist-1: hears the reports, holds the IGMP group, no OIL for Vlan20, no join"
       ],
       [
        "TTL",
@@ -34459,19 +34968,19 @@
      "id": "replicate-4",
      "at": "dist2",
      "label": "Replicate",
-     "title": "Not forwarded out Vlan20: TTL 5 below 16",
-     "detail": "The (10.2.10.22, 239.1.1.3) entry lists 1 outgoing interface: Vlan20 → 10.1.20.0/24 (IGMP: PC-B). The router makes one copy per OIL interface, not one per receiver, and never sends one back out of the incoming interface Te1/1/1. A copy would leave with TTL 6 → 5, the group MAC 0100.5e01.0103 as destination and Dist-2's MAC as source. Vlan20 has ip multicast ttl-threshold 16: the packet would leave with TTL 5, below the threshold, so it is not forwarded there (the threshold applies on the outgoing interface only).",
+     "title": "Not forwarded out Vlan20: TTL 5 not above 16",
+     "detail": "The (10.2.10.22, 239.1.1.3) entry lists 1 outgoing interface: Vlan20 → 10.1.20.0/24 (IGMP: PC-B). The router makes one copy per OIL interface, not one per receiver, and never sends one back out of the incoming interface Te1/1/1. A copy would leave with TTL 6 → 5, the group MAC 0100.5e01.0103 as destination and Dist-2's MAC as source. Vlan20 has ip multicast ttl-threshold 16: the packet would leave with TTL 5, not above the threshold, so it is not forwarded there (only packets with a TTL greater than the threshold are) (the threshold applies on the outgoing interface only).",
      "drop": true,
-     "result": "Not forwarded on Vlan20: TTL 5 below threshold 16",
+     "result": "Not forwarded on Vlan20: TTL 5 not above threshold 16",
      "badge": {
-      "text": "TTL 5 < threshold 16",
+      "text": "TTL 5 ≤ threshold 16",
       "tone": "deny"
      },
      "check": {
       "approx": true,
       "on": "Dist-2",
       "cmd": "show ip multicast interface Vlan20",
-      "why": "Vlan20 is up, line protocol is up; Internet address is 10.1.20.1; Multicast routing: enabled; Multicast TTL threshold: 16."
+      "why": "Vlan20 is up, line protocol is up; Internet address is 10.1.20.3/24; Multicast routing: enabled; Multicast TTL threshold: 16."
      },
      "packet": [
       {
@@ -34594,7 +35103,7 @@
      "name": "PC-B",
      "outcome": "unreachable",
      "at": "dist2",
-     "why": "TTL 5 below threshold 16 on Vlan20"
+     "why": "TTL 5 not above threshold 16 on Vlan20"
     }
    ],
    "mode": "asm",
@@ -34639,7 +35148,7 @@
    ],
    [
     "Receivers",
-    "PC-A ✓ · PC-B ✗ TTL 5 below threshold 16 on Vlan20"
+    "PC-A ✓ · PC-B ✗ TTL 5 not above threshold 16 on Vlan20"
    ],
    [
     "Fault",
@@ -35016,7 +35525,23 @@
      "facts": [
       [
        "Interface",
-       "Vlan20 · 10.1.20.1"
+       "Vlan20 · 10.1.20.3"
+      ],
+      [
+       "PIM on Vlan20",
+       "Dist-1 10.1.20.2 (DR priority 1) and Dist-2 10.1.20.3 (DR priority 200)"
+      ],
+      [
+       "DR",
+       "Dist-2 10.1.20.3 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.20.2 (lowest address); querier ≠ DR is normal"
+      ],
+      [
+       "Not DR on Vlan20",
+       "Dist-1: hears the reports, holds the IGMP group, no OIL for Vlan20, no join"
       ],
       [
        "Entry",
@@ -35031,12 +35556,12 @@
      "at": "dist2",
      "label": "IGMP",
      "title": "Dist-2 creates (*, 239.1.1.1) for Vlan20",
-     "detail": "Dist-2 is the only PIM router on Vlan20 (the IGMP querier and the DR), so the report is its business: it records 239.1.1.1 on Vlan20 and creates (*, 239.1.1.1), RP 10.255.0.4, flags: SJC with Vlan20 in the OIL. The RP for 239.1.1.1 is 10.255.0.4: the (*,G) join goes toward it.",
+     "detail": "PIM runs on every SVI in VLAN 20: Dist-1 10.1.20.2 (DR priority 1) and Dist-2 10.1.20.3 (DR priority 200). Both hear the report. Dist-1 (10.1.20.2, the lowest address) is the IGMP querier, Dist-2 the DR (ip pim dr-priority 200, set so the router that routes 10.1.20.0/24 is the DR); querier ≠ DR is normal. Only the DR acts for the VLAN: Dist-2 records 239.1.1.1 on Vlan20 and creates (*, 239.1.1.1), RP 10.255.0.4, flags: SJC with Vlan20 in the OIL; Dist-1 keeps the IGMP group but adds no OIL entry and sends no join. The RP for 239.1.1.1 is 10.255.0.4: the (*,G) join goes toward it.",
      "check": {
       "approx": true,
       "on": "Dist-2",
-      "cmd": "show ip pim rp mapping 239.1.1.1",
-      "why": "Group(s): 239.1.0.0/16, Static, RP: 10.255.0.4 (?)."
+      "cmd": "show ip pim interface Vlan20",
+      "why": "Address 10.1.20.3, Interface Vlan20, Ver/Mode v2/S, Nbr Count 1, Query Intvl 30, DR Prior 200, DR 10.1.20.3 (this system)."
      },
      "hop": true,
      "leg": 1,
@@ -35788,7 +36313,23 @@
      "facts": [
       [
        "Interface",
-       "Vlan10 · 10.1.10.1"
+       "Vlan10 · 10.1.10.2"
+      ],
+      [
+       "PIM on Vlan10",
+       "Dist-1 10.1.10.2 (DR priority 200) and Dist-2 10.1.10.3 (DR priority 1)"
+      ],
+      [
+       "DR",
+       "Dist-1 10.1.10.2 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.10.2 (lowest address)"
+      ],
+      [
+       "Not DR on Vlan10",
+       "Dist-2: hears the reports, holds the IGMP group, no OIL for Vlan10, no join"
       ],
       [
        "Entry",
@@ -35803,12 +36344,12 @@
      "at": "dist1",
      "label": "IGMP",
      "title": "Dist-1 creates (*, 239.1.1.1) for Vlan10",
-     "detail": "Dist-1 is the only PIM router on Vlan10 (the IGMP querier and the DR), so the report is its business: it records 239.1.1.1 on Vlan10 and creates (*, 239.1.1.1), RP 10.255.0.4, flags: SJC with Vlan10 in the OIL. The RP for 239.1.1.1 is 10.255.0.4: the (*,G) join goes toward it.",
+     "detail": "PIM runs on every SVI in VLAN 10: Dist-1 10.1.10.2 (DR priority 200) and Dist-2 10.1.10.3 (DR priority 1). Both hear the report. Dist-1 (10.1.10.2, the lowest address) is the IGMP querier and, by ip pim dr-priority 200, the DR. Only the DR acts for the VLAN: Dist-1 records 239.1.1.1 on Vlan10 and creates (*, 239.1.1.1), RP 10.255.0.4, flags: SJC with Vlan10 in the OIL; Dist-2 keeps the IGMP group but adds no OIL entry and sends no join. The RP for 239.1.1.1 is 10.255.0.4: the (*,G) join goes toward it.",
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip pim rp mapping 239.1.1.1",
-      "why": "Group(s): 239.1.0.0/16, Static, RP: 10.255.0.4 (?)."
+      "cmd": "show ip pim interface Vlan10",
+      "why": "Address 10.1.10.2, Interface Vlan10, Ver/Mode v2/S, Nbr Count 1, Query Intvl 30, DR Prior 200, DR 10.1.10.2 (this system)."
      },
      "hop": true,
      "leg": 1,
@@ -36562,11 +37103,27 @@
      "facts": [
       [
        "Interface",
-       "Vlan20 · 10.1.20.1"
+       "Vlan20 · 10.1.20.3"
+      ],
+      [
+       "PIM on Vlan20",
+       "Dist-1 10.1.20.2 (DR priority 1) and Dist-2 10.1.20.3 (DR priority 200)"
+      ],
+      [
+       "DR",
+       "Dist-2 10.1.20.3 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.20.2 (lowest address); querier ≠ DR is normal"
+      ],
+      [
+       "Not DR on Vlan20",
+       "Dist-1: hears the reports, holds the IGMP group, no OIL for Vlan20, no join"
       ],
       [
        "Entry",
-       "(10.2.10.23, 232.1.1.1), flags: sC"
+       "(10.2.10.23, 232.1.1.1), flags: sTI"
       ],
       [
        "RP for 232.1.1.1",
@@ -36577,12 +37134,12 @@
      "at": "dist2",
      "label": "IGMP",
      "title": "Dist-2 creates (10.2.10.23, 232.1.1.1) for Vlan20",
-     "detail": "Dist-2 is the only PIM router on Vlan20 (the IGMP querier and the DR), so the report is its business: it records 232.1.1.1 on Vlan20 and creates (10.2.10.23, 232.1.1.1), flags: sC with Vlan20 in the OIL. In the SSM range there is no RP: the join goes straight toward the source 10.2.10.23.",
+     "detail": "PIM runs on every SVI in VLAN 20: Dist-1 10.1.20.2 (DR priority 1) and Dist-2 10.1.20.3 (DR priority 200). Both hear the report. Dist-1 (10.1.20.2, the lowest address) is the IGMP querier, Dist-2 the DR (ip pim dr-priority 200, set so the router that routes 10.1.20.0/24 is the DR); querier ≠ DR is normal. Only the DR acts for the VLAN: Dist-2 records 232.1.1.1 on Vlan20 and creates (10.2.10.23, 232.1.1.1), flags: sTI with Vlan20 in the OIL; Dist-1 keeps the IGMP group but adds no OIL entry and sends no join. In the SSM range there is no RP: the join goes straight toward the source 10.2.10.23.",
      "check": {
       "approx": true,
       "on": "Dist-2",
-      "cmd": "show ip igmp groups 232.1.1.1 detail",
-      "why": "Interface: Vlan20, Group: 232.1.1.1, Group mode: INCLUDE, Last reporter: 10.1.20.10, Source list: 10.2.10.23."
+      "cmd": "show ip pim interface Vlan20",
+      "why": "Address 10.1.20.3, Interface Vlan20, Ver/Mode v2/S, Nbr Count 1, Query Intvl 30, DR Prior 200, DR 10.1.20.3 (this system)."
      },
      "hop": true,
      "leg": 1,
@@ -37763,6 +38320,18 @@
        "→ 10.1.20.0/24 (PC-B)"
       ],
       [
+       "DR",
+       "Dist-2 10.1.20.3 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.20.2 (lowest address); querier ≠ DR is normal"
+      ],
+      [
+       "Not DR on Vlan20",
+       "Dist-1: hears the reports, holds the IGMP group, no OIL for Vlan20, no join"
+      ],
+      [
        "TTL",
        "30 → 29"
       ]
@@ -37928,6 +38497,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-2",
+       "Vlan20 · 232.1.1.1 · INCLUDE · last reporter 10.1.20.10"
       ]
      ],
      "id": "deliver",
@@ -37938,8 +38511,8 @@
      "check": {
       "approx": true,
       "on": "Dist-2",
-      "cmd": "show ip igmp groups 232.1.1.1 detail",
-      "why": "Interface: Vlan20, Group: 232.1.1.1, Uptime: …, Group mode: INCLUDE, Last reporter: 10.1.20.10."
+      "cmd": "show ip igmp interface Vlan20",
+      "why": "Vlan20 is up, line protocol is up; Internet address is 10.1.20.3/24; IGMP is enabled on interface; Current IGMP host version is 3; IGMP querying router is 10.1.20.2; Multicast designated router (DR) is 10.1.20.3 (this system)."
      },
      "packet": [
       {
@@ -39136,7 +39709,23 @@
      "facts": [
       [
        "Interface",
-       "Vlan20 · 10.1.20.1"
+       "Vlan20 · 10.1.20.3"
+      ],
+      [
+       "PIM on Vlan20",
+       "Dist-1 10.1.20.2 (DR priority 1) and Dist-2 10.1.20.3 (DR priority 200)"
+      ],
+      [
+       "DR",
+       "Dist-2 10.1.20.3 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.20.2 (lowest address); querier ≠ DR is normal"
+      ],
+      [
+       "Not DR on Vlan20",
+       "Dist-1: hears the reports, holds the IGMP group, no OIL for Vlan20, no join"
       ],
       [
        "Entry",
@@ -39151,12 +39740,12 @@
      "at": "dist2",
      "label": "IGMP",
      "title": "Dist-2 creates (*, 239.1.1.1) for Vlan20",
-     "detail": "Dist-2 is the only PIM router on Vlan20 (the IGMP querier and the DR), so the report is its business: it records 239.1.1.1 on Vlan20 and creates (*, 239.1.1.1), RP 10.255.0.4, flags: SJC with Vlan20 in the OIL. The RP for 239.1.1.1 is 10.255.0.4: the (*,G) join goes toward it.",
+     "detail": "PIM runs on every SVI in VLAN 20: Dist-1 10.1.20.2 (DR priority 1) and Dist-2 10.1.20.3 (DR priority 200). Both hear the report. Dist-1 (10.1.20.2, the lowest address) is the IGMP querier, Dist-2 the DR (ip pim dr-priority 200, set so the router that routes 10.1.20.0/24 is the DR); querier ≠ DR is normal. Only the DR acts for the VLAN: Dist-2 records 239.1.1.1 on Vlan20 and creates (*, 239.1.1.1), RP 10.255.0.4, flags: SJC with Vlan20 in the OIL; Dist-1 keeps the IGMP group but adds no OIL entry and sends no join. The RP for 239.1.1.1 is 10.255.0.4: the (*,G) join goes toward it.",
      "check": {
       "approx": true,
       "on": "Dist-2",
-      "cmd": "show ip pim rp mapping 239.1.1.1",
-      "why": "Group(s): 239.1.0.0/16, Static, RP: 10.255.0.4 (?)."
+      "cmd": "show ip pim interface Vlan20",
+      "why": "Address 10.1.20.3, Interface Vlan20, Ver/Mode v2/S, Nbr Count 1, Query Intvl 30, DR Prior 200, DR 10.1.20.3 (this system)."
      },
      "hop": true,
      "leg": 1,
@@ -39770,7 +40359,7 @@
       "approx": true,
       "on": "DC-1",
       "cmd": "show ip pim rp mapping 239.1.1.1",
-      "why": "Group(s): 239.1.0.0/16, Static, RP: 10.255.0.4 (?), ACL MCAST-ASM."
+      "why": "Acl: MCAST-ASM, Static; RP: 10.255.0.4 (?) (the ACL permits 239.1.0.0/16)."
      },
      "packet": [
       {
@@ -40164,6 +40753,18 @@
        "→ 10.1.10.0/24 (PC-A and PC-C)"
       ],
       [
+       "DR",
+       "Dist-1 10.1.10.2 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.10.2 (lowest address)"
+      ],
+      [
+       "Not DR on Vlan10",
+       "Dist-2: hears the reports, holds the IGMP group, no OIL for Vlan10, no join"
+      ],
+      [
        "TTL",
        "30 → 29"
       ]
@@ -40332,6 +40933,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-1",
+       "Vlan10 · 239.1.1.1 · EXCLUDE · last reporter 10.1.10.10"
       ]
      ],
      "id": "deliver",
@@ -40342,8 +40947,8 @@
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan10, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.10.10."
+      "cmd": "show ip igmp interface Vlan10",
+      "why": "Vlan10 is up, line protocol is up; Internet address is 10.1.10.2/24; IGMP is enabled on interface; Current IGMP host version is 2; IGMP querying router is 10.1.10.2 (this system); Multicast designated router (DR) is 10.1.10.2 (this system)."
      },
      "packet": [
       {
@@ -40410,6 +41015,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-1",
+       "Vlan10 · 239.1.1.1 · EXCLUDE · last reporter 10.1.10.13"
       ]
      ],
      "id": "deliver-2",
@@ -40423,8 +41032,8 @@
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan10, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.10.13."
+      "cmd": "show ip igmp interface Vlan10",
+      "why": "Vlan10 is up, line protocol is up; Internet address is 10.1.10.2/24; IGMP is enabled on interface; Current IGMP host version is 2; IGMP querying router is 10.1.10.2 (this system); Multicast designated router (DR) is 10.1.10.2 (this system)."
      },
      "packet": [
       {
@@ -40977,7 +41586,23 @@
      "facts": [
       [
        "Interface",
-       "Vlan20 · 10.1.20.1"
+       "Vlan20 · 10.1.20.3"
+      ],
+      [
+       "PIM on Vlan20",
+       "Dist-1 10.1.20.2 (DR priority 1) and Dist-2 10.1.20.3 (DR priority 200)"
+      ],
+      [
+       "DR",
+       "Dist-2 10.1.20.3 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.20.2 (lowest address); querier ≠ DR is normal"
+      ],
+      [
+       "Not DR on Vlan20",
+       "Dist-1: hears the reports, holds the IGMP group, no OIL for Vlan20, no join"
       ],
       [
        "Entry",
@@ -40992,12 +41617,12 @@
      "at": "dist2",
      "label": "IGMP",
      "title": "Dist-2 creates (*, 239.1.1.1) for Vlan20",
-     "detail": "Dist-2 is the only PIM router on Vlan20 (the IGMP querier and the DR), so the report is its business: it records 239.1.1.1 on Vlan20 and creates (*, 239.1.1.1), RP 10.255.0.4, flags: SJC with Vlan20 in the OIL. The RP for 239.1.1.1 is 10.255.0.4: the (*,G) join goes toward it.",
+     "detail": "PIM runs on every SVI in VLAN 20: Dist-1 10.1.20.2 (DR priority 1) and Dist-2 10.1.20.3 (DR priority 200). Both hear the report. Dist-1 (10.1.20.2, the lowest address) is the IGMP querier, Dist-2 the DR (ip pim dr-priority 200, set so the router that routes 10.1.20.0/24 is the DR); querier ≠ DR is normal. Only the DR acts for the VLAN: Dist-2 records 239.1.1.1 on Vlan20 and creates (*, 239.1.1.1), RP 10.255.0.4, flags: SJC with Vlan20 in the OIL; Dist-1 keeps the IGMP group but adds no OIL entry and sends no join. The RP for 239.1.1.1 is 10.255.0.4: the (*,G) join goes toward it.",
      "check": {
       "approx": true,
       "on": "Dist-2",
-      "cmd": "show ip pim rp mapping 239.1.1.1",
-      "why": "Group(s): 239.1.0.0/16, Static, RP: 10.255.0.4 (?)."
+      "cmd": "show ip pim interface Vlan20",
+      "why": "Address 10.1.20.3, Interface Vlan20, Ver/Mode v2/S, Nbr Count 1, Query Intvl 30, DR Prior 200, DR 10.1.20.3 (this system)."
      },
      "hop": true,
      "leg": 1,
@@ -42396,7 +43021,23 @@
      "facts": [
       [
        "Interface",
-       "Vlan10 · 10.1.10.1"
+       "Vlan10 · 10.1.10.2"
+      ],
+      [
+       "PIM on Vlan10",
+       "Dist-1 10.1.10.2 (DR priority 200) and Dist-2 10.1.10.3 (DR priority 1)"
+      ],
+      [
+       "DR",
+       "Dist-1 10.1.10.2 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.10.2 (lowest address)"
+      ],
+      [
+       "Not DR on Vlan10",
+       "Dist-2: hears the reports, holds the IGMP group, no OIL for Vlan10, no join"
       ],
       [
        "Entry",
@@ -42411,12 +43052,12 @@
      "at": "dist1",
      "label": "IGMP",
      "title": "Dist-1 creates (*, 239.2.2.2) for Vlan10",
-     "detail": "Dist-1 is the only PIM router on Vlan10 (the IGMP querier and the DR), so the report is its business: it records 239.2.2.2 on Vlan10 and creates (*, 239.2.2.2), RP 0.0.0.0, flags: SJC with Vlan10 in the OIL. No RP is configured for 239.2.2.2 (outside every ip pim rp-address group range): the entry holds RP 0.0.0.0.",
+     "detail": "PIM runs on every SVI in VLAN 10: Dist-1 10.1.10.2 (DR priority 200) and Dist-2 10.1.10.3 (DR priority 1). Both hear the report. Dist-1 (10.1.10.2, the lowest address) is the IGMP querier and, by ip pim dr-priority 200, the DR. Only the DR acts for the VLAN: Dist-1 records 239.2.2.2 on Vlan10 and creates (*, 239.2.2.2), RP 0.0.0.0, flags: SJC with Vlan10 in the OIL; Dist-2 keeps the IGMP group but adds no OIL entry and sends no join. No RP is configured for 239.2.2.2 (outside every ip pim rp-address group range): the entry holds RP 0.0.0.0.",
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip igmp groups 239.2.2.2 detail",
-      "why": "Interface: Vlan10, Group: 239.2.2.2, Group mode: EXCLUDE, Last reporter: 10.1.10.10."
+      "cmd": "show ip pim interface Vlan10",
+      "why": "Address 10.1.10.2, Interface Vlan10, Ver/Mode v2/S, Nbr Count 1, Query Intvl 30, DR Prior 200, DR 10.1.10.2 (this system)."
      },
      "hop": true,
      "leg": 1,
@@ -43065,7 +43706,23 @@
      "facts": [
       [
        "Interface",
-       "Vlan20 · 10.1.20.1"
+       "Vlan20 · 10.1.20.3"
+      ],
+      [
+       "PIM on Vlan20",
+       "Dist-1 10.1.20.2 (DR priority 1) and Dist-2 10.1.20.3 (DR priority 200)"
+      ],
+      [
+       "DR",
+       "Dist-2 10.1.20.3 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.20.2 (lowest address); querier ≠ DR is normal"
+      ],
+      [
+       "Not DR on Vlan20",
+       "Dist-1: hears the reports, holds the IGMP group, no OIL for Vlan20, no join"
       ],
       [
        "Entry",
@@ -43080,12 +43737,12 @@
      "at": "dist2",
      "label": "IGMP",
      "title": "Dist-2 creates (*, 239.1.1.1) for Vlan20",
-     "detail": "Dist-2 is the only PIM router on Vlan20 (the IGMP querier and the DR), so the report is its business: it records 239.1.1.1 on Vlan20 and creates (*, 239.1.1.1), RP 10.255.0.3, flags: SJC with Vlan20 in the OIL. The RP for 239.1.1.1 is 10.255.0.3 (this router's mapping; the network's RP is 10.255.0.4): the (*,G) join goes toward it.",
+     "detail": "PIM runs on every SVI in VLAN 20: Dist-1 10.1.20.2 (DR priority 1) and Dist-2 10.1.20.3 (DR priority 200). Both hear the report. Dist-1 (10.1.20.2, the lowest address) is the IGMP querier, Dist-2 the DR (ip pim dr-priority 200, set so the router that routes 10.1.20.0/24 is the DR); querier ≠ DR is normal. Only the DR acts for the VLAN: Dist-2 records 239.1.1.1 on Vlan20 and creates (*, 239.1.1.1), RP 10.255.0.3, flags: SJC with Vlan20 in the OIL; Dist-1 keeps the IGMP group but adds no OIL entry and sends no join. The RP for 239.1.1.1 is 10.255.0.3 (this router's mapping; the network's RP is 10.255.0.4): the (*,G) join goes toward it.",
      "check": {
       "approx": true,
       "on": "Dist-2",
-      "cmd": "show ip pim rp mapping 239.1.1.1",
-      "why": "Group(s): 239.1.0.0/16, Static, RP: 10.255.0.3 (?)."
+      "cmd": "show ip pim interface Vlan20",
+      "why": "Address 10.1.20.3, Interface Vlan20, Ver/Mode v2/S, Nbr Count 1, Query Intvl 30, DR Prior 200, DR 10.1.20.3 (this system)."
      },
      "hop": true,
      "leg": 1,
@@ -43832,7 +44489,7 @@
       "approx": true,
       "on": "DC-1",
       "cmd": "show ip pim rp mapping 239.1.1.1",
-      "why": "Group(s): 239.1.0.0/16, Static, RP: 10.255.0.4 (?), ACL MCAST-ASM."
+      "why": "Acl: MCAST-ASM, Static; RP: 10.255.0.4 (?) (the ACL permits 239.1.0.0/16)."
      },
      "packet": [
       {
@@ -44233,6 +44890,18 @@
        "→ 10.1.10.0/24 (PC-A and PC-C)"
       ],
       [
+       "DR",
+       "Dist-1 10.1.10.2 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.10.2 (lowest address)"
+      ],
+      [
+       "Not DR on Vlan10",
+       "Dist-2: hears the reports, holds the IGMP group, no OIL for Vlan10, no join"
+      ],
+      [
        "TTL",
        "30 → 29"
       ]
@@ -44401,6 +45070,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-1",
+       "Vlan10 · 239.1.1.1 · EXCLUDE · last reporter 10.1.10.10"
       ]
      ],
      "id": "deliver",
@@ -44411,8 +45084,8 @@
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan10, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.10.10."
+      "cmd": "show ip igmp interface Vlan10",
+      "why": "Vlan10 is up, line protocol is up; Internet address is 10.1.10.2/24; IGMP is enabled on interface; Current IGMP host version is 2; IGMP querying router is 10.1.10.2 (this system); Multicast designated router (DR) is 10.1.10.2 (this system)."
      },
      "packet": [
       {
@@ -44479,6 +45152,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-1",
+       "Vlan10 · 239.1.1.1 · EXCLUDE · last reporter 10.1.10.13"
       ]
      ],
      "id": "deliver-2",
@@ -44492,8 +45169,8 @@
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan10, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.10.13."
+      "cmd": "show ip igmp interface Vlan10",
+      "why": "Vlan10 is up, line protocol is up; Internet address is 10.1.10.2/24; IGMP is enabled on interface; Current IGMP host version is 2; IGMP querying router is 10.1.10.2 (this system); Multicast designated router (DR) is 10.1.10.2 (this system)."
      },
      "packet": [
       {
@@ -44638,6 +45315,18 @@
       [
        "OIL Vlan20",
        "→ 10.1.20.0/24 (PC-B)"
+      ],
+      [
+       "DR",
+       "Dist-2 10.1.20.3 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.20.2 (lowest address); querier ≠ DR is normal"
+      ],
+      [
+       "Not DR on Vlan20",
+       "Dist-1: hears the reports, holds the IGMP group, no OIL for Vlan20, no join"
       ],
       [
        "TTL",
@@ -44805,6 +45494,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-2",
+       "Vlan20 · 239.1.1.1 · EXCLUDE · last reporter 10.1.20.10"
       ]
      ],
      "id": "deliver-3",
@@ -44817,8 +45510,8 @@
      "check": {
       "approx": true,
       "on": "Dist-2",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan20, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.20.10."
+      "cmd": "show ip igmp interface Vlan20",
+      "why": "Vlan20 is up, line protocol is up; Internet address is 10.1.20.3/24; IGMP is enabled on interface; Current IGMP host version is 3; IGMP querying router is 10.1.20.2; Multicast designated router (DR) is 10.1.20.3 (this system)."
      },
      "packet": [
       {
@@ -45345,7 +46038,7 @@
       "approx": true,
       "on": "DC-1",
       "cmd": "show ip pim rp mapping 239.1.1.1",
-      "why": "Group(s): 239.1.0.0/16, Static, RP: 10.255.0.4 (?), ACL MCAST-ASM."
+      "why": "Acl: MCAST-ASM, Static; RP: 10.255.0.4 (?) (the ACL permits 239.1.0.0/16)."
      },
      "packet": [
       {
@@ -45746,6 +46439,18 @@
        "→ 10.1.10.0/24 (PC-A and PC-C)"
       ],
       [
+       "DR",
+       "Dist-1 10.1.10.2 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.10.2 (lowest address)"
+      ],
+      [
+       "Not DR on Vlan10",
+       "Dist-2: hears the reports, holds the IGMP group, no OIL for Vlan10, no join"
+      ],
+      [
        "TTL",
        "30 → 29"
       ]
@@ -45914,6 +46619,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-1",
+       "Vlan10 · 239.1.1.1 · EXCLUDE · last reporter 10.1.10.10"
       ]
      ],
      "id": "deliver",
@@ -45924,8 +46633,8 @@
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan10, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.10.10."
+      "cmd": "show ip igmp interface Vlan10",
+      "why": "Vlan10 is up, line protocol is up; Internet address is 10.1.10.2/24; IGMP is enabled on interface; Current IGMP host version is 2; IGMP querying router is 10.1.10.2 (this system); Multicast designated router (DR) is 10.1.10.2 (this system)."
      },
      "packet": [
       {
@@ -45992,6 +46701,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-1",
+       "Vlan10 · 239.1.1.1 · EXCLUDE · last reporter 10.1.10.13"
       ]
      ],
      "id": "deliver-2",
@@ -46005,8 +46718,8 @@
      "check": {
       "approx": true,
       "on": "Dist-1",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan10, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.10.13."
+      "cmd": "show ip igmp interface Vlan10",
+      "why": "Vlan10 is up, line protocol is up; Internet address is 10.1.10.2/24; IGMP is enabled on interface; Current IGMP host version is 2; IGMP querying router is 10.1.10.2 (this system); Multicast designated router (DR) is 10.1.10.2 (this system)."
      },
      "packet": [
       {
@@ -46151,6 +46864,18 @@
       [
        "OIL Vlan20",
        "→ 10.1.20.0/24 (PC-B)"
+      ],
+      [
+       "DR",
+       "Dist-2 10.1.20.3 (ip pim dr-priority 200)"
+      ],
+      [
+       "IGMP querier",
+       "Dist-1 10.1.20.2 (lowest address); querier ≠ DR is normal"
+      ],
+      [
+       "Not DR on Vlan20",
+       "Dist-1: hears the reports, holds the IGMP group, no OIL for Vlan20, no join"
       ],
       [
        "TTL",
@@ -46321,6 +47046,10 @@
       [
        "TTL on arrival",
        "29"
+      ],
+      [
+       "IGMP group on Dist-2",
+       "Vlan20 · 239.1.1.1 · EXCLUDE · last reporter 10.1.20.10"
       ]
      ],
      "id": "deliver-3",
@@ -46333,8 +47062,8 @@
      "check": {
       "approx": true,
       "on": "Dist-2",
-      "cmd": "show ip igmp groups 239.1.1.1 detail",
-      "why": "Interface: Vlan20, Group: 239.1.1.1, Uptime: …, Group mode: EXCLUDE, Last reporter: 10.1.20.10."
+      "cmd": "show ip igmp interface Vlan20",
+      "why": "Vlan20 is up, line protocol is up; Internet address is 10.1.20.3/24; IGMP is enabled on interface; Current IGMP host version is 3; IGMP querying router is 10.1.20.2; Multicast designated router (DR) is 10.1.20.3 (this system)."
      },
      "packet": [
       {
@@ -46837,9 +47566,10 @@
   "notes": [
    "Multicast (PIM · IGMP) walks IPv4 multicast on the Routing flavor's routers (Cisco IOS XE): ip multicast-routing, ip pim sparse-mode on every routed interface and SVI, a static RP (ip pim rp-address 10.255.0.4 MCAST-ASM, the ACL permitting 239.1.0.0/16) and ip pim ssm default (232/8). The access switches are the Switching flavor's (IGMP snooping on, the default). The default walk is the steady state, what show ip mroute holds once the receivers have joined and the source has sent for a while.",
    "RPF is checked against the unicast table the Routing flavor computes (OSPF costs, longest match): on the source for (S,G), on the RP for (*,G). A static mroute (option) is consulted first (AD 0 wins). On equal-cost paths IOS XE takes the highest PIM neighbour address. An RPF interface without PIM has no RPF neighbour, so no join leaves.",
-   "Sparse mode: the last-hop router joins (*,G) toward the RP; the DR of a new source registers it to the RP (PIM Register, unicast, the IP packet inside unchanged; the twin decrements its TTL as it is routed into the register tunnel); the RP forwards down the shared tree and joins the source. With spt-threshold 0 (the IOS XE default) the last-hop routers switch to the source tree on the first packet, then prune (S,G,rpt) off the shared tree; the RP, left with a null (S,G) OIL, prunes itself off the source tree and sends Register-Stop. Interfaces are sparse-mode only: there is no dense-mode fallback when a group has no RP.",
-   "One copy per OIL interface, never one per receiver, never out of the incoming interface; TTL − 1 per router; ip multicast ttl-threshold applies on the outgoing interface (the twin compares the TTL the packet would leave with). IGMP snooping forwards a group's frames only to the ports that reported it and the mrouter port; without it the frame is flooded in the VLAN. The group MAC is 01:00:5e plus the low 23 bits of the group.",
-   "Not modelled: Anycast RP and MSDP (next), Auto-RP and BSR, dense mode, Bidir-PIM, DR election and assert (each receiver VLAN has one router), IGMP querier election and timers, MLD/IPv6, mVPN, multicast in VXLAN/ACI/SD-Access, multicast boundaries, ip multicast multipath, MBGP, rate limits. Timers (join/prune 60 s, (S,G) expiry 210 s) are text only.",
+   "Sparse mode: the last-hop router joins (*,G) toward the RP; the DR of a new source registers it to the RP (PIM Register, unicast, the IP packet inside unchanged; the twin decrements its TTL as it is routed into the register tunnel); the RP forwards down the shared tree, joins the source, and sends Register-Stop once native packets arrive. With spt-threshold 0 (the IOS XE default) the last-hop routers switch to the source tree on the first packet, then prune (S,G,rpt) off the shared tree; the RP, left with a Null (S,G) OIL (flags PT), prunes itself off the source tree. Interfaces are sparse-mode only: there is no dense-mode fallback when a group has no RP.",
+   "Receiver VLANs: PIM runs on both distribution SVIs of each VLAN (their own addresses, never the HSRP virtual IP). ip pim dr-priority 200 makes Dist-1 the DR on Vlan10 and Dist-2 on Vlan20 (the router that routes the subnet); the IGMP querier is the lowest address, Dist-1 on both, so querier ≠ DR on Vlan20, which is normal. Only the DR adds the VLAN to an OIL and joins; the other router keeps the IGMP group and does nothing with it. The lab's mcast.drPriority sets the priorities.",
+   "One copy per OIL interface, never one per receiver, never out of the incoming interface; TTL − 1 per router; ip multicast ttl-threshold applies on the outgoing interface: only a packet whose TTL is greater than the threshold is forwarded (the twin compares the TTL it would leave with). IGMP snooping forwards a group's frames only to the ports that reported it and the mrouter port; without it the frame is flooded in the VLAN. The group MAC is 01:00:5e plus the low 23 bits of the group.",
+   "Not modelled: Anycast RP and MSDP (next), Auto-RP and BSR, dense mode, Bidir-PIM, PIM assert, IGMP querier timers and the querier's IGMP version negotiation, MLD/IPv6, mVPN, multicast in VXLAN/ACI/SD-Access, multicast boundaries, ip multicast multipath, MBGP, rate limits. Timers (join/prune 60 s, (S,G) expiry 210 s) are text only.",
    "Commands follow IOS XE (show ip mroute, show ip mfib, show ip rpf, show ip pim neighbor, show ip pim rp mapping, show ip pim tunnel, show ip igmp groups, show ip igmp snooping groups, show ip multicast interface); their output is abbreviated and differs between releases (≈)."
   ],
   "links": [

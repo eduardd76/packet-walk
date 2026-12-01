@@ -88,7 +88,7 @@ test("tree: Video in steady state after SPT switchover", () => {
   assert.deepEqual(oil(t, "core2", "starG"), ["Te1/0/1", "Te1/0/2"]);
   assert.deepEqual(oil(t, "dist1"), ["Vlan10"]);
   assert.equal(t.routers.core1.sg.flags, "T"); assert.equal(t.routers.dc1.sg.flags, "FT"); assert.equal(t.routers.dist1.sg.flags, "JT");
-  assert.equal(t.routers.core2.sg.flags, "P"); assert.equal(t.routers.dist1.starG.flags, "SJC");
+  assert.equal(t.routers.core2.sg.flags, "PT", "the RP's (S,G) after the (S,G,rpt) prunes"); assert.equal(t.routers.dist1.starG.flags, "SJC");
   assert.equal(t.routers.core1.sg.iif, "Te1/0/4"); assert.equal(t.routers.dist2.sg.rpfNbr, "10.0.0.10");
   assert.deepEqual(t.failures, []);
 });
@@ -99,6 +99,7 @@ test("tree: spt-threshold infinity keeps the data on the shared tree through the
   assert.deepEqual(oil(t, "core2"), ["Te1/0/1", "Te1/0/2"]);
   assert.equal(t.routers.core1, undefined);
   assert.equal(t.routers.dist1.sg, undefined); assert.equal(t.routers.dist1.starG.iif, "Te1/1/2");
+  assert.equal(t.routers.dist1.starG.flags, "SC", "spt-threshold infinity: no J flag");
 });
 
 test("tree: SSM Feed builds (S,G) from Dist-2 only, no RP", () => {
@@ -127,4 +128,19 @@ test("joinPath: hop by hop toward the RP or the source", () => {
   const s = state();
   assert.deepEqual(s.joinPath("dist2", "239.1.1.1").map((h) => [h.router, h.neighbor ?? null, h.final ?? false]), [["dist2", "10.0.0.14", false], ["core2", null, true]]);
   assert.deepEqual(s.joinPath("dist2", "232.1.1.1", "10.2.10.23").map((h) => [h.router, h.neighbor ?? null]), [["dist2", "10.0.0.10"], ["core1", "10.0.0.26"], ["dc1", null]]);
+});
+
+test("each receiver VLAN: PIM on both SVIs, the DR by ip pim dr-priority (Dist-1 on Vlan10, Dist-2 on Vlan20), the IGMP querier is the lowest address", () => {
+  const L = C.validate(C.demo).mcast.lans;
+  const v10 = L.get(10), v20 = L.get(20);
+  assert.deepEqual(v10.pim.map((p) => [p.router, p.ip, p.priority]), [["dist1", "10.1.10.2", 200], ["dist2", "10.1.10.3", 1]]);
+  assert.deepEqual([v10.dr.router, v10.dr.ip, v10.querier.router, v10.querier.ip], ["dist1", "10.1.10.2", "dist1", "10.1.10.2"]);
+  assert.deepEqual([v20.dr.router, v20.dr.ip, v20.querier.router, v20.querier.ip], ["dist2", "10.1.20.3", "dist1", "10.1.20.2"], "querier ≠ DR is normal");
+  // Only the DR joins and forwards onto the VLAN: move Vlan20's DR to Dist-1 and Dist-2 leaves the tree.
+  const cfg = clone(); cfg.mcast.drPriority = cfg.mcast.drPriority.filter((d) => d.vlan !== 20).concat([{id: "d1-v20", router: "dist1", vlan: 20, priority: 200}]);
+  const t = state({}, cfg).tree("239.1.1.1", "10.2.10.20");
+  assert.deepEqual(t.lhrs.map((l) => l.router), ["dist1"]);
+  assert.deepEqual(oil(t, "dist1"), ["Vlan10", "Vlan20"]);
+  assert.equal(t.routers.dist2, undefined);
+  bad((m) => { m.drPriority[0].vlan = 30; m.drPriority[0].router = "core1"; }, /DR priority d1-v10: Core-1 has no SVI in VLAN 30/);
 });

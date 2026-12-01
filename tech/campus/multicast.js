@@ -9,7 +9,8 @@ const CampusMulticast = (() => {
 
   // ---- The sample: an RP on Core-2, sources in the data centre, receivers on the access switches ----
   const sample={mcast:{
-    rps:[{id:"rp-core2",address:"10.255.0.4",groups:"239.1.0.0/16",acl:"MCAST-ASM"}],
+    rps:[{id:"rp-core2",name:"RP Core-2 Loopback0",address:"10.255.0.4",groups:"239.1.0.0/16",acl:"MCAST-ASM"}],
+    drPriority:[{id:"d1-v10",router:"dist1",vlan:10,priority:200},{id:"d2-v20",router:"dist2",vlan:20,priority:200}],
     ssm:"232.0.0.0/8",
     mistakenRp:"10.255.0.3",
     groups:[
@@ -76,6 +77,25 @@ const CampusMulticast = (() => {
       check(G.has(s.group),"Source "+s.name+": unknown group "+s.group+".");
       int(s.ttl,1,255,"Source "+s.name+": TTL");
     }
+    // Each receiver VLAN: PIM on every router SVI in it (Switching's svis on a Routing router); the DR is the highest
+    // ip pim dr-priority (default 1), then the highest address; the IGMP querier is the lowest address.
+    const drp=list("drPriority",64); ids(drp,"DR priority");
+    const sviIp=(s)=>String(s.ip).split("/");
+    for (const d of drp) {
+      check(I.R.has(d.router),"DR priority "+d.id+": unknown router "+d.router+".");
+      check([...W.svis.values()].some((s)=>s.switch===d.router&&s.vlan===d.vlan),"DR priority "+d.id+": "+I.R.get(d.router).name+" has no SVI in VLAN "+d.vlan+".");
+      int(d.priority,0,4294967295,"DR priority "+d.id+": priority");
+    }
+    const lans=new Map();
+    const lanOf=(vlan,n)=>{
+      if (lans.has(vlan)) return lans.get(vlan);
+      const pim=[...W.svis.values()].filter((s)=>s.vlan===vlan&&I.R.has(s.switch)).map((s)=>({router:s.switch,ip:sviIp(s)[0],length:Number(sviIp(s)[1]),
+        priority:drp.find((d)=>d.router===s.switch&&d.vlan===vlan)?.priority??1})).sort((a,b)=>ipNumber(a.ip)-ipNumber(b.ip));
+      if (!pim.length) pim.push({router:n.router,ip:n.gw,length:Number(n.prefix.split("/")[1]),priority:1});
+      const dr=[...pim].sort((a,b)=>b.priority-a.priority||ipNumber(b.ip)-ipNumber(a.ip))[0];
+      const lan={vlan,iface:n.interface,prefix:n.prefix,pim,dr,querier:pim[0]};
+      lans.set(vlan,lan); return lan;
+    };
     const receivers=list("receivers",32).map((r)=>({...r})); ids(receivers,"receiver");
     const ports=new Map();
     for (const h of W.hosts.values()) ports.set(h.switch+"|"+h.port,h.name);
@@ -91,8 +111,9 @@ const CampusMulticast = (() => {
       ports.set(r.switch+"|"+r.port,r.name);
       const v=[...W.vlans.values()].find((x)=>x.vlan===r.vlan);
       check(v&&v.subnet&&parsePrefix(v.subnet)?.network===parsePrefix(n.prefix).network,where+": VLAN "+r.vlan+" is not the VLAN of "+n.prefix+".");
-      check([...W.trunks.values()].some((t)=>[t.a,t.b].includes(r.switch)&&[t.a,t.b].includes(n.router)&&W.allowed.get(t.id).has(r.vlan)),
-        where+": "+sw.name+" has no trunk carrying VLAN "+r.vlan+" to "+I.R.get(n.router).name+", the router of "+n.prefix+".");
+      const dr=lanOf(r.vlan,n).dr.router;
+      check([...W.trunks.values()].some((t)=>[t.a,t.b].includes(r.switch)&&[t.a,t.b].includes(dr)&&W.allowed.get(t.id).has(r.vlan)),
+        where+": "+sw.name+" has no trunk carrying VLAN "+r.vlan+" to "+I.R.get(dr).name+", the PIM DR of VLAN "+r.vlan+".");
       check(r.igmp===2||r.igmp===3,where+": igmp is 2 or 3 (the IGMP version the host reports with).");
       check(Array.isArray(r.joins),where+": joins is a list of group IDs (or {group, sources} for IGMPv3 INCLUDE).");
       r.joins=r.joins.map((j)=>typeof j==="string"?{group:j}:j);
@@ -114,7 +135,7 @@ const CampusMulticast = (() => {
       check([...I.links.values()].some((l)=>(l.a===x.router&&l.bIp===x.nextHop)||(l.b===x.router&&l.aIp===x.nextHop)),
         "Static mroute "+x.id+": "+x.nextHop+" is not a neighbour on one of "+I.R.get(x.router).name+"'s links.");
     }
-    index.mcast={rps,ssm,mistakenRp:m.mistakenRp,groups:G,sources:new Map(sources.map((s)=>[s.id,s])),receivers:new Map(receivers.map((r)=>[r.id,r])),
+    index.mcast={lans,rps,ssm,mistakenRp:m.mistakenRp,groups:G,sources:new Map(sources.map((s)=>[s.id,s])),receivers:new Map(receivers.map((r)=>[r.id,r])),
       thresholds:new Map(thresholds.map((t)=>[t.network,t.ttl])),mroutes:mroutes.map((x)=>({...x,prefix:prefix(x.prefix,"")}))};
   }
 
@@ -156,6 +177,16 @@ const CampusMulticast = (() => {
       "; Incoming interface: "+(e.iif??"Null")+", RPF nbr "+(e.rpfNbr??"0.0.0.0")+"; Outgoing interface list: "+oilText(e);
     const pimPkt=(X,ownIp,upIp,fields,group=CTL)=>[ethL(R(X).mac,ALL_PIM,group),ipL(ownIp,"224.0.0.13",1,group,[["protocol","103 PIM"]]),
       {id:"pim",name:"PIM Join/Prune",group,fields:[["upstream neighbor",upIp],["group",G],...fields,["holdtime","210 s"]]}];
+    const lanOfNet=(n)=>[...M.lans.values()].find((l)=>l.prefix===n.prefix);
+    const sviOf=(X,n)=>{const p=lanOfNet(n)?.pim.find((x)=>x.router===X);return p?p.ip+"/"+p.length:n.gw+"/"+n.prefix.split("/")[1];};
+    const pimList=(lan)=>andList(lan.pim.map((p)=>N(p.router)+" "+p.ip+" (DR priority "+p.priority+")"));
+    const lanText=(lan)=>[["PIM on "+lan.iface,pimList(lan)],["DR",N(lan.dr.router)+" "+lan.dr.ip+(lan.dr.priority>1?" (ip pim dr-priority "+lan.dr.priority+")":" (highest address)")],
+      ["IGMP querier",N(lan.querier.router)+" "+lan.querier.ip+" (lowest address)"+(lan.querier.router!==lan.dr.router?"; querier ≠ DR is normal":"")],
+      ...lan.pim.filter((p)=>p.router!==lan.dr.router).map((p)=>["Not DR on "+lan.iface,N(p.router)+": hears the reports, holds the IGMP group, no OIL for "+lan.iface+", no join"])];
+    const lanFacts=(node)=>node.outs.filter((o)=>o.net).flatMap((o)=>{const lan=lanOfNet(o.net);return lan?lanText(lan).filter(([k])=>k.startsWith("DR")||k.startsWith("Not DR")||k.startsWith("IGMP")):[];});
+    const igmpIfWhy=(lan,X)=>{const me=lan.pim.find((p)=>p.router===X), v3=[...M.receivers.values()].some((r)=>r.vlan===lan.vlan&&r.igmp===3);
+      return lan.iface+" is up, line protocol is up; Internet address is "+me.ip+"/"+me.length+"; IGMP is enabled on interface; Current IGMP host version is "+(v3?3:2)+"; IGMP querying router is "+lan.querier.ip+(lan.querier.router===X?" (this system)":"")+
+        "; Multicast designated router (DR) is "+lan.dr.ip+(lan.dr.router===X?" (this system)":"")+".";};
     let outcome="deliver", stopText, deliverText, legs, mainRcv=null, appEnd=null, receivers=[], mode, treeText;
     const used=new Set(), extra=[];   // access switches drawn; extra receivers (rcv-<id>)
 
@@ -181,7 +212,7 @@ const CampusMulticast = (() => {
           if (n) {
             const thr=M.thresholds.get(n.id), lhr=T.lhrs.find((l)=>l.router===X);
             const rs=(lhr?.receivers??[]).map((id)=>M.receivers.get(id)).filter((r)=>r.network===n.id);
-            node.outs.push({iface:o.iface,net:n,thr,blocked:thr!==undefined&&ttlIn-1<thr,
+            node.outs.push({iface:o.iface,net:n,thr,blocked:thr!==undefined&&ttlIn-1<=thr,
               access:[...new Set(rs.map((r)=>r.switch))].map((sw)=>({sw,rcvs:rs.filter((r)=>r.switch===sw)}))});
           } else {
             const l=linkAt(X,o.iface);
@@ -226,7 +257,7 @@ const CampusMulticast = (() => {
              "In steady state the entry is ("+S+", "+G+") with flags "+(sgFhr?.flags??"F")+" (F: register flag, the DR of a directly connected source; T: forwarding on the source tree).")),
         facts:[["RPF",rpfFact({connected:true,iface:srcNet.interface})],["Entry",sgFhr?entryText(first?{...sgFhr,flags:"F",oil:[]}:sgFhr,"sg",S):"none"],
           ["RP for "+G,ssm?"none (SSM "+M.ssm+")":rpAddr?rpAddr+" ("+N(rpCfg.router)+", ACL "+rpCfg.acl+")":"none"]],
-        check:ssm||!rpAddr?{on:N(fhr),cmd:"show ip mroute "+G+" "+S,why:sgFhr?entryText(sgFhr,"sg",S)+".":"No entry."}:{on:N(fhr),cmd:"show ip pim rp mapping "+G,why:"Group(s): "+rpCfg.groups+", Static, RP: "+rpAddr+" (?), ACL "+rpCfg.acl+"."},...leg(1)},
+        check:ssm||!rpAddr?{on:N(fhr),cmd:"show ip mroute "+G+" "+S,why:sgFhr?entryText(sgFhr,"sg",S)+".":"No entry."}:{on:N(fhr),cmd:"show ip pim rp mapping "+G,why:"Acl: "+rpCfg.acl+", Static; RP: "+rpAddr+" (?) (the ACL permits "+rpCfg.groups+")."},...leg(1)},
         arrival,{ip:["src"]});
       receivers=joined.map((r)=>({id:r.id,name:r.name,outcome:"unreachable",at:null,why:""}));
       const rcvOut=(id,outcomeR,at,why)=>{const x=receivers.find((r)=>r.id===id);if (x) Object.assign(x,{outcome:outcomeR,at,why});};
@@ -269,21 +300,21 @@ const CampusMulticast = (() => {
         const nothing=!n;
         const allBlocked=n&&!live.length;
         const b=blocked[0];
-        add({id,at:X,label:idKind==="rp-decap"?"Decap":"Replicate",title:idKind==="rp-decap"?"RP "+N(X)+": decapsulate and forward down the shared tree":nothing?"OIL Null on "+N(X):allBlocked?"Not forwarded out "+b.iface+": TTL "+ttlOut+" below "+b.thr:"Forward out "+andList(live.map((o)=>o.iface)),
+        add({id,at:X,label:idKind==="rp-decap"?"Decap":"Replicate",title:idKind==="rp-decap"?"RP "+N(X)+": decapsulate and forward down the shared tree":nothing?"OIL Null on "+N(X):allBlocked?"Not forwarded out "+b.iface+": TTL "+ttlOut+" not above "+b.thr:"Forward out "+andList(live.map((o)=>o.iface)),
           detail:(idKind==="rp-decap"?N(X)+" is the RP for "+G+". It removes the Register header and forwards the inner packet natively down the shared tree, out of its (*, "+G+") OIL. (It also joins ("+src.ip+", "+G+") toward the source: once native packets arrive it no longer needs the Registers.) ":"")+
             (nothing?"The "+(kind==="sg"?"(S,G)":"(*,G)")+" entry has an empty outgoing interface list: no downstream router joined and no receiver is directly connected, so "+N(X)+" forwards nothing.":
             "The "+(kind==="sg"?"("+src.ip+", "+G+")":"(*, "+G+")")+" entry lists "+n+" outgoing interface"+(n>1?"s":"")+": "+node.outs.map(what).join("; ")+". "+
             "The router makes one copy per OIL interface, not one per receiver, and never sends one back out of the incoming interface "+node.inIface+". "+
             (allBlocked?"A copy would leave with TTL ":"Each copy leaves with TTL ")+node.ttlIn+" → "+ttlOut+", the group MAC "+gmac+" as destination and "+N(X)+"'s MAC as source."+
-            (blocked.length?" "+blocked.map((o)=>o.iface+" has ip multicast ttl-threshold "+o.thr+": the packet would leave with TTL "+ttlOut+", below the threshold, so it is not forwarded there").join("; ")+" (the threshold applies on the outgoing interface only).":"")),
-          facts:[["Entry",entryText(e,kind,src.ip)],...node.outs.map((o)=>["OIL "+o.iface,(o.child?"→ "+N(o.to):"→ "+o.net.prefix+" ("+andList(o.access.flatMap((a)=>a.rcvs.map((r)=>r.name)))+")")+(o.blocked?" · not forwarded: TTL "+ttlOut+" below threshold "+o.thr:"")]),
+            (blocked.length?" "+blocked.map((o)=>o.iface+" has ip multicast ttl-threshold "+o.thr+": the packet would leave with TTL "+ttlOut+", not above the threshold, so it is not forwarded there (only packets with a TTL greater than the threshold are)").join("; ")+" (the threshold applies on the outgoing interface only).":"")),
+          facts:[["Entry",entryText(e,kind,src.ip)],...node.outs.map((o)=>["OIL "+o.iface,(o.child?"→ "+N(o.to):"→ "+o.net.prefix+" ("+andList(o.access.flatMap((a)=>a.rcvs.map((r)=>r.name)))+")")+(o.blocked?" · not forwarded: TTL "+ttlOut+" not above threshold "+o.thr:"")]),...lanFacts(node),
             ["TTL",node.ttlIn+" → "+ttlOut]],
           ...(n>1?{badge:{text:"OIL ×"+n}}:{}),
-          ...(nothing||allBlocked?{drop:true,result:nothing?"Not forwarded on "+N(X)+": OIL Null":"Not forwarded on "+b.iface+": TTL "+ttlOut+" below threshold "+b.thr,badge:{text:nothing?"OIL Null":"TTL "+ttlOut+" < threshold "+b.thr,tone:"deny"}}:{}),
-          check:allBlocked?{on:N(X),cmd:"show ip multicast interface "+b.iface,why:b.iface+" is up, line protocol is up; Internet address is "+b.net.gw+"; Multicast routing: enabled; Multicast TTL threshold: "+b.thr+"."}:
+          ...(nothing||allBlocked?{drop:true,result:nothing?"Not forwarded on "+N(X)+": OIL Null":"Not forwarded on "+b.iface+": TTL "+ttlOut+" not above threshold "+b.thr,badge:{text:nothing?"OIL Null":"TTL "+ttlOut+" ≤ threshold "+b.thr,tone:"deny"}}:{}),
+          check:allBlocked?{on:N(X),cmd:"show ip multicast interface "+b.iface,why:b.iface+" is up, line protocol is up; Internet address is "+sviOf(X,b.net)+"; Multicast routing: enabled; Multicast TTL threshold: "+b.thr+"."}:
             {on:N(X),cmd:"show ip mroute "+G+(kind==="sg"?" "+src.ip:""),why:entryText(e,kind,src.ip)+"."},...link,...lg,...extraStep},
           stack,{ip:["TTL"]});
-        for (const o of blocked) for (const a of o.access) for (const r of a.rcvs) rcvOut(r.id,"unreachable",X,"TTL "+ttlOut+" below threshold "+o.thr+" on "+o.iface);
+        for (const o of blocked) for (const a of o.access) for (const r of a.rcvs) rcvOut(r.id,"unreachable",X,"TTL "+ttlOut+" not above threshold "+o.thr+" on "+o.iface);
         return nothing||allBlocked?null:{id,stack};
       };
       function emitRouter(node,link,stackIn,lg) {
@@ -332,9 +363,9 @@ const CampusMulticast = (() => {
           if (!main) extra.push(r);
           add({id:did,at:a.sw,label:"Deliver",title:"To "+r.name+" on "+r.port,
             detail:sw.name+" sends the copy out of "+r.port+" (VLAN "+v+", untagged) to "+r.name+" ("+r.ip+"), which joined "+G+" with an IGMPv"+r.igmp+" report. It arrives with TTL "+stack[1].fields[2][1]+".",
-            facts:[["Receiver",r.name+" · "+r.ip],["Port",r.port+" · VLAN "+v],["TTL on arrival",stack[1].fields[2][1]]],
+            facts:[["Receiver",r.name+" · "+r.ip],["Port",r.port+" · VLAN "+v],["TTL on arrival",stack[1].fields[2][1]],["IGMP group on "+N(X),o.iface+" · "+G+" · "+(st.igmp(r.id,G).mode==="include"?"INCLUDE":"EXCLUDE")+" · last reporter "+r.ip]],
             ...(main?{}:{to:"rcv-"+r.id,result:"Delivered to "+r.name}),...(firstR?{}:{from:id}),
-            check:{on:N(X),cmd:"show ip igmp groups "+G+" detail",why:"Interface: "+o.iface+", Group: "+G+", Uptime: …, Group mode: "+(st.igmp(r.id,G).mode==="include"?"INCLUDE":"EXCLUDE")+", Last reporter: "+r.ip+"."},...lg},
+            check:{on:N(X),cmd:"show ip igmp interface "+o.iface,why:igmpIfWhy(lanOfNet(o.net),X)},...lg},
             stack,{});
           rcvOut(r.id,"deliver",a.sw,"TTL "+stack[1].fields[2][1]);
           firstR=false;
@@ -358,8 +389,43 @@ const CampusMulticast = (() => {
         const rpX=rpCfg.router;
         const dec=replicate(rpNode,regStack,{leg:2},{hop:true},"rp-decap");
         if (dec) emitChildren(rpNode,dec.id,dec.stack,{leg:1});
-        // Control: each last-hop router on the shared tree switches to the source tree (spt-threshold 0).
-        const joinedUp=new Set(), pruneFrom=[];
+        // The OILs as they change during the switchover (the steady-state flags, the interfaces of this moment).
+        const live=new Map(), liveOf=(X)=>live.get(X)??(live.set(X,[]),live.get(X));
+        const addLive=(X,iface)=>{const l=liveOf(X);if (!l.includes(iface)) {l.push(iface);l.sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));}};
+        const dropLive=(X,iface)=>{const l=liveOf(X), i=l.indexOf(iface);if (i>=0) l.splice(i,1);};
+        const liveEntry=(X,flags)=>{const sg=t.routers[X]?.sg??{iif:null,rpfNbr:null,flags:""};return entryText({...sg,flags:flags??sg.flags,oil:liveOf(X).map((iface)=>({iface}))},"sg",src.ip);};
+        const sgJoin=[["joins","("+src.ip+", "+G+") · S-bit"]];
+        // 1. The RP joins the source tree as soon as the first Register arrives.
+        const rpHops=st.joinPath(rpX,G,src.ip), rpRpf=st.rpf(rpX,src.ip);
+        for (let i=0;i<rpHops.length;i++) {
+          const h=rpHops[i], X=h.router, prev=rpHops[i-1], id=nid("rp-join");
+          if (prev) addLive(X,prev.upIface);
+          add({id,at:X,label:i===0?"RP join":h.final?"Join":"Join",title:i===0?"RP "+N(X)+" joins ("+src.ip+", "+G+") toward the source: "+h.neighbor:h.final?N(X)+" adds "+prev.upIface+": the RP is on the source tree":N(X)+" joins toward the source for the RP",
+            detail:i===0?"The Register told the RP that "+src.ip+" sends to "+G+" and the (*,G) OIL is not empty, so "+N(X)+" joins ("+src.ip+", "+G+") toward the source at once: RPF "+routeText(h.rpf)+" → "+h.rpf.iface+", a PIM Join/Prune out of "+h.rpf.iface+" to 224.0.0.13, upstream neighbour "+h.neighbor+" ("+N(h.up)+"). Until the native packets arrive it keeps decapsulating Registers.":
+              "The RP's join arrives on "+prev.upIface+": "+N(X)+" adds it to ("+src.ip+", "+G+")'s OIL"+(h.final?". The native packets now flow to the RP, alongside the Registers.":" and joins further toward the source."),
+            facts:prev?[["Join from",prev.ownIp+" ("+N(prev.router)+") on "+prev.upIface],["Entry",liveEntry(X)]]:[["Join to",h.neighbor+" ("+N(h.up)+") out of "+h.rpf.iface],["(*, "+G+") OIL",oilText(t.routers[X]?.starG??{oil:[]})]],
+            check:{on:N(X),cmd:i===0?"show ip rpf "+src.ip:"show ip mroute "+G+" "+src.ip,why:i===0?rpfWhy(src.ip,h.rpf):liveEntry(X)+"."},...(i===0?{from:"rp-decap"}:{hop:true}),leg:3},
+            prev?pimPkt(prev.router,prev.ownIp,prev.neighbor,sgJoin):pimPkt(X,h.ownIp,h.neighbor,sgJoin),{pim:["upstream neighbor"]});
+          if (h.final) break;
+        }
+        // 2. The native (S,G) packet reaches the RP down that branch.
+        const rpOil=(t.routers[rpX]?.starG?.oil??[]).map((o)=>o.iface);
+        for (const iface of rpOil) addLive(rpX,iface);
+        const hopsToRp=Math.max(rpHops.length-1,1), nativeTtl=src.ttl-hopsToRp, nativeId=nid("rpf");
+        add({id:nativeId,at:rpX,label:"RPF",title:"Native ("+src.ip+", "+G+") reaches the RP on "+rpRpf.iface,
+          detail:"The first packets that follow the RP's join arrive natively on "+rpRpf.iface+", the RP's RPF interface for "+src.ip+" ("+routeText(rpRpf)+"): the RPF check passes and ("+src.ip+", "+G+") on "+N(rpX)+" forwards them out of the OIL it inherits from (*, "+G+"): "+andList(rpOil)+". The same packets still arrive inside Registers too, so the RP now stops them.",
+          facts:[["Arrived on",rpRpf.iface],["RPF (source "+src.ip+")",rpfFact(rpRpf)],["Entry",liveEntry(rpX,"T")]],
+          check:{on:N(rpX),cmd:"show ip mroute "+G+" "+src.ip,why:liveEntry(rpX,"T")+"."},hop:true,leg:1},
+          out(rpRpf.nbrRouter,nativeTtl),{ip:["src"]});
+        // 3. Register-Stop.
+        add({id:"register-stop",at:fhr,label:"Reg-Stop",title:"RP "+N(rpX)+" sends Register-Stop to "+N(fhr),
+          detail:"Native packets arrive on the source tree, so the Registers are no longer needed: "+N(rpX)+" sends a Register-Stop, unicast from "+rpAddr+" to the register source "+regSrc+", and "+N(fhr)+" stops encapsulating (it keeps sending Null-Registers now and then to probe). "+N(fhr)+"'s OIL is now "+liveOf(fhr).join(", ")+" (toward the RP).",
+          result:"Register-Stop: "+N(fhr)+" stops registering",
+          facts:[["Register-Stop",rpAddr+" → "+regSrc],["Entry",liveEntry(fhr)]],
+          check:{on:N(fhr),cmd:"show ip mroute "+G+" "+src.ip,why:liveEntry(fhr)+": no Tunnel0 (register) in the OIL any more."},hop:true,leg:3},
+          [ethL(R(rpX).mac,R(fhr).mac,CTL),ipL(rpAddr,regSrc,255,CTL,[["protocol","103 PIM"]]),{id:"pim",name:"PIM Register-Stop",group:CTL,fields:[["type","Register-Stop"],["group",G],["source",src.ip]]}],{pim:["type"]});
+        // 4. Each last-hop router on the shared tree switches to the source tree (spt-threshold 0).
+        const joinedUp=new Set([...rpHops.map((h)=>h.router)]), pruneFrom=[];
         for (const l of t.lhrs) {
           if (!rpfStepOf.has(l.router)||l.router===rpX) continue;
           const hops=st.joinPath(l.router,G,src.ip);
@@ -367,42 +433,48 @@ const CampusMulticast = (() => {
           for (let i=0;i<hops.length;i++) {
             const h=hops[i], X=h.router, id=nid("spt-join"), prev=hops[i-1];
             firstId=firstId??id;
-            const sent=h.up?pimPkt(X,h.ownIp,h.neighbor,[["joins","("+src.ip+", "+G+") · S-bit"]]):null;
-            const recvd=prev?pimPkt(prev.router,prev.ownIp,prev.neighbor,[["joins","("+src.ip+", "+G+") · S-bit"]]):null;
-            const sg=t.routers[X]?.sg, already=i>0&&joinedUp.has(X);
-            const fin=h.final||already;
+            if (i===0) for (const n of l.nets) addLive(X,n.interface);
+            if (prev) addLive(X,prev.upIface);
+            const already=i>0&&joinedUp.has(X), fin=h.final||already;
             add({id,at:X,label:"SPT join",title:i===0?N(X)+" switches to the source tree: (S,G) join to "+h.neighbor:fin?N(X)+(h.final?" adds the interface: it is the source's router":" already joined: adds the interface"):N(X)+" joins toward the source: "+h.neighbor,
               detail:i===0?"The first packet arrived on the shared tree, and IOS XE's default spt-threshold is 0: "+N(X)+" switches to the source tree at once. It creates ("+src.ip+", "+G+"), looks the source up for RPF ("+routeText(h.rpf)+" → "+h.rpf.iface+")"+ecmpText(h.rpf)+
                 ", and sends a PIM Join/Prune out of "+h.rpf.iface+" only, to 224.0.0.13 with TTL 1, naming "+h.neighbor+" ("+N(h.up)+") as upstream neighbour. Joins go hop by hop toward the source, never from it.":
-                "The join arrives on "+prev.upIface+": "+N(X)+" adds "+prev.upIface+" to ("+src.ip+", "+G+")'s OIL"+(h.final?". "+src.ip+" is directly connected here, so the join stops: the source tree is complete.":already?". It already has the entry and joined upstream for another router, so no new join leaves.":
+                "The join arrives on "+prev.upIface+": "+N(X)+" adds "+prev.upIface+" to ("+src.ip+", "+G+")'s OIL"+(h.final?". "+src.ip+" is directly connected here, so the join stops: the source tree reaches "+N(hops[0].router)+".":already?". It is already on the source tree, so no new join leaves.":
                   " and, having no state yet, joins further toward the source: RPF "+routeText(h.rpf)+" → "+h.rpf.iface+", upstream neighbour "+h.neighbor+" ("+N(h.up)+")."),
-              facts:[...(prev?[["Join from",prev.ownIp+" ("+N(prev.router)+") on "+prev.upIface]]:[]),...(h.up&&!already?[["Join to",h.neighbor+" ("+N(h.up)+") out of "+h.rpf.iface]]:[]),["Entry",sg?entryText(sg,"sg",src.ip):"("+src.ip+", "+G+")"]],
-              check:{on:N(X),cmd:i===0?"show ip rpf "+src.ip:"show ip mroute "+G+" "+src.ip,why:i===0?rpfWhy(src.ip,h.rpf):(sg?entryText(sg,"sg",src.ip):"")+"."},
+              facts:[...(prev?[["Join from",prev.ownIp+" ("+N(prev.router)+") on "+prev.upIface]]:[]),...(h.up&&!already?[["Join to",h.neighbor+" ("+N(h.up)+") out of "+h.rpf.iface]]:[]),["Entry",liveEntry(X)]],
+              check:{on:N(X),cmd:i===0?"show ip rpf "+src.ip:"show ip mroute "+G+" "+src.ip,why:i===0?rpfWhy(src.ip,h.rpf):liveEntry(X)+"."},
               ...(i===0?{from:rpfStepOf.get(X)}:{hop:true}),leg:3},
-              fin?recvd:sent,{pim:["upstream neighbor"]});
+              fin?pimPkt(prev.router,prev.ownIp,prev.neighbor,sgJoin):pimPkt(X,h.ownIp,h.neighbor,sgJoin),{pim:["upstream neighbor"]});
             if (fin) break;
             joinedUp.add(X);
           }
           const sg=t.routers[l.router]?.sg, sg0=t.routers[l.router]?.starG;
           if (sg0?.rptPrune) pruneFrom.push({lhr:l.router,firstId,rpf:sg0.rpf,sg});
         }
+        // 5. (S,G,rpt) prunes toward the RP once the source tree delivers.
         for (const p of pruneFrom) {
           const X=p.rpf.nbrRouter, id=nid("rpt-prune");
+          dropLive(X,p.rpf.nbrIface);
+          const flags=X===rpX?(liveOf(X).length?"T":"PT"):undefined;
           add({id,at:X,label:"RPT prune",title:N(p.lhr)+" prunes ("+src.ip+", "+G+", rpt) off the shared tree",
             detail:"Once ("+src.ip+", "+G+") packets arrive on the source tree (the T flag is set), "+N(p.lhr)+" still gets a copy down the shared tree. Its RPF neighbour for the source ("+p.sg?.rpfNbr+") differs from the one for the RP ("+p.rpf.neighbor+"), so it sends an (S,G,rpt) prune toward the RP, out of "+p.rpf.iface+": "+
-              N(X)+" stops sending this source's packets out of "+p.rpf.nbrIface+" but keeps (*, "+G+") for every other source. Only now, with the source tree delivering, is the shared tree pruned.",
-            facts:[["Prune",p.rpf.ownIp+" → "+p.rpf.neighbor+" ("+N(X)+") on "+p.rpf.nbrIface],["Pruned","("+src.ip+", "+G+", rpt) on "+p.rpf.nbrIface]],
-            check:{on:N(X),cmd:"show ip mroute "+G+" "+src.ip,why:entryText(t.routers[X].sg,"sg",src.ip)+": the (S,G,rpt) prunes removed "+p.rpf.nbrIface+"."},from:p.firstId,leg:3},
+              N(X)+" stops sending this source's packets out of "+p.rpf.nbrIface+" but keeps (*, "+G+") for every other source. Only now, with the source tree delivering, is the shared tree pruned."+(flags==="PT"?" "+N(X)+"'s ("+src.ip+", "+G+") OIL is now Null (flags PT).":""),
+            facts:[["Prune",p.rpf.ownIp+" → "+p.rpf.neighbor+" ("+N(X)+") on "+p.rpf.nbrIface],["Pruned","("+src.ip+", "+G+", rpt) on "+p.rpf.nbrIface],["Entry now",liveEntry(X,flags)]],
+            check:{on:N(X),cmd:"show ip mroute "+G+" "+src.ip,why:liveEntry(X,flags)+"."},from:p.firstId,leg:3},
             pimPkt(p.lhr,p.rpf.ownIp,p.rpf.neighbor,[["prunes","("+src.ip+", "+G+") · RPT-bit (S,G,rpt)"]]),{pim:["prunes"]});
         }
-        const last=steps.at(-1), rpSg=t.routers[rpX]?.sg;
-        add({id:"register-stop",at:fhr,label:"Reg-Stop",title:"RP "+N(rpX)+" sends Register-Stop to "+N(fhr),
-          detail:"When the first Register arrived, "+N(rpX)+" joined ("+src.ip+", "+G+") toward the source; when the native packets arrive it sends a Register-Stop, unicast from "+rpAddr+" to the register source "+regSrc+", and "+N(fhr)+" stops encapsulating. "+
-            (rpSg&&!rpSg.oil.length?"With every last-hop router pruned off the shared tree its (S,G) OIL is now Null (flag P), so "+N(rpX)+" also prunes ("+src.ip+", "+G+") toward "+N(fhr)+": "+N(fhr)+"'s OIL keeps only "+oilText(t.routers[fhr].sg).replace(/, Forward\/Sparse/g,"")+".":""),
-          result:"Source tree in place: "+N(fhr)+" stops registering",
-          facts:[["Register-Stop",rpAddr+" → "+regSrc],["DC entry now",entryText(t.routers[fhr].sg,"sg",src.ip)],["RP entry now",rpSg?entryText(rpSg,"sg",src.ip):"none"]],
-          check:{on:N(fhr),cmd:"show ip mroute "+G+" "+src.ip,why:entryText(t.routers[fhr].sg,"sg",src.ip)+": no Tunnel0 (register) in the OIL any more."},...(last?.at===rpX?{hop:true}:{from:"rp-decap"}),leg:3},
-          [ethL(R(rpX).mac,R(fhr).mac,CTL),ipL(rpAddr,regSrc,255,CTL,[["protocol","103 PIM"]]),{id:"pim",name:"PIM Register-Stop",group:CTL,fields:[["type","Register-Stop"],["group",G],["source",src.ip]]}],{pim:["type"]});
+        // 6. The RP, with a Null (S,G) OIL, prunes itself off the source tree.
+        if (!liveOf(rpX).length&&rpRpf?.neighbor) {
+          const Y=rpRpf.nbrRouter, last=steps.at(-1);
+          dropLive(Y,rpRpf.nbrIface);
+          add({id:"sg-prune",at:Y,label:"(S,G) prune",title:"RP "+N(rpX)+" prunes ("+src.ip+", "+G+") toward "+N(Y),
+            detail:"Every last-hop router left the shared tree for this source, so "+N(rpX)+"'s ("+src.ip+", "+G+") OIL is Null (flags PT): it sends an (S,G) prune out of its RPF interface "+rpRpf.iface+" to "+rpRpf.neighbor+". "+
+              N(Y)+" removes "+rpRpf.nbrIface+" from the OIL: the source tree now runs "+N(Y)+" → "+andList(liveOf(Y))+" only, and the RP keeps (*, "+G+") for the next source.",
+            result:"Source tree in place: "+N(Y)+" → "+liveOf(Y).join(", "),
+            facts:[["Prune",rpRpf.ownIp+" ("+N(rpX)+") → "+rpRpf.neighbor+" on "+rpRpf.nbrIface],["Entry",liveEntry(Y)]],
+            check:{on:N(Y),cmd:"show ip mroute "+G+" "+src.ip,why:liveEntry(Y)+"."},...(last?.at===rpX?{hop:true}:{from:nativeId}),leg:3},
+            pimPkt(rpX,rpRpf.ownIp,rpRpf.neighbor,[["prunes","("+src.ip+", "+G+")"]]),{pim:["prunes"]});
+        }
         legs=LEGS;
       }
       if (!receivers.some((r)=>r.outcome==="deliver")) outcome="unreachable";
@@ -413,7 +485,7 @@ const CampusMulticast = (() => {
     // ---------------- join: a receiver joins the group (IGMP, then PIM hop by hop) ----------------
     let target=null;   // what the join walks toward: {kind:"rp"|"source"|"none", router, label, port}
     function joinWalk() {
-      const r=rcv0, n=I.nets.get(r.network), X0=n.router, sw=W.switches.get(r.switch), v=r.vlan;
+      const r=rcv0, n=I.nets.get(r.network), lan=M.lans.get(r.vlan), X0=lan.dr.router, sw=W.switches.get(r.switch), v=r.vlan;
       const up=[...W.trunks.values()].find((t)=>[t.a,t.b].includes(r.switch)&&[t.a,t.b].includes(X0)), upPort=up.a===r.switch?up.aPort:up.bPort;
       const j=r.joins.find((x)=>x.group===g.id), sources=(j?.sources??[]).map((id)=>M.sources.get(id));
       const v3=r.igmp===3, include=v3&&sources.length;
@@ -439,15 +511,16 @@ const CampusMulticast = (() => {
           {on:sw.name,cmd:"show ip igmp snooping groups vlan "+v+" "+G,why:"Vlan  Group  Type  Version  Port List: "+v+"  "+G+"  igmp  v"+r.igmp+"  "+r.port+"."},...lg1},
         report,{igmp:["group"]});
       const ignored=ssm&&!include;
-      const lhrEntry=ssm?"("+(S??"S")+", "+G+"), flags: sC":"(*, "+G+"), RP "+(rp?.address??"0.0.0.0")+", flags: SJC";
+      const lhrEntry=ssm?"("+(S??"S")+", "+G+"), flags: sTI":"(*, "+G+"), RP "+(rp?.address??"0.0.0.0")+", flags: SJC";
       add({id:"igmp",at:X0,label:"IGMP",title:ignored?N(X0)+" ignores the report: "+G+" is in the SSM range":N(X0)+" creates "+(ssm?"("+S+", "+G+")":"(*, "+G+")")+" for "+n.interface,
         detail:ignored?N(X0)+" receives the report on "+n.interface+". "+G+" is in the SSM range "+M.ssm+" (ip pim ssm default): only (S,G) joins exist there, and "+(v3?"an IGMPv3 EXCLUDE report names no source":"an IGMPv2 report cannot name a source")+
             ". Without ip igmp ssm-map, IOS XE ignores it: no IGMP group, no mroute state, no join. Use IGMPv3 (ip igmp version 3 on "+n.interface+" and on the host) with the source, e.g. INCLUDE {"+[...M.sources.values()].filter((s)=>s.group===g.id).map((s)=>s.ip).join(", ")+"}.":
-          N(X0)+" is the only PIM router on "+n.interface+" (the IGMP querier and the DR), so the report is its business: it records "+G+" on "+n.interface+" and creates "+lhrEntry+" with "+n.interface+" in the OIL. "+
+          "PIM runs on every SVI in VLAN "+v+": "+pimList(lan)+". Both hear the report. "+N(lan.querier.router)+" ("+lan.querier.ip+", the lowest address) is the IGMP querier"+(lan.querier.router!==lan.dr.router?", "+N(lan.dr.router)+" the DR (ip pim dr-priority "+lan.dr.priority+", set so the router that routes "+n.prefix+" is the DR); querier ≠ DR is normal":" and, by ip pim dr-priority "+lan.dr.priority+", the DR")+
+            ". Only the DR acts for the VLAN: "+N(X0)+" records "+G+" on "+n.interface+" and creates "+lhrEntry+" with "+n.interface+" in the OIL"+(lan.pim.length>1?"; "+andList(lan.pim.filter((p)=>p.router!==X0).map((p)=>N(p.router)))+" keeps the IGMP group but adds no OIL entry and sends no join":"")+". "+
             (ssm?"In the SSM range there is no RP: the join goes straight toward the source "+S+".":rp?"The RP for "+G+" is "+rp.address+(rp.wrong?" (this router's mapping; the network's RP is "+M.rps.find((x)=>State.covers(x.groups,G))?.address+")":"")+": the (*,G) join goes toward it.":"No RP is configured for "+G+" (outside every ip pim rp-address group range): the entry holds RP 0.0.0.0."),
-        facts:ignored?[["Report","IGMPv"+r.igmp+" · "+G+(v3?" · "+record:"")],["SSM range",M.ssm],["Result","ignored: no state"]]:[["Interface",n.interface+" · "+n.gw],["Entry",lhrEntry],["RP for "+G,ssm?"none (SSM)":rp?.address??"none"]],
+        facts:ignored?[["Report","IGMPv"+r.igmp+" · "+G+(v3?" · "+record:"")],["SSM range",M.ssm],["Result","ignored: no state"]]:[["Interface",n.interface+" · "+lan.dr.ip],...lanText(lan),["Entry",lhrEntry],["RP for "+G,ssm?"none (SSM)":rp?.address??"none"]],
         check:ignored?{on:N(X0),cmd:"show ip igmp groups "+G,why:"No group "+G+" on "+n.interface+": the IGMPv"+r.igmp+" report in the SSM range was ignored (show ip mroute "+G+" is empty)."}:
-          rp&&!ssm?{on:N(X0),cmd:"show ip pim rp mapping "+G,why:"Group(s): "+rp.groups+", Static, RP: "+rp.address+" (?)."}:{on:N(X0),cmd:"show ip igmp groups "+G+" detail",why:"Interface: "+n.interface+", Group: "+G+", Group mode: "+(ssm?"INCLUDE":"EXCLUDE")+", Last reporter: "+r.ip+(S?", Source list: "+S:"")+"."},hop:true,...lg1},
+          {on:N(X0),cmd:"show ip pim interface "+lan.iface,why:"Address "+lan.dr.ip+", Interface "+lan.iface+", Ver/Mode v2/S, Nbr Count "+(lan.pim.length-1)+", Query Intvl 30, DR Prior "+lan.dr.priority+", DR "+lan.dr.ip+" (this system)."},hop:true,...lg1},
         report,{igmp:v3?["group","record"]:["group"]});
       if (ignored) {
         target={kind:"none",router:X0,label:"No state for "+G};
@@ -524,13 +597,13 @@ const CampusMulticast = (() => {
     if (rcv0) legs=JOIN_LEGS;
     const leaves=cfg.routers.filter((r)=>r.role!=="core").map(({id})=>id), spines=cfg.routers.filter((r)=>r.role==="core").map(({id})=>id);
     const on=new Set(steps.map((s)=>s.at));
-    const accRouter=(sw)=>{const r=[...M.receivers.values()].find((x)=>x.switch===sw);return r?I.nets.get(r.network).router:null;};
+    const accRouter=(sw)=>{const r=[...M.receivers.values()].find((x)=>x.switch===sw);return r?M.lans.get(r.vlan).dr.router:null;};
     if (mainRcv) used.add(mainRcv.switch);
     const focus=leaves.filter((id)=>on.has(id)||[...used].some((sw)=>accRouter(sw)===id)||id===target?.router);
     const plan=Core.layout.fabric(leaves,spines,focus), xyz=plan.xyz, nodes={};
     const tData=src?st.tree(G,src.ip):null, rpR=st.rpOf(cfg.routers[0].id,G)?.router;
     const tagOf=(X)=>[...(X===rpR&&!ssm?["RP "+st.rpOf(X,G)?.address]:[]),...(tData&&X===tData.fhr?["first hop · DR"]:[]),
-      ...((tData?tData.lhrs.some((l)=>l.router===X):mainRcv&&I.nets.get(mainRcv.network).router===X)?["last hop"]:[])].join(" · ");
+      ...((tData?tData.lhrs.some((l)=>l.router===X):mainRcv&&M.lans.get(mainRcv.vlan).dr.router===X)?["last hop"]:[])].join(" · ");
     for (const r of cfg.routers) {
       const tag=tagOf(r.id);
       nodes[r.id]={type:"Router",label:r.name,xyz:xyz[r.id],...(plan.compact.has(r.id)?{compact:true}:!net.up(r.id)?{}:
@@ -651,10 +724,11 @@ const CampusMulticast = (() => {
     "Multicast (PIM · IGMP) walks IPv4 multicast on the Routing flavor's routers (Cisco IOS XE): ip multicast-routing, ip pim sparse-mode on every routed interface and SVI, a static RP (ip pim rp-address 10.255.0.4 MCAST-ASM, the ACL permitting 239.1.0.0/16) and ip pim ssm default (232/8). "+
       "The access switches are the Switching flavor's (IGMP snooping on, the default). The default walk is the steady state, what show ip mroute holds once the receivers have joined and the source has sent for a while.",
     "RPF is checked against the unicast table the Routing flavor computes (OSPF costs, longest match): on the source for (S,G), on the RP for (*,G). A static mroute (option) is consulted first (AD 0 wins). On equal-cost paths IOS XE takes the highest PIM neighbour address. An RPF interface without PIM has no RPF neighbour, so no join leaves.",
-    "Sparse mode: the last-hop router joins (*,G) toward the RP; the DR of a new source registers it to the RP (PIM Register, unicast, the IP packet inside unchanged; the twin decrements its TTL as it is routed into the register tunnel); the RP forwards down the shared tree and joins the source. "+
-      "With spt-threshold 0 (the IOS XE default) the last-hop routers switch to the source tree on the first packet, then prune (S,G,rpt) off the shared tree; the RP, left with a null (S,G) OIL, prunes itself off the source tree and sends Register-Stop. Interfaces are sparse-mode only: there is no dense-mode fallback when a group has no RP.",
-    "One copy per OIL interface, never one per receiver, never out of the incoming interface; TTL − 1 per router; ip multicast ttl-threshold applies on the outgoing interface (the twin compares the TTL the packet would leave with). IGMP snooping forwards a group's frames only to the ports that reported it and the mrouter port; without it the frame is flooded in the VLAN. The group MAC is 01:00:5e plus the low 23 bits of the group.",
-    "Not modelled: Anycast RP and MSDP (next), Auto-RP and BSR, dense mode, Bidir-PIM, DR election and assert (each receiver VLAN has one router), IGMP querier election and timers, MLD/IPv6, mVPN, multicast in VXLAN/ACI/SD-Access, multicast boundaries, ip multicast multipath, MBGP, rate limits. Timers (join/prune 60 s, (S,G) expiry 210 s) are text only.",
+    "Sparse mode: the last-hop router joins (*,G) toward the RP; the DR of a new source registers it to the RP (PIM Register, unicast, the IP packet inside unchanged; the twin decrements its TTL as it is routed into the register tunnel); the RP forwards down the shared tree, joins the source, and sends Register-Stop once native packets arrive. "+
+      "With spt-threshold 0 (the IOS XE default) the last-hop routers switch to the source tree on the first packet, then prune (S,G,rpt) off the shared tree; the RP, left with a Null (S,G) OIL (flags PT), prunes itself off the source tree. Interfaces are sparse-mode only: there is no dense-mode fallback when a group has no RP.",
+    "Receiver VLANs: PIM runs on both distribution SVIs of each VLAN (their own addresses, never the HSRP virtual IP). ip pim dr-priority 200 makes Dist-1 the DR on Vlan10 and Dist-2 on Vlan20 (the router that routes the subnet); the IGMP querier is the lowest address, Dist-1 on both, so querier ≠ DR on Vlan20, which is normal. Only the DR adds the VLAN to an OIL and joins; the other router keeps the IGMP group and does nothing with it. The lab's mcast.drPriority sets the priorities.",
+    "One copy per OIL interface, never one per receiver, never out of the incoming interface; TTL − 1 per router; ip multicast ttl-threshold applies on the outgoing interface: only a packet whose TTL is greater than the threshold is forwarded (the twin compares the TTL it would leave with). IGMP snooping forwards a group's frames only to the ports that reported it and the mrouter port; without it the frame is flooded in the VLAN. The group MAC is 01:00:5e plus the low 23 bits of the group.",
+    "Not modelled: Anycast RP and MSDP (next), Auto-RP and BSR, dense mode, Bidir-PIM, PIM assert, IGMP querier timers and the querier's IGMP version negotiation, MLD/IPv6, mVPN, multicast in VXLAN/ACI/SD-Access, multicast boundaries, ip multicast multipath, MBGP, rate limits. Timers (join/prune 60 s, (S,G) expiry 210 s) are text only.",
     "Commands follow IOS XE (show ip mroute, show ip mfib, show ip rpf, show ip pim neighbor, show ip pim rp mapping, show ip pim tunnel, show ip igmp groups, show ip igmp snooping groups, show ip multicast interface); their output is abbreviated and differs between releases (≈)."];
   const flavor={id:"multicast",label:"Multicast (PIM · IGMP)",title:"Campus multicast: PIM-SM, SSM and IGMP",
     tagline:"Follow one multicast packet through the replication tree: the RPF check at every router, the (S,G) and (*,G) entries and their outgoing interface lists, the Register to the RP, IGMP snooping, and where a copy dies.",
