@@ -128,3 +128,31 @@ test("PAN-OS validation checks the panos section; ASA validation ignores it", ()
   const badNat = clone(); badNat.panos.nat[1].destinationTranslation = "NOPE";
   assert.throws(() => PanosLab.validate(badNat), /destination translation is a host address object/);
 });
+
+// ---- PCNSE review ----
+const ports = (s) => s.packet.find((l) => l.id === "l4").fields.find(([k]) => k === "ports")[1];
+test("DIPP picks its own source port (≈), and the reply arrives on that port", () => {
+  const run = trace({source: "pc1", destination: "inet1"});
+  assert.equal(ports(step(run, "nat")), "3986 → 443", "PAN-OS DIPP does not preserve the source port");
+  assert.match(fact(step(run, "setup"), "s2c"), /203\.0\.113\.1:3986 ≈$/);
+  assert.match(step(run, "nat").detail, /DIPP does not preserve the source port/);
+  const reply = trace({source: "inet1", destination: "pc1", srcPort: 443, dstPort: 51000, reply: true});
+  assert.deepEqual(ip(step(reply, "ingress")), {src: "198.51.100.20", dst: "203.0.113.1"});
+  assert.equal(ports(step(reply, "ingress")), "443 → 3986");
+  assert.ok(reply.packet.find((l) => l.id === "l4").approx.includes("ports"));
+  assert.equal(ports(step(reply, "nat")), "443 → 51000", "reverse NAT restores the real port");
+});
+
+test("default rules do not log; App-ID deny leaves the session in DISCARD; counters and routing commands", () => {
+  const deny = trace({source: "inet1", destination: "web1", postNatIp: true});
+  assert.match(step(deny, "policy").check.why, /no traffic log by default: interzone-default does not log unless you override it with Log at Session End/);
+  const ssh = trace({source: "pc1", destination: "inet1", app: "ssh"});
+  assert.match(step(ssh, "app-id").check.why, /DISCARD/);
+  const asym = trace({source: "inet1", destination: "pc1", srcPort: 443, dstPort: 51000, asymmetric: true});
+  assert.match(step(asym, "stop").check.why, /Packets dropped: non-SYN TCP without session match/);
+  assert.match(step(asym, "session").check.why, /Packets dropped: non-SYN TCP without session match/);
+  const run = trace({source: "pc1", destination: "inet1"});
+  assert.match(step(run, "setup").check.why, /state ACTIVE \(the session is installed; the state does not wait for the handshake\)/);
+  assert.match(step(run, "route").check.why, /show advanced-routing route destination .*test advanced-routing fib-lookup logical-router default ip/);
+  assert.match(step(run, "nat-lookup").detail, /source-translation dynamic-ip-and-port interface-address interface ethernet1\/1/);
+});

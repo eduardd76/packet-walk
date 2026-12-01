@@ -99,7 +99,7 @@ const PanosLab = (() => {
   const ruleText=(r)=>"from "+r.from.join(",")+" to "+r.to.join(",")+" source "+r.source.join(",")+" destination "+r.destination.join(",")+
     " application "+r.application.join(",")+" service "+(Array.isArray(r.service)?r.service.join(","):r.service)+" action "+r.action;
   const natText=(P,r)=>"from "+r.from.join(",")+" to "+r.to+" source "+r.source.join(",")+" destination "+r.destination.join(",")+
-    (r.sourceTranslation?" · source translation dynamic-ip-and-port interface "+P.interfaces[r.sourceTranslation.interface]:"")+
+    (r.sourceTranslation?" · source-translation dynamic-ip-and-port interface-address interface "+P.interfaces[r.sourceTranslation.interface]:"")+
     (r.destinationTranslation?" · destination translation "+r.destinationTranslation:"")+(!r.sourceTranslation&&!r.destinationTranslation?" · no translation":"");
 
   // ---- One command per step ----
@@ -115,24 +115,24 @@ const PanosLab = (() => {
         return ck("show interface "+c.inEth,"Zone: "+c.inZone+", virtual router default, the address "+addrOf(c.inIf.ip)+". The zone is what every policy names: the ingress zone is fixed by the interface the packet arrives on.");
       case "session":
         if (c.sess) return ck("show session id "+c.sess.id,"Session "+c.sess.id+" (≈ the ID is illustrative), state ACTIVE, application "+c.sess.app+", rule "+c.sess.rule+", c2s flow "+c.sess.c2s+", s2c flow "+c.sess.s2c+". This packet matches the s2c flow: fast path.");
-        if (c.noSyn) return ck("show counter global filter delta yes packet-filter yes","With debug dataplane packet-diag set filter match source "+c.pkt.src+" destination "+c.pkt.dst+" and the filter on: flow_tcp_non_syn_drop (Packets dropped: TCP non-SYN first packet) goes up. "+filter+" lists nothing.");
+        if (c.noSyn) return ck("show counter global filter delta yes packet-filter yes","With debug dataplane packet-diag set filter match source "+c.pkt.src+" destination "+c.pkt.dst+" and the filter on: flow_tcp_non_syn_drop (Packets dropped: non-SYN TCP without session match) goes up. "+filter+" lists nothing.");
         return ck(filter,"No session matches: the packet goes to the slow path, which looks up the route, NAT policy and security policy before a session exists.",false);
       case "route":
-        if (!c.route0) return ck("show routing route destination "+c.pkt.dst,"No route covers "+c.pkt.dst+(c.outDown?" ("+c.outDown+" is down)":"")+". test routing fib-lookup virtual-router default ip "+c.pkt.dst+" finds no entry; the global counter flow_fwd_l3_noroute goes up.");
-        return ck("show routing route destination "+c.pkt.dst,c.route0.text+(c.route0.connected?" connected":" via "+c.route0.nextHop)+", interface "+c.eth(c.route0.iface)+" (zone "+c.preZone+"). test routing fib-lookup virtual-router default ip "+c.pkt.dst+" gives the same answer.");
+        if (!c.route0) return ck("show routing route destination "+c.pkt.dst,"No route covers "+c.pkt.dst+(c.outDown?" ("+c.outDown+" is down)":"")+". test routing fib-lookup virtual-router default ip "+c.pkt.dst+" finds no entry; the global counter flow_fwd_l3_noroute goes up"+" (legacy routing engine; Advanced Routing (10.2+) uses show advanced-routing route destination "+c.pkt.dst+" / test advanced-routing fib-lookup logical-router default ip "+c.pkt.dst+").");
+        return ck("show routing route destination "+c.pkt.dst,c.route0.text+(c.route0.connected?" connected":" via "+c.route0.nextHop)+", interface "+c.eth(c.route0.iface)+" (zone "+c.preZone+"). test routing fib-lookup virtual-router default ip "+c.pkt.dst+" gives the same answer"+" (legacy routing engine; Advanced Routing (10.2+) uses show advanced-routing route destination "+c.pkt.dst+" / test advanced-routing fib-lookup logical-router default ip "+c.pkt.dst+").");
       case "nat-lookup":
         return ck("test nat-policy-match from "+c.inZone+" to "+c.preZone+" source "+c.pkt.src+" destination "+c.pkt.dst+(c.protocol==="ICMP"?"":" destination-port "+c.pkt.dport)+" protocol "+proto,
           c.natRule?"Returns rule "+c.natRule.rule.id+": "+natText(c.P,c.natRule.rule)+". The test uses the pre-NAT zone "+c.preZone+" as to, the same as the rule.":
             "No NAT rule matches: the session is set up without translation.",false);
       case "policy":
-        return ck(sp(null),c.sec.dflt?(c.sec.permits?"No rule matches; intrazone-default allows traffic inside zone "+c.inZone+".":"No rule matches from "+c.inZone+" to "+c.outZone+" with destination "+c.pkt.dst+": the answer is the interzone-default rule (deny; older releases print no match). show counter global: flow_policy_deny goes up."):
+        return ck(sp(null),c.sec.dflt?(c.sec.permits?"No rule matches; intrazone-default allows traffic inside zone "+c.inZone+".":"No rule matches from "+c.inZone+" to "+c.outZone+" with destination "+c.pkt.dst+": the answer is the interzone-default rule (deny; older releases print no match). show counter global: flow_policy_deny goes up. There is no traffic log by default: interzone-default does not log unless you override it with Log at Session End."):
           "Returns \""+c.sec.name+"; index: "+c.sec.line+"\" ("+ruleText(c.sec.rule)+"). The test takes the pre-NAT destination "+c.pkt.dst+" and the post-NAT zone "+c.outZone+", as the firewall does.",!c.sec.dflt?false:true);
       case "setup":
         return ck("debug dataplane packet-diag set filter match source "+c.pkt.src+" destination "+c.pkt.dst,"Then debug dataplane packet-diag set filter on and show counter global filter delta yes packet-filter yes: session_allocated and session_installed go up. "+
-          filter+" lists session "+c.sessId+" (≈ the ID is illustrative), "+c.inZone+" → "+c.outZone+", state ACTIVE once the handshake completes.");
+          filter+" lists session "+c.sessId+" (≈ the ID is illustrative), "+c.inZone+" → "+c.outZone+", state ACTIVE (the session is installed; the state does not wait for the handshake).");
       case "app-id":
         return ck("show session id "+c.sessId,c.appDec.permits?"application: "+c.app+", rule: "+c.appDec.name+". "+sp(c.app)+" returns the same rule.":
-          "application: "+c.app+", end reason policy-deny; the traffic log shows action deny, rule "+c.appDec.name+". "+sp(c.app)+" returns "+c.appDec.name+".");
+          "application: "+c.app+", state DISCARD, end reason policy-deny, rule "+c.appDec.name+" (the action may be reset-both, depending on the application's default deny action ≈); the session stays in DISCARD until it times out. "+sp(c.app)+" returns "+c.appDec.name+".");
       case "nat":
         if (c.sess) return ck("show session id "+c.sess.id,"c2s flow "+c.sess.c2s+", s2c flow "+c.sess.s2c+": the s2c flow already holds the reverse translation, so no NAT rule is looked up.");
         return ck("show session id "+c.sessId,c.translated?"c2s flow source "+c.pkt.src+" dst "+c.pkt.dst+"; s2c flow source "+c.realDst+" dst "+c.mappedSrc+" (port ≈): the translation, held in the session, is applied as the packet leaves.":
@@ -141,9 +141,9 @@ const PanosLab = (() => {
       case "deliver": return ck("show counter interface "+c.outEth,"The transmitted packet counter of "+c.outEth+" goes up as the frame leaves toward "+c.dstLabel+".");
       case "stop":
         if (c.inDown) return ck("show interface "+c.inEth,c.inEth+": link state down.");
-        if (c.noSyn) return ck("show counter global filter delta yes packet-filter yes","flow_tcp_non_syn_drop goes up: Packets dropped: TCP non-SYN first packet. The drop happens before any policy.");
+        if (c.noSyn) return ck("show counter global filter delta yes packet-filter yes","flow_tcp_non_syn_drop goes up: Packets dropped: non-SYN TCP without session match. The drop happens before any policy.");
         if (c.noHost) return ck("show arp "+c.outEth,"No entry for "+c.realDst+": the ARP request gets no reply and the packet is dropped.");
-        return ck("show routing route destination "+c.realDst,"No route to "+c.realDst+": flow_fwd_l3_noroute goes up.");
+        return ck("show routing route destination "+c.realDst,"No route to "+c.realDst+": flow_fwd_l3_noroute goes up"+" (legacy routing engine; Advanced Routing (10.2+) uses show advanced-routing route destination "+c.realDst+" / test advanced-routing fib-lookup logical-router default ip "+c.realDst+").");
       default: return null;
     }
   }
@@ -157,7 +157,7 @@ const PanosLab = (() => {
       ...(srcDesc||dstDesc?{desc:[...(srcDesc?["src"]:[]),...(dstDesc?["dst"]:[])]}:{})});
     const ip=(src,dst)=>({id:"ip",name:"IP",group:orig,fields:[["src",src],["dst",dst]]});
     const p=c.pkt;
-    const arrival=[eth(c.arrivalMac.v,c.inIf.mac??c.inEth+" MAC",c.arrivalMac.desc,!c.inIf.mac),ip(p.src,p.dst),l4(p.sport,p.dport)];
+    const arrival=[eth(c.arrivalMac.v,c.inIf.mac??c.inEth+" MAC",c.arrivalMac.desc,!c.inIf.mac),ip(p.src,p.dst),l4(p.sport,p.dport,Boolean(c.sess?.pat))];
     return Xray.walk(steps,arrival,(s,stack)=>({
       ingress:()=>({read:{eth:["dst"]}}),
       session:()=>({read:{ip:["src","dst"],l4:["ports","type"]}}),
@@ -228,7 +228,7 @@ const PanosLab = (() => {
     const outZone=outIf?zoneOf(outIf.id):null, outEth=outIf?eth(outIf.id):null;
     const sec=live&&route?secLookup(rules,index,inZone,outZone,pkt.src,pkt.dst,protocol,pkt.dport,null):null;
     const appDec=sec?.permits?(sec.dflt?sec:secLookup(rules,index,inZone,outZone,pkt.src,pkt.dst,protocol,pkt.dport,app)):null;
-    const mappedSrc=snat?addrOf(ifOf(snat.interface).ip):pkt.src, mappedSport=pkt.sport;
+    const mappedSrc=snat?addrOf(ifOf(snat.interface).ip):pkt.src, mappedSport=snat?1024+((pkt.sport*7+ipNumber(pkt.src))%64000):pkt.sport;
     const nextHop=route?(route.nextHop??realDst):null;
     const onLink=outIf&&covers(index.subnets.get(outIf.id),realDst);
     const reached=outIf&&(onLink?cfg.hosts.find((h)=>h.ip===realDst&&h.interface===outIf.id)??(dstHost.ip===realDst&&dstHost.interface===outIf.id?dstHost:null):
@@ -269,8 +269,8 @@ const PanosLab = (() => {
       for (const s of steps) s.check=checkFor(s,ctx);
       const packet=packetsFor(steps,ctx);
       const ruleName=appDec?.name??sec?.name;
-      const session=outcome==="deliver"&&!sess?{id:sessId,inIf:inIf.id,outIf:outIf.id,realSrc:pkt.src,realSport:pkt.sport,mappedSrc,mappedSport,preNatDst:pkt.dst,realDst,realDport:pkt.dport,app,rule:ruleName,
-        c2s:hp(pkt.src,pkt.sport)+" → "+hp(pkt.dst,pkt.dport)+" ("+inZone+")",s2c:hp(realDst,pkt.dport)+" → "+hp(mappedSrc,mappedSport)+" ("+outZone+")"}:undefined;
+      const session=outcome==="deliver"&&!sess?{id:sessId,inIf:inIf.id,outIf:outIf.id,realSrc:pkt.src,realSport:pkt.sport,mappedSrc,mappedSport,pat:Boolean(snat),preNatDst:pkt.dst,realDst,realDport:pkt.dport,app,rule:ruleName,
+        c2s:hp(pkt.src,pkt.sport)+" → "+hp(pkt.dst,pkt.dport)+" ("+inZone+")",s2c:hp(realDst,pkt.dport)+" → "+hp(mappedSrc,mappedSport)+(snat?" ≈":"")+" ("+outZone+")"}:undefined;
       return {nodes,links,steps,outcome,packet,legs:steps.some((s)=>s.leg===2)?legs:undefined,protocol,dstPort,srcPort,source:src,destination:dstHost,host:dstLabel,
         unavailableSpine:down,local:false,session,dialect:"panos",application:app,...extra};
     };
@@ -361,7 +361,7 @@ const PanosLab = (() => {
     add("setup","Setup","Set up the session "+sessId+" ≈",
       "Every check passed, so "+fw+" allocates a session with two flows: client to server (c2s, "+hp(pkt.src,pkt.sport)+" → "+hp(pkt.dst,pkt.dport)+") and server to client (s2c, "+hp(realDst,pkt.dport)+" → "+hp(mappedSrc,mappedSport)+"). "+
       "The s2c flow already carries the translated addresses, so the reply will match it. Later packets take the fast path.",
-      [["Session",sessId+" ≈"],["c2s",hp(pkt.src,pkt.sport)+" → "+hp(pkt.dst,pkt.dport)],["s2c",hp(realDst,pkt.dport)+" → "+hp(mappedSrc,mappedSport)]]);
+      [["Session",sessId+" ≈"],["c2s",hp(pkt.src,pkt.sport)+" → "+hp(pkt.dst,pkt.dport)],["s2c",hp(realDst,pkt.dport)+" → "+hp(mappedSrc,mappedSport)+(snat?" ≈":"")]]);
     const a=appDec;
     add("app-id","App-ID",a.permits?"Application "+app+": allowed":"Application "+app+": denied",
       "After the handshake, App-ID identifies the application from the payload: "+app+(flow.app&&flow.app!==appOfPort(protocol,pkt.dport)?", although the port suggests "+appOfPort(protocol,pkt.dport):"")+". The security policy is checked again with it. "+
@@ -374,7 +374,7 @@ const PanosLab = (() => {
     if (!a.permits) return finish("deny",{stopText:"Denied by App-ID: "+app+" ("+a.name+")"});
     add("nat","NAT",dnat&&snat?"Apply NAT":dnat?"Destination NAT "+pkt.dst+" → "+realDst:snat?"Source NAT "+pkt.src+" → "+mappedSrc:"No translation",
       dnat||snat?"The translation decided at the NAT policy lookup is applied now, on egress"+(dnat?": the destination "+pkt.dst+" becomes "+realDst:"")+(snat?(dnat?", and":":")+" the source "+hp(pkt.src,pkt.sport)+" becomes "+hp(mappedSrc,mappedSport)+
-        " (dynamic IP and port: PAN-OS picks the translated port, shown ≈)":"")+". Until here every lookup saw the original addresses.":
+        " (dynamic IP and port: PAN-OS picks the translated port, shown ≈)":"")+". Until here every lookup saw the original addresses."+(snat?" DIPP does not preserve the source port (unlike PAT that keeps the real port when it is free).":""):
         "No NAT rule matched"+(natRule?" a translation ("+natRule.rule.id+" is a no-NAT rule)":"")+": the addresses stay real.",
       [["Rule",natRule?natRule.rule.id:"None"],["Source",snat?hp(pkt.src,pkt.sport)+" → "+hp(mappedSrc,mappedSport)+" ≈":pkt.src+" (unchanged)"],["Destination",dnat?pkt.dst+" → "+realDst:pkt.dst+" (unchanged)"]],
       dnat||snat?{badge:{text:"NAT → "+(dnat?realDst:mappedSrc),tone:"rewrite"}}:{});
@@ -422,7 +422,7 @@ const PanosLab = (() => {
         {id:"post-nat",label:"Rule names 172.16.1.10: denied",flow:{source:"inet1",destination:"web1",dstPort:443,postNatIp:true}}],
       verify:["test security-policy-match from untrust to dmz source {hosts.inet1.ip} destination 203.0.113.10 protocol 6 destination-port 443  (no match with the post-NAT address in the rule)",
         "show counter global filter delta yes packet-filter yes  (flow_policy_deny, with a packet-diag filter on the client)",
-        "show log traffic direction equal backward  (action deny, rule interzone-default; ≈ filter syntax varies)"]},
+        "show log traffic rule equal interzone-default  (only after overriding interzone-default to log at session end; default rules do not log)"]},
     {id:"pre-nat-zone",group:"Security policy",title:"Destination zone: post-NAT, not untrust",
       summary:"The NAT rule names to untrust (the pre-NAT zone) and that is right. The security rule must not: it uses the zone the translated address is routed to, dmz. A security rule from untrust to untrust for the public address never matches, and interzone-default denies.",
       presets:[
@@ -431,7 +431,7 @@ const PanosLab = (() => {
       verify:["test security-policy-match from untrust to dmz source {hosts.inet1.ip} destination 203.0.113.10 protocol 6 destination-port 443  (the zones the firewall really uses)",
         "show routing route destination {hosts.web1.ip}  (the post-NAT route: ethernet1/3, zone dmz)"]},
     {id:"vpn",group:"NAT",title:"VPN partner: no-NAT rule above DIPP",
-      summary:"Traffic from trust to the VPN partner must keep its real source. NAT rule vpn-no-nat (no translation) sits above trust-dipp, and the first match wins, so the source stays 10.1.1.10. The same host to the Internet still gets DIPP.",
+      summary:"Traffic from trust to the VPN partner must keep its real source. NAT rule vpn-no-nat (no translation) sits above trust-dipp, and the first match wins, so the source stays 10.1.1.10. The same host to the Internet still gets DIPP. On a real PA the partner prefix is routed to a tunnel interface; this no-NAT rule is needed because that tunnel interface is in zone untrust (here it is only routed).",
       presets:[
         {id:"vpn",label:"PC-1 → VPN partner: no NAT",flow:{source:"pc1",destination:"vpn1"}},
         {id:"internet",label:"PC-1 → Internet: DIPP",flow:{source:"pc1",destination:"inet1"}}],
@@ -443,7 +443,7 @@ const PanosLab = (() => {
         {id:"ssl",label:"ssl on 443: allowed",flow:{source:"pc1",destination:"inet1"}},
         {id:"ssh",label:"ssh on 443: denied at App-ID",flow:{source:"pc1",destination:"inet1",app:"ssh"}}],
       verify:["test security-policy-match from trust to untrust source {hosts.pc1.ip} destination {hosts.inet1.ip} protocol 6 destination-port 443 application ssh  (interzone-default)",
-        "show session all filter application ssh  (none left; the traffic log shows end reason policy-deny)",
+        "show session all filter application ssh  (the session is in state DISCARD, end reason policy-deny, until it times out)",
         "show counter global filter delta yes packet-filter yes  (App-ID counters; ≈ names vary by release)"]},
     {id:"state",group:"Session",title:"Replies, sessions and asymmetric return",
       summary:"A reply matches the s2c flow of the session its first packet created: fast path, no security policy, and the session's NAT reversed on egress. When the first packet took another path, there is no session: a TCP packet that is not a SYN is dropped.",
@@ -494,7 +494,7 @@ const PanosLab = (() => {
       "NAT rules (from, to, source, destination, sourceTranslation dynamic-ip-and-port on an interface, destinationTranslation an address object; none = no NAT), security rules (from, to, source, destination, application, service, action) "+
       "and mistakes (the rule rewrites two presets apply). The same file works in both vendor modes. Valid configurations are saved in this browser.",
     notes:["The Firewall pack in Palo Alto PAN-OS mode models one firewall with layer 3 interfaces in one virtual router and one virtual system. A packet that matches no session takes the slow path: the forwarding lookup gives the egress interface and zone of the original destination; "+
-      "the NAT policy is matched on the original packet (from the ingress zone to that pre-NAT zone, first match wins) and, for destination NAT, the route to the translated address gives the post-NAT zone; the security policy is matched on the original (pre-NAT) addresses and the post-NAT zones, first match wins, then intrazone-default (allow) and interzone-default (deny). "+
+      "the NAT policy is matched on the original packet (from the ingress zone to that pre-NAT zone, first match wins) and, for destination NAT, the route to the translated address gives the post-NAT zone; the security policy is matched on the original (pre-NAT) addresses and the post-NAT zones, first match wins, then intrazone-default (allow) and interzone-default (deny); neither default rule logs by default. "+
       "The session is set up with its c2s and s2c flows; App-ID identifies the application after the handshake and the security policy is checked again with it (service application-default allows an application only on its default ports); NAT is applied as the packet leaves. "+
       "A packet that matches a session takes the fast path, and a TCP packet that is not a SYN without a session is dropped (flow_tcp_non_syn_drop).",
       "Not modelled: zone protection and DoS profiles, PBF, decryption, security profiles and threat inspection, App-ID shifts beyond one identification, application overrides, multiple virtual routers or virtual systems, U-turn NAT, bidirectional static NAT, DIPP pool exhaustion, IPsec tunnels (the VPN partner is only routed), User-ID, HA, and IPv6. "+
