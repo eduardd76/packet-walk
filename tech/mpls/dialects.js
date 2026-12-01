@@ -96,6 +96,8 @@ const MplsDialects = (() => {
   // SR OS: a port is slot/MDA/connector/breakout; a subinterface is a SAP with its dot1q tag (port:tag); a bundle is a LAG.
   const SROS_IF=/^(?:(?:GigabitEthernet|TenGigE|TwentyFiveGigE|FortyGigE|FiftyGigE|HundredGigE|TwoHundredGigE|FourHundredGigE|Gi|Te|TF|Fo|Hu|FH|Ethernet)(\d+(?:\/\d+)*)|(?:ge|xe|et)-(\d+\/\d+\/\d+)|(?:Bundle-Ether|BE|Port-Channel|ae)(\d+))(?:\.(\d+))?$/;
   function srosParts(name) {
+    const sr=typeof name==="string"?/^(\d+\/\d+\/c\d+\/\d+|lag-\d+)(:\d+)?$/.exec(name):null;
+    if (sr) return {port:sr[1],tag:sr[2]??""}; // already an SR OS port or SAP
     const m=typeof name==="string"?SROS_IF.exec(name):null;
     if (!m) return null;
     const tag=m[4]&&m[4]!=="0"?":"+m[4]:"";

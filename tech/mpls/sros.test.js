@@ -93,9 +93,9 @@ describe("SR OS plumbing", () => {
   test("SR OS port and SAP names", () => {
     const ports = [["Gi0/0/0/1", "1/1/c1/1"], ["GigabitEthernet0/0/1/2", "1/2/c2/1"], ["TenGigE0/0/0/7", "1/1/c7/1"], ["HundredGigE0/0/0/1", "1/1/c1/1"],
       ["Ethernet3", "1/1/c3/1"], ["Ethernet1/2", "1/2/c2/1"], ["ge-0/0/3", "1/1/c3/1"], ["Bundle-Ether10", "lag-10"], ["Port-Channel10", "lag-10"], ["ae10", "lag-10"],
-      ["Gi0/0/0/0", "Gi0/0/0/0"], ["irb.100", "irb.100"]];
+      ["Gi0/0/0/0", "Gi0/0/0/0"], ["irb.100", "irb.100"], ["1/2/c3/1", "1/2/c3/1"], ["lag-5", "lag-5"]];
     for (const [a, b] of ports) assert.equal(D.srosPort(a), b, a);
-    const saps = [["Gi0/0/0/4.100", "1/1/c4/1:100"], ["Bundle-Ether10.20", "lag-10:20"], ["ge-0/0/4.100", "1/1/c4/1:100"], ["xe-0/0/3.0", "1/1/c3/1"], ["Gi0/0/0/5", "1/1/c5/1"]];
+    const saps = [["Gi0/0/0/4.100", "1/1/c4/1:100"], ["Bundle-Ether10.20", "lag-10:20"], ["ge-0/0/4.100", "1/1/c4/1:100"], ["xe-0/0/3.0", "1/1/c3/1"], ["Gi0/0/0/5", "1/1/c5/1"], ["1/1/c4/1:100", "1/1/c4/1:100"], ["lag-10:20", "lag-10:20"]];
     for (const [a, b] of saps) assert.equal(D.srosSap(a), b, a);
     assert.equal(D.srosText("on Gi0/0/0/1 and Gi0/0/0/4.100"), "on 1/1/c1/1 and 1/1/c4/1:100");
   });
@@ -224,16 +224,42 @@ describe("SR OS L3VPN + SR", () => {
     }
   });
 });
-describe("SR OS SR-TE + TI-LFA", () => {
-  test.todo("every available preset walks like IOS XR");
-  test.todo("every step has an SR OS command, and no SR OS text uses another vendor's word");
+describe("SR OS everywhere", () => {
+  // Beyond the presets: every pair of endpoints, with every failure and every option, in every flavor.
+  test("SR OS walks off the presets (every endpoint pair, failure and option) match IOS XR step for step and never leak", () => {
+    let n = 0;
+    for (const f of FLAVORS) {
+      const ref = variant("iosxr", f), tech = variant("sros", f), idx = ref.validate(ref.sample);
+      const ends = ref.ui.endpoints(ref.sample, idx).map(([id]) => id);
+      const fails = [undefined, ...(ref.ui.failable?.choices(ref.sample) ?? []).map(([id]) => id)];
+      const opts = [{}, ...(ref.ui.options ?? []).map((o) => ({[o.key]: !o.default}))];
+      for (const source of ends) for (const destination of ends) {
+        if (source === destination) continue;
+        for (const unavailableSpine of fails) for (const o of opts) {
+          if (unavailableSpine !== undefined && Object.keys(o).length) continue;
+          const flow = {protocol: "TCP", dstPort: 443, source, destination, unavailableSpine, ...o};
+          let x;
+          try { x = ref.trace(ref.sample, idx, flow); } catch { continue; }
+          const run = tech.trace(tech.sample, idx, flow), id = f + " " + JSON.stringify(flow);
+          n++;
+          for (const s of run.steps) assert.ok(s.check?.cmd && s.check.why && s.check.on, id + " " + s.id + " has a command");
+          for (const t of runTexts(run)) assert.deepEqual(leaks(t), [], id + ": " + t);
+          if (orderedDiffers(flow, x)) continue;
+          assert.equal(run.outcome, x.outcome, id);
+          assert.deepEqual(run.steps.map((s) => s.id + "@" + s.at), x.steps.map((s) => s.id + "@" + s.at), id);
+        }
+      }
+    }
+    assert.ok(n > 500, n + " walks");
+  });
+  test("SR OS use cases, notes, options and labels never use another vendor's word, and no preset is unavailable", () => {
+    for (const f of FLAVORS) {
+      const tech = variant("sros", f), kit = tech.useCases;
+      for (const t of uiTexts(uiOf(tech))) {
+        assert.deepEqual(leaks(t), [], f + ": " + t);
+        assert.doesNotMatch(t, /\{[a-zA-Z]+\.[\w.-]+\}/, f + ": an unresolved placeholder in " + t);
+      }
+      for (const u of kit.packs) for (const p of u.presets) assert.equal(kit.unavailableReason?.(p, C.demo), undefined, f + "/" + u.id + "/" + p.id);
+    }
+  });
 });
-describe("SR OS RSVP-TE + FRR", () => {
-  test.todo("every available preset walks like IOS XR");
-  test.todo("every step has an SR OS command, and no SR OS text uses another vendor's word");
-});
-describe("SR OS L2VPN", () => {
-  test.todo("every available preset walks like IOS XR");
-  test.todo("every step has an SR OS command, and no SR OS text uses another vendor's word");
-});
-
