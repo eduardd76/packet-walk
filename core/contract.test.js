@@ -13,6 +13,57 @@ for (const dir of fs.readdirSync(techDir)) {
   if (fs.existsSync(file)) require(file);
 }
 
+// What the scene and the app need from any run. Branches (optional): step.from names an earlier step
+// (the copy leaves that step's node), step.to an Endpoint linked to the step's node (the copy is handed to it),
+// step.result the result line for that step.
+function sceneContract(run) {
+  assert.ok(["deliver", "deny", "unreachable", "unsupported"].includes(run.outcome), "outcome " + run.outcome);
+  assert.ok(run.nodes.web && run.nodes.app, "the source and destination nodes are named web and app");
+  for (const [id, node] of Object.entries(run.nodes)) {
+    assert.ok(node.label && Array.isArray(node.xyz) && node.xyz.length === 3, id + " needs a label and xyz");
+  }
+  for (const [a, b] of run.links) assert.ok(run.nodes[a] && run.nodes[b], "link " + a + "-" + b + " uses known nodes");
+  assert.ok(run.steps.length > 0);
+  assert.equal(new Set(run.steps.map((s) => s.id)).size, run.steps.length, "step IDs are unique");
+  run.steps.forEach((s, i) => {
+    assert.ok(run.nodes[s.at], s.id + " happens on a known node");
+    if (s.to !== undefined) for (const [no, why] of [[s.id === "ingress", "ingress"], [s.id === "transit", "transit"], [s.via !== undefined, "a via step"]])
+      assert.ok(!no, s.id + ": no to on " + why + " (its path does not end on its own node)");
+    assert.ok(s.label && s.title && s.detail && Array.isArray(s.facts), s.id + " has label, title, detail, facts");
+    if (s.id === "transit") assert.ok(run.nodes[run.spine], "transit needs run.spine");
+    if (s.from !== undefined) assert.ok(run.steps.slice(0, i).some((p) => p.id === s.from), s.id + ": from " + s.from + " names an earlier step");
+    if (s.to !== undefined) {
+      assert.equal(run.nodes[s.to]?.type, "Endpoint", s.id + ": to " + s.to + " is an Endpoint node");
+      assert.ok(run.links.some(([a, b]) => (a === s.to && b === s.at) || (b === s.to && a === s.at)), s.id + ": to " + s.to + " is linked to " + s.at);
+    }
+    if (s.result !== undefined) assert.ok(typeof s.result === "string" && s.result.trim().length > 0, s.id + ": result is a non-empty string");
+  });
+}
+
+// A replicated packet: one copy goes on to "app", others branch off the router that copied it (core/branch-fixture.js).
+const branchFixture = require("./branch-fixture.js");
+test("a run with branches meets the scene contract", () => {
+  sceneContract(branchFixture());
+  sceneContract(branchFixture({dropBranch: true}));
+});
+test("the contract rejects broken branches", () => {
+  const broken = (change) => { const run = branchFixture(); change(run.steps); return run; };
+  assert.throws(() => sceneContract(broken((s) => { s[4].from = "deliver-2"; })), /names an earlier step/);
+  assert.throws(() => sceneContract(broken((s) => { s[4].from = "nowhere"; })), /names an earlier step/);
+  assert.throws(() => sceneContract(broken((s) => { s[5].to = "r2"; })), /is an Endpoint/);
+  assert.throws(() => sceneContract(broken((s) => { s[5].to = "app"; })), /is linked to r3/);
+  assert.throws(() => sceneContract(broken((s) => { s[5].result = " "; })), /result is a non-empty string/);
+  // to is drawn only after steps whose path ends on their own node: never on ingress, transit or a via step.
+  assert.throws(() => sceneContract(broken((s) => { s[4].to = "rcv-b"; s[4].via = "r2"; })), /no to on a via step/);
+  assert.throws(() => sceneContract(broken((s) => { s[0].to = "web"; })), /no to on ingress/);
+  assert.throws(() => sceneContract(broken((s) => { s[4].id = "transit"; s[4].to = "rcv-b"; })), /no to on transit/);
+  assert.doesNotThrow(() => sceneContract(broken((s) => { s[4].from = undefined; s[5].result = undefined; s[5].to = undefined; })), "undefined fields are absent");
+});
+test("prior follows the branch: the second copy continues from the replicating step", () => {
+  const run = branchFixture();
+  assert.deepEqual(run.steps.map((_, i) => PacketWalk.prior(run, i)), [-1, 0, 1, 2, 1, 4]);
+});
+
 test("every technology pack names its vendor (the header lists vendors first)", () => {
   for (const t of PacketWalk.techs()) assert.ok(PacketWalk.vendorsOf(t.id).length, t.id + " needs vendor (or a vendor per dialect)");
 });
@@ -51,20 +102,7 @@ for (const [tech, name] of variants) {
     for (const preset of useCase.presets) {
       test(name + " / " + useCase.id + " / " + preset.id + ": the run meets the scene contract", () => {
         const index = tech.validate(tech.sample);
-        const run = tech.trace(tech.sample, index, tech.useCases.resolveFlow(preset, tech.sample));
-        assert.ok(["deliver", "deny", "unreachable", "unsupported"].includes(run.outcome), "outcome " + run.outcome);
-        assert.ok(run.nodes.web && run.nodes.app, "the source and destination nodes are named web and app");
-        for (const [id, node] of Object.entries(run.nodes)) {
-          assert.ok(node.label && Array.isArray(node.xyz) && node.xyz.length === 3, id + " needs a label and xyz");
-        }
-        for (const [a, b] of run.links) assert.ok(run.nodes[a] && run.nodes[b], "link " + a + "-" + b + " uses known nodes");
-        assert.ok(run.steps.length > 0);
-        assert.equal(new Set(run.steps.map((s) => s.id)).size, run.steps.length, "step IDs are unique");
-        for (const s of run.steps) {
-          assert.ok(run.nodes[s.at], s.id + " happens on a known node");
-          assert.ok(s.label && s.title && s.detail && Array.isArray(s.facts), s.id + " has label, title, detail, facts");
-          if (s.id === "transit") assert.ok(run.nodes[run.spine], "transit needs run.spine");
-        }
+        sceneContract(tech.trace(tech.sample, index, tech.useCases.resolveFlow(preset, tech.sample)));
       });
       test(name + " / " + useCase.id + " / " + preset.id + ": every step has a packet for the x-ray", () => {
         const index = tech.validate(tech.sample);

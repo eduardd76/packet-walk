@@ -32,3 +32,30 @@ test("legColor: a run's own leg colour wins, else cyan then violet; no leg, no c
 test("legColor: legs past the third still get a colour, so the strip and the scene agree", () => {
   assert.equal(Core.legColor({},4),"#7fb8a8");
 });
+
+// The inspector's result line (core/app.js): resultLine(run, i) → {text, bad}; bad lines are drawn red.
+const n = (label) => ({label});
+const base = {host:"Host B",nodes:{r1:n("R1"),r2:n("R2"),b:n("Receiver B")}};
+test("resultLine: a linear run reads as before (evaluating, permitted, delivered, dropped, stop)", () => {
+  const run = {...base,outcome:"deliver",steps:[{id:"ingress",at:"r1"},{id:"policy",at:"r1"},{id:"deliver",at:"r2"}]};
+  assert.deepEqual(run.steps.map((_,i)=>Core.resultLine(run,i)),
+    [{text:"Evaluating flow",bad:false},{text:"Permitted",bad:false},{text:"Delivered to Host B",bad:false}]);
+  assert.deepEqual(Core.resultLine({...run,deliverText:"Gateway replied"},2),{text:"Gateway replied",bad:false});
+  const denied = {...base,outcome:"deny",steps:[{id:"ingress",at:"r1"},{id:"policy",at:"r1"}]};
+  assert.deepEqual(Core.resultLine(denied,1),{text:"Dropped on R1",bad:true});
+  const stop = {...base,outcome:"unreachable",steps:[{id:"stop",at:"r1"}]};
+  assert.deepEqual(Core.resultLine(stop,0),{text:"No fabric path",bad:true});
+  assert.deepEqual(Core.resultLine({...stop,outcome:"unsupported"},0),{text:"Unsupported path",bad:true});
+  assert.deepEqual(Core.resultLine({...stop,stopText:"Left via L3Out"},0),{text:"Left via L3Out",bad:true});
+});
+test("resultLine: several drops each read as dropped; step.result wins, also on the last step", () => {
+  const run = {...base,outcome:"deliver",steps:[{id:"replicate",at:"r1"},{id:"cut",at:"r1",drop:true},{id:"deliver",at:"r2"},
+    {id:"copy-2",at:"r2",from:"replicate",to:"b"},{id:"copy-3",at:"r2",from:"replicate",drop:true,result:"TTL below threshold 16"}]};
+  assert.deepEqual(Core.resultLine(run,1),{text:"Dropped on R1",bad:true});
+  assert.deepEqual(Core.resultLine(run,3),{text:"Delivered to Receiver B",bad:false});
+  assert.deepEqual(Core.resultLine(run,4),{text:"TTL below threshold 16",bad:true});
+  run.steps[3].result = "Delivered to PC-C";
+  assert.deepEqual(Core.resultLine(run,3),{text:"Delivered to PC-C",bad:false});
+  run.steps[2].to = "b";
+  assert.deepEqual(Core.resultLine(run,2),{text:"Delivered to Receiver B",bad:false},"deliver with to names to, not run.host");
+});

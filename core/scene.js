@@ -8,6 +8,9 @@
 // step.leg + run.legs (one colour and one band of blocks per leg), step.badge {text, tone} (a verdict pill).
 // Step IDs with roles: ingress (enters from the "web" node), transit (via run.spine),
 // deliver (exits to the "app" node), policy (red when run.outcome is "deny").
+// Branches (a replicated packet): step.from (the copy's path starts at that earlier step; hop, transit, via and deliver
+// still shape the rest), step.to (an endpoint the copy is handed to, drawn like deliver to "app"; not on ingress, transit
+// or via steps); every branch stays drawn, and a step with drop:true stays red.
 
 function createScene(canvas, onSelect) {
   const ctx = canvas.getContext("2d");
@@ -361,22 +364,31 @@ function createScene(canvas, onSelect) {
     const current=run.steps[step];
     const xyz=(id)=>run.nodes[id].xyz;
     const stagePoint=(stage)=>steps.get(stage.id)??xyz(stage.at);
-    const denied=step===PacketWalk.dropIndex(run);
+    // A branch step with drop:true stays red (other copies may still be delivered); else the run's drop step.
+    const dropAt=PacketWalk.dropIndex(run), dropped=(i)=>i===dropAt||Boolean(run.steps[i]?.drop);
+    const denied=dropped(step);
     // step.leg: the walk's legs (run.legs, e.g. before and after a firewall) each get a colour for the path they leave behind.
     const legColor=(leg)=>PacketWalk.legColor(run,leg)??"#458e7f";
     const paths=run.steps.map((stage,index) => {
-      const prior=run.steps[index-1];
+      // The step this one continues from: step.from (a copy branching off an earlier step), else the one before.
+      const prior=run.steps[PacketWalk.prior(run,index)];
       const destination=stagePoint(stage);
+      const front=[destination[0],destination[1],xyz(stage.at)[2]+(sizes[stage.at]?.hd??1.35)+.02];
+      // step.to: after the step the copy leaves through the device's front to that endpoint, as deliver does to "app".
+      const out=stage.to?[front,xyz(stage.to)]:[];
+      // step.from (an earlier step) only moves where the path starts, to that step's block; every rule below still applies.
+      const branch=stage.from!==undefined&&run.steps.slice(0,index).some((s)=>s.id===stage.from);
       const path=(() => {
         // step.hop: the packet moves straight from the previous step's node to this one (a direct device link).
-        if (stage.hop&&prior) return [stagePoint(prior),destination];
+        if (stage.hop&&prior) return [stagePoint(prior),destination,...out];
         if (stage.id==="transit") return [stagePoint(prior),xyz(run.spine),stagePoint(run.steps[index+1])];
         // step.via: the packet crosses that node (e.g. a second spine) between the previous step and the next.
         if (stage.via&&prior) return [stagePoint(prior),xyz(stage.via),stagePoint(run.steps[index+1]??stage)];
         if (stage.id==="ingress") return [xyz("web"),[...destination.slice(0,2),xyz(stage.at)[2]+(sizes[stage.at]?.hd??1.35)+.02],destination];
-        if (stage.id==="deliver") return [stagePoint(prior),destination,[destination[0],destination[1],xyz(stage.at)[2]+(sizes[stage.at]?.hd??1.35)+.02],xyz("app")];
-        if (prior?.at===stage.at) return [stagePoint(prior),destination];
-        return [destination];
+        if (stage.id==="deliver") return [stagePoint(prior),destination,front,xyz(stage.to??"app")];
+        // A branch: the copy moves straight from the step it left from to this one (and on to step.to).
+        if (branch||prior?.at===stage.at) return [stagePoint(prior),destination,...out];
+        return [destination,...out];
       })();
       // A later leg that crosses the same device again bends a little aside there, so both crossings stay visible.
       return stage.leg>1&&(stage.id==="transit"||stage.via)&&path.length>2?path.map((p,i)=>i&&i<path.length-1?[p[0]+.22*(stage.leg-1),p[1],p[2]+.22*(stage.leg-1)]:p):path;
@@ -419,8 +431,9 @@ function createScene(canvas, onSelect) {
           const [ax,ay,az]=xyz(a), [bx,by,bz]=xyz(b), accent=accents[run.nodes[a]?.accent]??accents[run.nodes[b]?.accent];
           const color=down?"#805361":faint?(accent?.faint??"rgba(214,168,92,.35)"):accent?.link??"#d6a85c";
           for (const dz of [-.09,.09]) line([ax,ay+.12,az+dz],[bx,by+.12,bz+dz],color,faint?1:1.6,down?[4,5]:[]);
-          // Shown in full while the packet crosses this link (the current step and the one before sit at its two ends).
-          const touches=[a,b].includes(current.at)&&[a,b].includes(run.steps[step-1]?.at)&&current.at!==run.steps[step-1]?.at;
+          // Shown in full while the packet crosses this link (the current step and the one it continues from sit at its two ends).
+          const before=run.steps[PacketWalk.prior(run,step)]?.at;
+          const touches=[a,b].includes(current.at)&&[a,b].includes(before)&&current.at!==before;
           if (style.label&&!faint&&(!small||touches)) {
             const at=(t)=>[ax+(bx-ax)*t,ay+(by-ay)*t+.42,az+(bz-az)*t];
             put(style.label,at(.5),down?"#c98793":accent?.linkLabel??"#e9c88a",small?8:10,touches?4:6,
@@ -490,7 +503,8 @@ function createScene(canvas, onSelect) {
     paths.slice(0,step+1).forEach((path,index) => {
       const stage=run.steps[index];
       if (!showFabric && stage.at!==camera.target) return;
-      const color=index===step?(denied?red:mint):stage.leg?legColor(stage.leg):"#458e7f";
+      // A branch dropped earlier keeps a dim red path, so the copies that died stay visible beside the delivered ones.
+      const color=index===step?(denied?red:mint):dropped(index)?"#b0565c":stage.leg?legColor(stage.leg):"#458e7f";
       for (let i=1;i<path.length;i++) line(path[i-1],path[i],color,index===step?2.7:stage.leg?(small?2:1.7):1.35);
     });
 
@@ -501,7 +515,7 @@ function createScene(canvas, onSelect) {
       for (const {stage,xyz:point,index,hw,hd} of entries) {
         const isCurrent=index===step;
         const palette=isCurrent?(denied?palettes.blocked:palettes.active):
-          index>=0&&index<step?palettes.done:palettes.step;
+          index>=0&&index<step?(dropped(index)?palettes.blocked:palettes.done):palettes.step;
         const faces=box(point,hw,hd,.34,palette,isCurrent?(denied?red:mint):"#537981");
         if (index>=0) hitRegions.push(...faces.map((corners)=>({index,corners})));
         const [cx,cy,cz]=point;
@@ -538,7 +552,7 @@ function createScene(canvas, onSelect) {
         const leaf=node.port&&run.links.find(([a])=>a===id)?.[1];
         if (leaf) {
           const [lx,ly,lz]=xyz(leaf), at=(t)=>[x+(lx-x)*t,y+(ly-y)*t,z+(lz-z)*t];
-          const onPort=(id==="web"&&current.id==="ingress")||(id==="app"&&current.id==="deliver");
+          const onPort=(id==="web"&&current.id==="ingress")||id===(current.to??(current.id==="deliver"?"app":null));
           if (!small||onPort) put(node.port,at(.36),onPort?mint:"#9fc3bd",showFabric?(small?8:10):12,onPort?2:5,
             {alts:[at(.5),at(.22),at(.62),at(.12)],optional:small&&!onPort,maxWidth:scale*3.8});
         }
@@ -588,3 +602,5 @@ function createScene(canvas, onSelect) {
     inset:(px)=>{bottomInset=Math.max(0,Number(px)||0);},
     zoomLimits};
 }
+
+if (typeof module!=="undefined") module.exports=createScene;

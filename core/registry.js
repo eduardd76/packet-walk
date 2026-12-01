@@ -177,8 +177,29 @@ const PacketWalk = (() => {
   // A leg's colour (step.leg, 1-based): run.legs[i].color, else a default (leg 1 cyan, 2 violet, 3 ember); null without a leg.
   const legColor=(run,leg)=>leg?run.legs?.[leg-1]?.color??["#5cc8e6","#b28cff","#f0b48c"][leg-1]??"#7fb8a8":null;
 
+  // The step a step continues from: its step.from (an earlier step: a replicated copy branches off there), else the one before; -1 for the first.
+  const prior=(run,i)=>{
+    const from=run.steps[i]?.from, at=from===undefined?-1:run.steps.findIndex((s)=>s.id===from);
+    return at>=0&&at<i?at:i-1;
+  };
+
+  // The inspector's result line at step i: {text, bad} (bad lines are red). step.result wins; a step with drop:true
+  // (one dropped copy of several) reads as dropped; a step with step.to names the endpoint it handed the copy to.
+  const resultLine=(run,i)=>{
+    const s=run.steps[i], policy=run.steps.findIndex(({id})=>id==="policy"), dropped=i===dropIndex(run)||Boolean(s.drop);
+    const bad=s.id==="stop"||dropped;
+    const text=s.result??(s.id==="deliver"&&!s.to?run.deliverText??"Delivered to "+run.host:
+      s.id==="stop"?run.stopText??(run.outcome==="unsupported"?"Unsupported path":"No fabric path"):
+      dropped?"Dropped on "+run.nodes[s.at].label:
+      s.to?"Delivered to "+run.nodes[s.to].label:
+      policy>=0&&i>=policy?"Permitted":"Evaluating flow");
+    return {text,bad};
+  };
+
   return {
     dropIndex,
+    prior,
+    resultLine,
     legColor,
     registerTech,
     useCaseKit,
