@@ -202,11 +202,11 @@ const DmvpnLab = (() => {
     let route=lpm(sRib,dst.ip);
     const s2s=S.role==="spoke"&&D.role==="spoke";
     if (!route||route.iface==="Null0") {
-      const why=design.isolated.has(S.id)?cause(S)+" So "+S.name+" learned no route over the overlay.":"";
+      const why=design.isolated.has(S.id)?cause(S)+" So "+S.name+" learned no route over the overlay.":design.isolated.has(D.id)?cause(D):"";
       return stop(S.id,"Lookup","No route to "+dst.ip+(route?" (summary to Null0)":""),(why?why+" ":"")+(route?routeText(route)+": the hub's own summary discard route, so the packet is dropped (ICMP unreachable to "+src.ip+").":
         "The global routing table has no route for "+dst.ip+(S.nbma.vrf?" and no default: the default route lives in front-door VRF "+S.nbma.vrf+" (toward the ISP) and is never used for overlay traffic":"")+". The packet is dropped and "+S.name+" sends ICMP unreachable to "+src.ip+"."),
         [["Route",route?routeText(route):"none (global table)"],...(design.isolated.has(S.id)?[["EIGRP neighbors on Tunnel0","none"],[F.ike.has(S.id)?"IKEv2":"NHRP",F.ike.has(S.id)?"NO_PROPOSAL_CHOSEN":"registration rejected"]]:[])],
-        design.isolated.has(S.id)?causeCheck(S,S.name):undefined);
+        design.isolated.has(S.id)?causeCheck(S,S.name):design.isolated.has(D.id)&&S.role==="hub"?causeCheck(D,S.name):undefined);
     }
     // Phase 3: a shortcut installs an NHRP (H) route for the destination prefix, more specific than the summary (or a
     // next-hop override % on an equal EIGRP route). It needs the redirect, ip nhrp shortcut and IKEv2 between the spokes.

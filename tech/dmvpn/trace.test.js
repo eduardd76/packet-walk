@@ -183,3 +183,86 @@ test("PC-2 → PC-1 is symmetric (Phase 3 redirect to Spoke-2)", () => {
   const run = trace({source: "pc2", destination: "pc1"});
   assert.deepEqual(step(run, "hub").badge, {text: "NHRP redirect → Spoke-2", tone: "rewrite"});
 });
+
+test("nhrp:spoke2 — Spoke-2 not registered: no adjacency, the hub's summary sends PC-1 → PC-2 to Null0", () => {
+  const run = trace({source: "pc1", destination: "pc2", unavailableSpine: "nhrp:spoke2"});
+  assert.equal(run.outcome, "unreachable");
+  assert.deepEqual(ids(run), ["ingress", "lookup", "nhrp", "encap", "crypto", "transit", "hub-decrypt", "stop"]);
+  const stop = step(run, "stop");
+  assert.equal(stop.at, "hub1");
+  assert.equal(fact(stop, "Route"), "D 192.168.0.0/16 is a summary, Null0 (AD 5)");
+  assert.match(stop.title, /via Null0/);
+  assert.match(stop.detail, /authentication.*no dynamic multicast mapping.*adjacency never comes up/);
+  assert.equal(stop.check.cmd, "show dmvpn");
+  assert.equal(stop.check.on, "Hub-1");
+  assert.deepEqual(stop.packet.map((l) => l.id), ["ip", "l4"]);
+  assert.deepEqual(run.links.find(([a, b]) => a === "hub1" && b === "spoke2")[2], {kind: "down", label: "NHRP not registered"});
+  // The hub has no route for 192.168.2.0/24, so Server-1 → PC-2 stops on the hub's lookup too.
+  const back = trace({source: "server1", destination: "pc2", unavailableSpine: "nhrp:spoke2"});
+  assert.deepEqual(ids(back), ["ingress", "stop"]);
+  assert.match(fact(step(back, "stop"), "Route"), /Null0/);
+});
+
+test("ike:spoke1 — IKEv2 to the hub fails: no EIGRP neighbor, no route on Spoke-1 (the default is in fVRF INET)", () => {
+  const run = trace({source: "pc1", destination: "server1", unavailableSpine: "ike:spoke1"});
+  assert.equal(run.outcome, "unreachable");
+  assert.deepEqual(ids(run), ["ingress", "stop"]);
+  const stop = step(run, "stop");
+  assert.equal(stop.at, "spoke1");
+  assert.equal(stop.label, "Lookup");
+  assert.equal(fact(stop, "Route"), "none (global table)");
+  assert.equal(fact(stop, "IKEv2"), "NO_PROPOSAL_CHOSEN");
+  assert.equal(fact(stop, "EIGRP neighbors on Tunnel0"), "none");
+  assert.match(stop.detail, /NO_PROPOSAL_CHOSEN.*NHRP registration and the EIGRP hellos too.*front-door VRF INET/);
+  assert.equal(stop.check.cmd, "show crypto ikev2 sa remote 203.0.113.1");
+  // The other spoke still reaches the DC.
+  assert.equal(trace({source: "pc2", destination: "server1", unavailableSpine: "ike:spoke1"}).outcome, "deliver");
+});
+
+test("ike:spoke1-spoke2 with the shortcut asked for: the resolution reply never arrives, traffic stays via the hub", () => {
+  const run = trace({source: "pc1", destination: "pc2", shortcut: true, unavailableSpine: "ike:spoke1-spoke2"});
+  assert.equal(run.outcome, "deliver");
+  assert.deepEqual(ids(run), viaHub);
+  assert.deepEqual(step(run, "hub").badge, {text: "no shortcut", tone: "deny"});
+  assert.match(fact(step(run, "lookup"), "Shortcut"), /none: IKEv2 between Spoke-1 and Spoke-2 is blocked/);
+  assert.equal(fact(step(run, "lookup"), "Route"), "D 192.168.0.0/16 via 10.0.0.1, Tunnel0 (AD 90)");
+  // Phase 2 is stuck the same way: the NHRP miss never resolves.
+  const p2 = trace({source: "pc1", destination: "pc2", phase2: true, shortcut: true, unavailableSpine: "ike:spoke1-spoke2"});
+  assert.deepEqual(ids(p2), viaHub);
+  assert.equal(step(p2, "hub").badge.text, "no shortcut");
+});
+
+test("1500 bytes with DF: dropped at Tunnel0's ip mtu 1400, ICMP 3/4 next-hop MTU 1400 back to the sender", () => {
+  const run = trace({source: "pc1", destination: "server1", protocol: "ICMP", size: 1500, df: true});
+  assert.equal(run.outcome, "unreachable");
+  assert.deepEqual(ids(run), ["ingress", "lookup", "nhrp", "encap"]);
+  const encap = step(run, "encap");
+  assert.equal(encap.drop, true);
+  assert.equal(fact(encap, "ICMP"), "type 3 code 4 to 192.168.1.10, next-hop MTU 1400");
+  assert.equal(encap.check.cmd, "show ip interface Tunnel0 | include MTU");
+  assert.deepEqual(encap.packet.map((l) => l.id), ["ip", "l4"]);
+  assert.equal(field(encap, "ip", "length"), "1500");
+  assert.equal(field(encap, "l4", "bytes"), "8 + 1472");
+});
+
+test("1500 bytes without DF: fragmented before GRE (first fragment 1396, MF), delivered", () => {
+  const run = trace({source: "pc1", destination: "server1", protocol: "UDP", dstPort: 514, size: 1500, df: false});
+  assert.equal(run.outcome, "deliver");
+  assert.deepEqual(ids(run), direct);
+  const encap = step(run, "encap");
+  assert.match(fact(encap, "ip mtu"), /fragmented before GRE \(2 fragments\)/);
+  assert.equal(field(encap, "ip", "length"), "1396");
+  assert.equal(field(encap, "ip", "flags"), "MF (fragment 1 of 2)");
+  assert.equal(field(encap, "outer-ip", "length"), "1420");
+  assert.match(step(run, "deliver").detail, /reassembles the 1500-byte packet/);
+});
+
+test("every step of every walk above has an IOS XE command, and the faults are parsed safely", () => {
+  const flows = [{source: "pc1", destination: "server1"}, {source: "pc1", destination: "pc2"}, {source: "pc1", destination: "pc2", shortcut: true},
+    {source: "pc1", destination: "pc2", phase2: true}, {source: "pc1", destination: "pc2", unavailableSpine: "nhrp:spoke2"},
+    {source: "pc1", destination: "server1", unavailableSpine: "ike:spoke1"}, {source: "pc1", destination: "server1", protocol: "ICMP", size: 1500}];
+  for (const flow of flows) for (const s of trace(flow).steps) assert.ok(s.check?.cmd && s.check.on && s.check.why, JSON.stringify(flow) + " " + s.id);
+  assert.deepEqual(Lab.lib.faults(index, "ike:spoke1-spoke2").pairs, [["spoke1", "spoke2"]]);
+  assert.equal(Lab.lib.faults(index, "nope").pairs.length, 0);
+  assert.equal(trace({source: "pc1", destination: "server1", unavailableSpine: "spoke9"}).outcome, "deliver");
+});
