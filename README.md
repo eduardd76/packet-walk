@@ -306,8 +306,7 @@ The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing
 node --test
 ```
 
-Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` encodes the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/sda/trace.test.js` and `packs.test.js` the SD-Access table, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
-Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` encodes the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
+Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` encodes the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/sda/trace.test.js` and `packs.test.js` the SD-Access table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table and `tech/mpls/l2vpn.test.js` its L2VPN table, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
 
 ## License
 

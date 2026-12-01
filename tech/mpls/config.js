@@ -59,7 +59,7 @@ const MplsConfig = (() => {
       {id:"xc200",name:"XC-200",pwId:200,controlWord:true,mtu:1500,a:{pe:"pe1",interface:"Gi0/0/0/5"},b:{pe:"pe2",interface:"Gi0/0/0/5",mtu:9000}}],
     // A VPLS bridge domain with a full mesh of PWs (VFI) between its PEs. PE3 has no prefix-SID, so its PWs have no LSP.
     bridgeDomains:[
-      {id:"red",name:"VPLS-RED",pwId:300,acs:[{pe:"pe1",interface:"Gi0/0/0/6.300",vlan:300},{pe:"pe1",interface:"Gi0/0/0/7.300",vlan:300},
+      {id:"red",name:"VPLS-RED",group:"BG-RED",pwId:300,acs:[{pe:"pe1",interface:"Gi0/0/0/6.300",vlan:300},{pe:"pe1",interface:"Gi0/0/0/7.300",vlan:300},
         {pe:"pe2",interface:"Gi0/0/0/6.300",vlan:300},{pe:"pe3",interface:"Gi0/0/0/6.300",vlan:300}]}],
     l2hosts:[
       {id:"e1",name:"E1",mac:"0050.5600.0101",ip:"192.168.100.1",attach:{xconnect:"xc100",pe:"pe1",interface:"Gi0/0/0/4.100"}},

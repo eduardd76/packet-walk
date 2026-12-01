@@ -61,6 +61,7 @@ const MplsL2vpn = (() => {
       check(integer(svc.pwId,1,4294967295),svc.name+": pwId is 1–4294967295.");
       check(svc.controlWord===undefined||typeof svc.controlWord==="boolean",svc.name+": controlWord is true or false.");
       check(svc.mtu===undefined||integer(svc.mtu,64,65535),svc.name+": mtu is 64–65535.");
+      check(svc.group===undefined||text(svc.group)&&/^[\w-]{1,32}$/.test(svc.group),svc.name+": the bridge group is a name (letters, digits, - and _).");
     };
     for (const x of cfg.xconnects??[]) {
       common(x);
@@ -123,7 +124,7 @@ const MplsL2vpn = (() => {
       why:"MTU mismatch: the label mapping carries interface MTU "+mtuRemote+", and this side uses "+mtuLocal};
     const label=sidLabel(cfg,r), path=tree.path(to);
     if (label===null) return {up:false,code:"lsp",short:"no LSP to "+loop,
-      why:"no LSP to "+loop+": "+r.name+" advertises no prefix-SID"+(r.ldp?"":" and runs no link LDP")+", so no transport label leads to it"};
+      why:"no LSP to "+loop+": "+r.name+" advertises no prefix-SID, so no transport label leads to it"};
     return {up:true,label,path,cost:tree.dist.get(to),ecmp:tree.ecmp(path)};
   }
 
@@ -137,6 +138,9 @@ const MplsL2vpn = (() => {
     const svc=index.bridgeDomains.get(at.bd);
     return {kind:"bd",svc,ac:svc.acs.find((a)=>a.pe===at.pe&&a.interface===at.interface),pe:index.routers.get(at.pe)};
   }
+  // How show l2vpn … detail prints a PW's state (approximate: wording varies between releases).
+  const xrState=(st)=>st.up?"state is up ( established )":st.code==="lsp"?"state is down ( local ready ) (Transport LSP Down)":"state is down";
+  const plural=(n,one,many)=>n+" "+(n===1?one:many);
   const acText=(ac)=>ac.interface+(ac.vlan!==undefined?" · dot1q "+ac.vlan:" · port mode");
   const mtuOf=(svc,ac)=>ac.mtu??svc.mtu??MTU;
 
@@ -224,7 +228,7 @@ const MplsL2vpn = (() => {
         "The AC is in "+svcText+": "+srcPe.name+" learns "+src.mac+" on this AC (data-plane MAC learning: no protocol carries MAC addresses in VPLS)."),
       [["Interface",sa.ac.interface],["Encapsulation",vlan!==undefined?"dot1q "+vlan+" · tag popped":"Port mode"],["Service",(xc?"Xconnect ":"Bridge domain ")+svc.name],["Source MAC",src.mac]],
       {cmd:"show running-config interface "+sa.ac.interface,why:(vlan!==undefined?"interface "+sa.ac.interface+" l2transport, encapsulation dot1q "+vlan+", rewrite ingress tag pop 1 symmetric":"interface "+sa.ac.interface+" l2transport (the whole port)")+
-        (xc?"; under l2vpn xconnect group … p2p "+svc.name+" it is the AC of the xconnect.":"; under l2vpn bridge group … bridge-domain "+svc.name+" it is an AC of the bridge domain."),approx:false});
+        (xc?"; under l2vpn xconnect group … p2p "+svc.name+" it is the AC of the xconnect.":"; under l2vpn bridge group "+(svc.group??svc.name)+" bridge-domain "+svc.name+" it is an AC of the bridge domain."),approx:false});
     if (srcDown) return stop(srcPe.id,"PE down",srcPe.name+" is unavailable",srcPe.name+" is down: nothing from "+sa.ac.interface+" enters the provider network, and its PWs go down with their targeted LDP sessions.",
       [["PE",srcPe.name+" · down"]],srcPe.name+" down",{cmd:"show mpls ldp neighbor",why:"On another PE: no targeted session to "+srcPe.loopback+" any more."},srcPe.name+" is down");
     if (!sameSvc) return stop(srcPe.id,"Other svc",dst.name+" is not in "+svc.name,
@@ -244,7 +248,7 @@ const MplsL2vpn = (() => {
         "The customer's whole Ethernet frame, MAC addresses included, is the payload: no P router reads it. IS-IS SPF gives "+pathText()+" (metric "+st.cost+")"+(st.ecmp?"; another path has the same metric and a real router would load-share (the twin draws the first)":"")+
         (down&&!path.includes(down)?", avoiding "+name(down)+", which is down":"")+".",
         [["Label stack",imposed.join(" | ")+" (top first)"],["Control word",cw?"Yes":"No"],["IGP path",pathText()+" · metric "+st.cost],["Next hop",name(path[1])]],
-        {cmd:"show cef "+remotePe.loopback+"/32",why:"via "+name(path[1])+", labels imposed {"+(k>1?st.label:"ImplNull")+"}: the transport to "+remotePe.loopback+". The PW label "+pwLbl+" goes under it (show l2vpn forwarding … detail lists it as the PW's imposed label)."},
+        {cmd:"show cef "+remotePe.loopback+"/32",why:"via "+name(path[1])+", labels imposed {"+(k>1?st.label:"ImplNull")+"}: the transport to "+remotePe.loopback+". The PW label "+pwLbl+" goes under it (show l2vpn forwarding … detail location 0/0/CPU0 lists it as the PW's imposed label)."},
         {badge:{text:"push "+imposed.join(" | ")+(cw?" + CW":""),tone:"rewrite"}});
       let swaps=0;
       for (let i=1;i<k;i++) {
@@ -276,21 +280,23 @@ const MplsL2vpn = (() => {
       const mtuA=mtuOf(svc,sa.ac), mtuB=mtuOf(svc,far);
       out.pwText=farPe.loopback+" pw-id "+svc.pwId+(s.up?" · labels "+local+" in, "+remote+" out":" · down ("+s.short+")");
       const signal="Targeted LDP between the loopbacks signals it with a FEC 128 label mapping (PW ID "+svc.pwId+", PW type Ethernet, interface MTU, control word bit). Each PE allocates the label it wants to receive: "+
-        srcPe.name+" advertised "+local+" for frames coming back, "+farPe.name+" advertised "+remote+(s.up?", the label "+srcPe.name+" pushes":"")+". The RD and route targets play no part: an LDP-signalled PW is configured on both ends by its neighbor address and PW ID.";
+        srcPe.name+" advertised "+local+" for frames coming back, "+farPe.name+" advertised "+remote+(s.up?", the label "+srcPe.name+" pushes":"")+". The RD and route targets play no part: an LDP-signalled PW is configured on both ends by its neighbor address and PW ID."+
+        (cw?" The control word is set by a pw-class (encapsulation mpls / control-word) on both PEs; the IOS XR default for Ethernet PWs is no control word.":"");
       add(srcPe.id,"xconnect","Xconnect",s.up?"AC → PW "+svc.pwId+" to "+farPe.name:"PW "+svc.pwId+" to "+farPe.name+" is down",
         "Xconnect "+svc.name+" (p2p) binds "+sa.ac.interface+" to one pseudowire: neighbor "+farPe.loopback+" pw-id "+svc.pwId+". Whatever arrives on the AC goes to the PW, whatever its destination MAC. "+signal+
-        (s.up?"":s.code==="mtu"?" But the MTUs differ: "+srcPe.name+" signals "+mtuA+" and "+farPe.name+" signals "+mtuB+". A PE must not use a label mapping whose interface MTU differs from its own (RFC 4447), so neither side installs the other's label: MTU mismatch, the PW stays down. Set the same MTU on both ACs (or mtu under the l2transport interfaces).":
+        (s.up?"":s.code==="mtu"?" But the MTUs differ: "+srcPe.name+" signals "+mtuA+" and "+farPe.name+" signals "+mtuB+". A PE must not use a label mapping whose interface MTU differs from its own (RFC 4447), so neither side installs the other's label and the PW stays down. Make the AC MTUs match: IOS XR signals the AC's interface MTU minus its L2 header (14 bytes, plus 4 per dot1q tag), so a port with mtu 1514 signals 1500.":
           " But "+s.why+": the PW stays down."),
-        [["PW",farPe.loopback+" pw-id "+svc.pwId+" · "+(s.up?"up":"down")],["Local label",local+" ("+farPe.name+" pushes it toward "+srcPe.name+")"],
+        [["PW",farPe.loopback+" pw-id "+svc.pwId+" · "+(s.up?"up":"down")],["Local label",s.up?local+" ("+farPe.name+" pushes it toward "+srcPe.name+")":local+" (advertised; unused while the PW is down)"],
           ["Remote label",s.up?remote+" ("+srcPe.name+" pushes it)":s.code==="mtu"?remote+" (not used: MTU mismatch)":"None"],["MTU",mtuA+" / "+mtuB],["Control word",cw?"Enabled":"Disabled"],["Signalling","Targeted LDP · FEC 128"]],
-        {cmd:"show l2vpn xconnect neighbor "+farPe.loopback+" pw-id "+svc.pwId+" detail",why:"PW state "+(s.up?"up":"down")+(s.up?"":" ("+s.short+")")+"; MPLS Local / Remote: label "+local+" / "+(s.code==="neighbor"?"unknown":remote)+", MTU "+mtuA+" / "+(s.code==="neighbor"?"unknown":mtuB)+
+        {cmd:"show l2vpn xconnect neighbor "+farPe.loopback+" pw-id "+svc.pwId+" detail",why:"PW: neighbor "+farPe.loopback+", PW ID "+svc.pwId+", "+xrState(s)+(s.code==="lsp"?", LSP : Down":"")+
+          (s.code==="mtu"?"; the detail view shows the PW down; the signalled MTUs differ ("+mtuA+" vs "+mtuB+")":"")+"; MPLS Local / Remote: label "+local+" / "+(s.code==="neighbor"?"unknown":remote)+", MTU "+mtuA+" / "+(s.code==="neighbor"?"unknown":mtuB)+
           ", control word "+(cw?"enabled / enabled":"disabled / disabled")+", PW type Ethernet. show mpls ldp neighbor "+farPe.loopback+" shows the targeted session."},
         {badge:{text:s.up?"PW "+svc.pwId+" up":"PW down: "+s.short,tone:s.up?"permit":"deny"}});
       if (!s.up) return stop(srcPe.id,"PW down","Dropped: PW "+svc.pwId+" is down",
         "With the PW down, "+srcPe.name+" drops every frame from "+sa.ac.interface+": it never pushes a label. "+(s.code==="mtu"?"The label mapping from "+farPe.name+" carried MTU "+mtuB+", which "+srcPe.name+" did not accept; the AC is up but the xconnect is down.":
-          s.code==="lsp"?"The PW has a label but no LSP to ride: give "+farPe.name+"'s loopback a prefix-SID (or run LDP on every router on the path).":"Without the targeted LDP session there is no label mapping at all."),
+          s.code==="lsp"?"The PW has a label but no LSP to ride: give "+farPe.name+"'s loopback a prefix-SID (the twin carries PWs over SR only).":"Without the targeted LDP session there is no label mapping at all."),
         [["PW","Down · "+s.short],["Result","Frame dropped at the AC"]],"PW down: "+s.short,
-        {cmd:"show l2vpn xconnect",why:svc.name+": ST DN (the AC is UP, the PW is DN). The detail view gives the reason: "+s.short+"."},"PW down: "+s.short);
+        {cmd:"show l2vpn xconnect",why:svc.name+": ST DN (the AC is UP, the PW is DN). show l2vpn xconnect … detail shows the PW state; here the cause is: "+s.short+"."},"PW down: "+s.short);
       if (da.ac!==far) return stop(srcPe.id,"Same AC",dst.name+" is on this side of "+svc.name,
         dst.name+" is behind "+sa.ac.interface+" too. A p2p xconnect sends everything from the AC to the PW; two hosts on the same side reach each other through their own switch, not through the PE.",
         [["Service",svc.name]],"same side of "+svc.name,{cmd:"show l2vpn xconnect",why:"One AC and one PW per p2p xconnect."},"Same side of the xconnect","unsupported");
@@ -305,7 +311,7 @@ const MplsL2vpn = (() => {
     }
 
     // ---- VPLS ----
-    const bd=svc, macCmd={cmd:"show l2vpn forwarding bridge-domain mac-address location 0/0/CPU0"};
+    const bd=svc, macCmd={cmd:"show l2vpn forwarding bridge-domain "+(bd.group??bd.name)+":"+bd.name+" mac-address location 0/0/CPU0"};
     const pwOf=(pe)=>"PW to "+name(pe)+" ("+loop(pe)+", pw-id "+bd.pwId+")";
     const local=da.pe.id===srcPe.id;
     const learnable=!broadcast&&flow.learned!==false&&(local||dstPw.state.up);
@@ -326,12 +332,17 @@ const MplsL2vpn = (() => {
       out.flood={copies:{acs,pws:up.map((m)=>m.pe),down:dn.map((m)=>m.pe)}};
       const n=acs.length+up.length;
       const notSent=dn.map((m)=>name(m.pe)+": PW down ("+m.state.short+")").join("; ");
+      const copies=n+" ("+plural(acs.length,"AC","ACs")+", "+plural(up.length,"PW","PWs")+")";
+      const fixable=dn.filter((m)=>m.state.code==="lsp");
+      const mesh="Full mesh: one copy per remote PE. "+(up.length?up.map((m)=>name(m.pe)).join(" and ")+(up.length===1?" gets one":" get one each"):"No remote PE gets one")+
+        dn.map((m)=>"; "+name(m.pe)+" would get "+(dn.length===1&&memberPws.length===2?"the second":"one")+", but its PW is down ("+(m.state.code==="lsp"?"no transport LSP to "+loop(m.pe):m.state.short)+"), so it gets none").join("")+
+        (fixable.length?": with a prefix-SID on "+fixable.map((m)=>name(m.pe)).join(" and ")+" this flood would be "+plural(up.length+fixable.length,"PW copy","PW copies")+(acs.length?" + "+plural(acs.length,"AC copy","AC copies"):""):"")+". ";
       add(srcPe.id,"flood","Flood","Flood: "+n+" cop"+(n===1?"y":"ies"),
-        srcPe.name+" replicates the frame to every other AC of "+bd.name+" on this PE and to every remote PE of the bridge domain over its PW (the VFI is a full mesh, so each remote PE gets exactly one copy: no PE ever relays another's flood). "+
-        "Copies: "+n+" ("+acs.length+" AC, "+up.length+" PW). "+(dn.length?"Not sent: "+notSent+". ":"")+
+        srcPe.name+" replicates the frame to every other AC of "+bd.name+" on this PE and to every remote PE of the bridge domain whose PW is up (no PE ever relays another's flood)."+
+        "Copies: "+copies+". "+mesh+
         (local?"The twin follows the copy to "+da.ac.interface+".":up.some((m)=>m.pe===da.pe.id)?"The twin follows the copy to "+da.pe.name+"; the others travel the same way to their own PE.":"None of them reaches "+dst.name+"."),
-        [["Copies",n+" ("+acs.length+" AC, "+up.length+" PW)"],["To ACs",acs.join(", ")||"None"],["To PWs",up.map((m)=>name(m.pe)).join(", ")||"None"],...(dn.length?[["Not sent",notSent]]:[])],
-        {cmd:"show l2vpn bridge-domain bd-name "+bd.name+" detail",why:"List of ACs: "+bd.acs.filter((a)=>a.pe===srcPe.id).map((a)=>a.interface).join(", ")+"; List of VFI PWs: "+memberPws.map((m)=>"neighbor "+loop(m.pe)+" pw-id "+bd.pwId+" "+(m.state.up?"up":"down")).join(", ")+"."},
+        [["Copies",copies],["Full mesh","One copy per remote PE: "+memberPws.map((m)=>name(m.pe)+(m.state.up?" sent":" none (PW down)")).join(", ")],["To ACs",acs.join(", ")||"None"],["To PWs",up.map((m)=>name(m.pe)).join(", ")||"None"],...(dn.length?[["Not sent",notSent]]:[])],
+        {cmd:"show l2vpn bridge-domain bd-name "+bd.name+" detail",why:"List of ACs: "+bd.acs.filter((a)=>a.pe===srcPe.id).map((a)=>a.interface).join(", ")+"; List of VFIs: VFI "+bd.name+" (up): "+memberPws.map((m)=>"PW: neighbor "+loop(m.pe)+", PW ID "+bd.pwId+", "+xrState(m.state)+(m.state.code==="lsp"?", LSP : Down":"")).join("; ")+"."},
         {badge:{text:"flood ×"+n+(dn.length?" ("+dn.length+" PW down)":""),tone:"rewrite"}});
       if (local) return deliver(srcPe.id,da.ac);
       if (!dstPw.state.up) return stop(srcPe.id,"PW down","No copy reaches "+dst.name,
@@ -352,7 +363,7 @@ const MplsL2vpn = (() => {
       da.pe.name+" receives the PW label "+lbl+(k>1?" alone (the transport label was popped by "+name(path[k-1])+")":"")+". It allocated "+lbl+" for its PW to "+srcPe.name+" in "+bd.name+" (VFI), so it pops the label and the frame enters "+bd.name+
       " on that PW. It learns "+src.mac+" on the "+pwOf(srcPe.id)+": replies will go back on that PW.",
       [["PW label",lbl+" (illustrative)"],["Allocated for",bd.name+" · PW from "+srcPe.name],["Learned",src.mac+" on the PW to "+srcPe.name]],
-      {cmd:"show mpls forwarding labels "+lbl,why:"Local Label "+lbl+", Outgoing Label Pop, Prefix or ID PW("+srcPe.loopback+":"+bd.pwId+"), bridge domain "+bd.name+"."},
+      {cmd:"show mpls forwarding labels "+lbl,why:"Local Label "+lbl+", Outgoing Label Pop, Prefix or ID PW("+srcPe.loopback+":"+bd.pwId+"); the disposition is the bridge domain "+bd.name+" (shown as BD= or point2point depending on platform and release)."},
       {hop:true,badge:{text:lbl+" → "+bd.name,tone:"permit"}});
     const others=membersOf(bd).filter((pe)=>pe!==da.pe.id).map(name);
     if (learnable) {
@@ -364,7 +375,7 @@ const MplsL2vpn = (() => {
       out.egressFlood={acs,pws:[]};
       add(da.pe.id,"split-horizon","Flood ACs","Split horizon: flood to local ACs only",
         da.pe.name+(broadcast?" floods the broadcast too":" does not know "+dstMac+" either, so it floods")+", but only to its ACs ("+acs.join(", ")+"). The frame came from a PW, and the VFI PWs form one split-horizon group: a frame received on a PW is never sent on another PW, "+
-        "not back to "+srcPe.name+(others.length>1?" and not on to "+others.filter((o)=>o!==srcPe.name).join(" or "):"")+". "+srcPe.name+" already sent every remote PE its own copy; relaying would loop frames around the full mesh, which runs no spanning tree.",
+        "not back to "+srcPe.name+(others.length>1?" and not on to "+others.filter((o)=>o!==srcPe.name).join(" or "):"")+". "+srcPe.name+" already sent every remote PE it could reach its own copy; relaying would loop frames around the full mesh, which runs no spanning tree.",
         [["To ACs",acs.join(", ")],["To PWs","None (split horizon: not to "+others.join(" or ")+")"],["Learned",src.mac+" on the PW to "+srcPe.name]],
         {cmd:"show l2vpn bridge-domain bd-name "+bd.name+" detail",why:"The VFI PWs share one split-horizon group (the default for VFI PWs); the ACs are in none, so a frame from a PW floods to the ACs only."},
         {badge:{text:"split horizon: ACs only",tone:"rewrite"}});
@@ -417,27 +428,27 @@ const MplsL2vpn = (() => {
     {id:"mtu",group:"VPWS",title:"PW down: MTU mismatch",
       summary:"XC-200 has MTU 1500 on PE1 and 9000 on PE2. The interface MTU travels in the LDP label mapping, and a PE must not use a mapping whose MTU differs from its own: the PW never comes up, and PE1 drops F1's frames at the AC.",
       presets:[{id:"f1-f2",label:"F1 → F2 (MTU 1500 vs 9000)",flow:{source:"f1",destination:"f2"}}],
-      verify:["show l2vpn xconnect neighbor {routers.pe2.loopback} pw-id {xconnects.xc200.pwId} detail  ({routers.pe1.name}: state down, MTU mismatch: local {xconnects.xc200.mtu}, remote the MTU {routers.pe2.name} signals)",
+      verify:["show l2vpn xconnect neighbor {routers.pe2.loopback} pw-id {xconnects.xc200.pwId} detail  ({routers.pe1.name}: state down; the signalled MTUs differ: local {xconnects.xc200.mtu}, remote the MTU {routers.pe2.name} signals)",
         "show l2vpn xconnect  ({routers.pe1.name}: {xconnects.xc200.name} DN: the AC is UP, the PW is DN)",
         "show mpls ldp neighbor {routers.pe2.loopback}  (the targeted session is up: the PW is down for the MTU alone)"]},
     {id:"vpls-known",group:"VPLS",title:"VPLS: known MAC",
       summary:"VPLS-RED is a bridge domain on PE1, PE2 and PE3 with a full mesh of PWs (VFI, pw-id 300). R2's MAC is already learned on PE1's PW to PE2, so R1's frame goes on that one PW: push PE2's SR label and the PW label PE2 allocated for PE1; PE2 looks the MAC up and sends it on its AC.",
       presets:[{id:"r1-r2",label:"R1 → R2 (MAC known)",flow:{source:"r1",destination:"r2",learned:true}}],
       verify:["show l2vpn bridge-domain bd-name {bridgeDomains.red.name} detail  ({routers.pe1.name}: its ACs and the VFI PWs to {routers.pe2.loopback} and {routers.pe3.loopback})",
-        "show l2vpn forwarding bridge-domain mac-address location 0/0/CPU0  ({routers.pe1.name}: {l2hosts.r2.mac} learned on the PW to {routers.pe2.loopback})",
+        "show l2vpn forwarding bridge-domain {bridgeDomains.red.group}:{bridgeDomains.red.name} mac-address location 0/0/CPU0  ({routers.pe1.name}: {l2hosts.r2.mac} learned on the PW to {routers.pe2.loopback})",
         "show mpls ldp neighbor  ({routers.pe1.name}: targeted sessions to the other members)"]},
     {id:"vpls-flood",group:"VPLS",title:"VPLS: unknown MAC flooded",
       summary:"R2's MAC is not learned yet, so PE1 floods: one copy to its other AC (R4) and one per remote PE over the full mesh. PE3 has no prefix-SID, so its PWs have no LSP and stay down: it gets no copy, and R3 is unreachable. PE2 delivers its copy on its ACs only.",
       presets:[{id:"r1-r2-flood",label:"R1 → R2, MAC unknown",flow:{source:"r1",destination:"r2",learned:false}},
         {id:"r1-r3",label:"R1 → R3 (PW to PE3 down)",flow:{source:"r1",destination:"r3",learned:false}}],
       verify:["show l2vpn bridge-domain bd-name {bridgeDomains.red.name} detail  ({routers.pe1.name}: the PW to {routers.pe2.loopback} up, the PW to {routers.pe3.loopback} down)",
-        "show l2vpn forwarding bridge-domain mac-address location 0/0/CPU0  ({routers.pe1.name}: no entry for {l2hosts.r2.mac} yet)",
+        "show l2vpn forwarding bridge-domain {bridgeDomains.red.group}:{bridgeDomains.red.name} mac-address location 0/0/CPU0  ({routers.pe1.name}: no entry for {l2hosts.r2.mac} yet)",
         "show isis segment-routing label table  ({routers.pe1.name}: no entry for {routers.pe3.loopback}/32: no LSP for the PWs to {routers.pe3.name})"]},
     {id:"split-horizon",group:"VPLS",title:"Split horizon",
       summary:"R2 broadcasts an ARP request. PE2 sends one copy per remote PE; PE1 receives it on a PW and floods it to its two ACs, never to another PW: every PE already got its own copy, and relaying between PWs would loop frames around a mesh that runs no spanning tree.",
       presets:[{id:"r2-r1-arp",label:"R2 ARP for R1 (broadcast)",flow:{source:"r2",destination:"r1",broadcast:true}}],
       verify:["show l2vpn bridge-domain bd-name {bridgeDomains.red.name} detail  ({routers.pe1.name}: the VFI PWs share one split-horizon group)",
-        "show l2vpn forwarding bridge-domain mac-address location 0/0/CPU0  ({routers.pe1.name}: {l2hosts.r2.mac} learned on the PW to {routers.pe2.loopback})"]},
+        "show l2vpn forwarding bridge-domain {bridgeDomains.red.group}:{bridgeDomains.red.name} mac-address location 0/0/CPU0  ({routers.pe1.name}: {l2hosts.r2.mac} learned on the PW to {routers.pe2.loopback})"]},
   ];
   const find=(cfg,type,id)=>cfg[type]?.find((item)=>item.id===id);
   const resolveFlow=(preset)=>({protocol:"TCP",dstPort:443,traffic:"unicast",learned:true,broadcast:false,...preset.flow});
@@ -479,7 +490,7 @@ const MplsL2vpn = (() => {
       "The ingress PE pushes the optional control word, the PW label (S=1) and the SR transport label of the remote PE (SRGB base + its prefix-SID index); P routers swap only the transport label, the penultimate hop pops it (PHP), and the egress PE pops the PW label: straight to the AC for VPWS, into the bridge domain for VPLS. "+
       "A PW is down when the targeted LDP session is down, when the two sides signal different MTUs (the label mapping is not used), or when there is no LSP to the remote loopback (no prefix-SID). "+
       "VPLS learns MAC addresses in the data plane, per bridge domain: a known MAC goes on one PW; unknown unicast and broadcast are flooded to every other local AC and to every remote PE whose PW is up, one copy each; a frame received from a PW is never sent on another PW (split horizon) because the full mesh runs no spanning tree.",
-      "Simplifications: SR transport only (no LDP or RSVP-TE LSPs for the PWs); every PE in an L2VPN service is assumed to run LDP for targeted sessions (the router's ldp flag is about link LDP and LSPs). PW and transport TTLs and the PW label values are illustrative (≈ in the packet x-ray); SR labels, the S bit, push, swap and pop are exact. "+
+      "Simplifications: PW transport is SR only in the twin: a PW to a PE without a prefix-SID stays down whatever LDP runs (a real PE could also use an LDP or RSVP-TE LSP). Every PE in an L2VPN service is assumed to run LDP for targeted sessions (the router's ldp flag is about link LDP and LSPs). PW and transport TTLs and the PW label values are illustrative (≈ in the packet x-ray); SR labels, the S bit, push, swap and pop are exact. "+
       "In the sample, PE3 has no prefix-SID, so the PWs to it have no LSP and stay down; give it one (routers, prefix-SID index) and the flood reaches every remote PE. "+
       "Not modelled: BGP auto-discovery and BGP-signalled VPLS, H-VPLS and spoke PWs, EVPN-VPWS and EVPN-MPLS, MAC withdraw (LDP address withdraw), MAC aging and limits, STP and storm control, control word negotiation (one setting per service), local switching, PW redundancy and preferred paths, VLAN-mode PWs (type 4) and other rewrite options, and FAT or entropy labels. "+
       "Commands follow IOS XR (show l2vpn xconnect, show l2vpn bridge-domain, show l2vpn forwarding, show mpls ldp neighbor); output may differ between releases."],
