@@ -50,7 +50,13 @@ const MplsConfig = (() => {
       {id:"hb1",name:"B1",site:"b1",ip:"172.16.1.10"},
       {id:"hb2",name:"B2",site:"b2",ip:"172.16.2.10"},
       {id:"hc1",name:"C1",site:"c1",ip:"10.30.1.10"},
-      {id:"hc2",name:"C2",site:"c2",ip:"10.30.2.10"}]
+      {id:"hc2",name:"C2",site:"c2",ip:"10.30.2.10"}],
+    // RSVP-TE flavor (tech/mpls/rsvp.js): tunnels with autoroute announce, signalled by RSVP, protected by auto-bypass FRR.
+    // tunnel-te1: strict explicit path (path-option 10) with a dynamic path-option 20 for re-optimization, node protection.
+    // tunnel-te2: dynamic path to PE3 (which has no prefix-SID and sits behind P3, which runs no LDP), link protection.
+    tunnels:[
+      {id:"te1",name:"tunnel-te1",headend:"pe1",tail:"pe2",path:["pe1","p1","p2","pe2"],dynamicFallback:true,frr:"node",autoroute:true},
+      {id:"te2",name:"tunnel-te2",headend:"pe1",tail:"pe3",path:"dynamic",frr:"link",autoroute:true}]
   };
 
   // A route distinguisher or route target: ASN:nn (2-byte ASN with a 32-bit number, or 4-byte ASN with a 16-bit one)
