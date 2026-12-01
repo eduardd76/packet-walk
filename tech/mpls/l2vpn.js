@@ -15,6 +15,7 @@
 const MplsL2vpn = (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const Flavors = typeof MplsFlavors!=="undefined" ? MplsFlavors : require("./flavors.js");
+  const Dialects = typeof MplsDialects!=="undefined" ? MplsDialects : require("./dialects.js");
   const Lab = typeof MplsLab!=="undefined" ? MplsLab : require("./model.js");
   const {spf,sidLabel,Xray}=Lab.lib;
   const {ipNumber,isMac}=Core.net;
@@ -200,7 +201,7 @@ const MplsL2vpn = (() => {
     if (!src||!dst) return notModelled(cfg,index,flow);
     const sa=attachOf(index,src), da=attachOf(index,dst), svc=sa.svc, xc=sa.kind==="xc";
     // Arista EOS words and commands (flow.dialect); IOS XR is the default. dx(IOS XR, EOS). EOS has no LDP-signalled VPLS.
-    const eos=flow.dialect==="eos", dx=(xr,eo)=>eos?eo:xr;
+    const eos=flow.dialect==="eos", junos=flow.dialect==="junos", dx=Dialects.picker(flow.dialect);
     if (eos&&(sa.kind==="bd"||da.kind==="bd")) return notOnEos(cfg,index,flow,sa.kind==="bd"?sa:da);
     const srcPe=sa.pe, sameSvc=sa.svc===da.svc, srcDown=srcPe.id===down;
     const srgb=cfg.srgb.base;

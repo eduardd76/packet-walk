@@ -21,6 +21,7 @@
 // Simplifications are listed in the flavor's notes.
 const MplsRsvp = (() => {
   const Flavors = typeof MplsFlavors!=="undefined" ? MplsFlavors : require("./flavors.js");
+  const Dialects = typeof MplsDialects!=="undefined" ? MplsDialects : require("./dialects.js");
   const Lab = typeof MplsLab!=="undefined" ? MplsLab : require("./model.js");
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const {spf,vrfLookup,sidLabel,Xray}=Lab.lib;
@@ -100,7 +101,7 @@ const MplsRsvp = (() => {
   function trace(cfg,index,flow) {
     const {protocol="TCP",dstPort=443}=flow, srcPort=flow.srcPort??51000;
     // Arista EOS words and commands (flow.dialect); IOS XR is the default. dx(IOS XR, EOS).
-    const eos=flow.dialect==="eos", dx=(xr,eo)=>eos?eo:xr;
+    const eos=flow.dialect==="eos", junos=flow.dialect==="junos", dx=Dialects.picker(flow.dialect);
     const src=index.hosts.get(flow.source), dstEp=index.hosts.get(flow.destination);
     const srcSite=index.sites.get(src.site), vrf=index.vrfs.get(srcSite.vrf), srcPe=index.routers.get(vrf.pe);
     const dstIp=dstEp.ip, fail=failureOf(cfg,index,flow);

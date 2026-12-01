@@ -205,7 +205,7 @@ const MplsLab = (() => {
   // flow.flavor (te, rsvp, l2vpn) hands the walk to that flavor's own model; l3vpn (or none) is this file.
   function trace(cfg,index,flow) {
     // Arista EOS: the same walk over the lab as an EOS router names it (Ethernet1, not Gi0/0/0/1).
-    if (flow.dialect==="eos") ({cfg,index}=Dialects.labFor("eos",cfg,index));
+    if (flow.dialect==="eos"||flow.dialect==="junos") ({cfg,index}=Dialects.labFor(flow.dialect,cfg,index));
     if (flow.flavor&&flow.flavor!=="l3vpn") {
       const Flavors=typeof MplsFlavors!=="undefined"?MplsFlavors:require("./flavors.js"), f=Flavors.get(flow.flavor);
       if (!f) throw new Error("Unknown MPLS flavor "+flow.flavor+".");
@@ -216,7 +216,7 @@ const MplsLab = (() => {
   function traceL3vpn(cfg,index,flow) {
     const {protocol="TCP",dstPort=443,unavailableSpine}=flow;
     const srcPort=flow.srcPort??51000, down=unavailableSpine, ldp=Boolean(flow.ldp), expNull=Boolean(flow.explicitNull);
-    const eos=flow.dialect==="eos", dx=(xr,eo)=>eos?eo:xr;
+    const eos=flow.dialect==="eos", junos=flow.dialect==="junos", dx=Dialects.picker(flow.dialect);
     const src=index.hosts.get(flow.source), dstEp=index.hosts.get(flow.destination);
     const srcSite=index.sites.get(src.site), vrf=index.vrfs.get(srcSite.vrf), srcPe=index.routers.get(vrf.pe);
     const dstIp=dstEp.ip, intendedPe=index.routers.get(index.vrfs.get(index.sites.get(dstEp.site).vrf).pe);

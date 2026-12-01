@@ -1,12 +1,19 @@
 "use strict";
-// MPLS vendor dialects: IOS XR (the default, the words the walks were written in) and Arista EOS. The model, the
-// lab and the packets are the same in every dialect; each walk picks its words and commands by flow.dialect, and
-// this file holds what they share: EOS interface and tunnel names, and the lab as an EOS router would name it.
-//   Interface names: Gi0/0/0/1 → Ethernet1, Gi0/0/1/2 → Ethernet1/2 (leading zero slots dropped), Gi0/0/0/4.100 →
+// MPLS vendor dialects: IOS XR (the default, the words the walks were written in), Arista EOS and Juniper Junos.
+// The model, the lab and the packets are the same in every dialect (one exception: Junos LDP ordered control, in
+// model.js); each walk picks its words and commands by flow.dialect with picker(dialect) → dx(xr, eos, junos), and
+// this file holds what they share: interface and tunnel names, and the lab as each vendor's router would name it.
+//   EOS: Gi0/0/0/1 → Ethernet1, Gi0/0/1/2 → Ethernet1/2 (leading zero slots dropped), Gi0/0/0/4.100 →
 //   Ethernet4.100, Bundle-Ether10 → Port-Channel10; any other name is kept. Tunnels: tunnel-te1 → TE1.
+//   Junos: logical interfaces always carry a unit: Gi0/0/0/1 → ge-0/0/1.0, Gi0/0/1/2 → ge-0/1/2.0 (the last three
+//   numbers: FPC/PIC/port), Gi0/0/0/4.100 → ge-0/0/4.100, TenGigE → xe-, 25G and faster → et-, Bundle-Ether10 →
+//   ae10.0 (EOS names map the same way: Ethernet4.100 → ge-0/0/4.100). Tunnels are LSPs named head-to-tail
+//   (tunnel-te1 from PE1 to PE2 → PE1-to-PE2; PE1-to-PE2-2 for a second one between the same two routers).
 //   The lab file keeps whatever names were typed; only what a walk shows changes.
 const MplsDialects = (() => {
-  const list=[["iosxr","Cisco IOS XR","Cisco"],["eos","Arista EOS","Arista"]];
+  const list=[["iosxr","Cisco IOS XR","Cisco"],["eos","Arista EOS","Arista"],["junos","Juniper Junos","Juniper"]];
+  // dx(IOS XR, EOS, Junos): the text of the walk's dialect; a Junos text not written yet shows as a marker the tests catch.
+  const picker=(dialect)=>dialect==="eos"?(xr,eo)=>eo:dialect==="junos"?(xr,eo,jn)=>jn===undefined?"[junos?]":jn:(xr)=>xr;
   const PHYS="GigabitEthernet|TenGigE|TwentyFiveGigE|FortyGigE|FiftyGigE|HundredGigE|TwoHundredGigE|FourHundredGigE|Gi|Te|TF|Fo|Hu|FH";
   const IF=new RegExp("^(?:("+PHYS+")|(Bundle-Ether|BE))(\\d+(?:/\\d+)*)(\\.\\d+)?$");
   function eosInterface(name) {
@@ -23,32 +30,57 @@ const MplsDialects = (() => {
   const eosText=(text)=>typeof text==="string"?text.replace(IF_TEXT,(m)=>eosInterface(m)):text;
   const eosTunnel=(name)=>typeof name==="string"?name.replace(/^tunnel-te(\d+)$/,"TE$1"):name;
 
-  // The lab with EOS names: sites, attachment circuits, L2 hosts and tunnels.
-  function eosConfig(cfg) {
+  // Junos: the media prefix by speed, the last three numbers as FPC/PIC/port, and a unit (.0 unless a subinterface).
+  const JUNOS_IF=/^(?:(GigabitEthernet|Gi)|(TenGigE|Te)|(TwentyFiveGigE|FortyGigE|FiftyGigE|HundredGigE|TwoHundredGigE|FourHundredGigE|TF|Fo|Hu|FH)|(Ethernet)|(Bundle-Ether|BE|Port-Channel))(\d+(?:\/\d+)*)(\.\d+)?$/;
+  function junosInterface(name) {
+    if (typeof name!=="string") return name;
+    const m=JUNOS_IF.exec(name);
+    if (!m) return /^(?:ge|xe|et)-\d+\/\d+\/\d+$|^ae\d+$/.test(name)?name+".0":name;
+    const unit=m[7]??".0";
+    if (m[5]) return "ae"+m[6]+unit;
+    const parts=m[6].split("/");
+    while (parts.length<3) parts.unshift("0");
+    return (m[2]?"xe":m[3]?"et":"ge")+"-"+parts.slice(-3).join("/")+unit;
+  }
+  const junosPhysical=(name)=>{ const j=junosInterface(name); return typeof j==="string"?j.replace(/\.\d+$/,""):j; };
+  const junosText=(text)=>typeof text==="string"?text.replace(IF_TEXT,(m)=>junosInterface(m)):text;
+  // An LSP is named after its routers: PE1-to-PE2, then PE1-to-PE2-2, -3 … for later tunnels between the same two.
+  function junosLsp(t,cfg) {
+    const name=(id)=>cfg.routers.find((r)=>r.id===id)?.name??id;
+    const same=(cfg.tunnels??[]).filter((o)=>o.headend===t.headend&&o.tail===t.tail), n=same.findIndex((o)=>o.id===t.id);
+    return name(t.headend)+"-to-"+name(t.tail)+(n>0?"-"+(n+1):"");
+  }
+
+  // The lab with another vendor's names: sites, attachment circuits, L2 hosts and tunnels.
+  function renamed(cfg,ifName,tunnelName) {
     const next=JSON.parse(JSON.stringify(cfg));
-    const ac=(a)=>{ if (a&&typeof a.interface==="string") a.interface=eosInterface(a.interface); };
+    const ac=(a)=>{ if (a&&typeof a.interface==="string") a.interface=ifName(a.interface); };
     for (const s of next.sites??[]) ac(s);
     for (const x of next.xconnects??[]) { ac(x.a); ac(x.b); }
     for (const bd of next.bridgeDomains??[]) for (const a of bd.acs??[]) ac(a);
     for (const h of next.l2hosts??[]) ac(h.attach);
-    for (const t of next.tunnels??[]) t.name=eosTunnel(t.name);
+    for (const t of next.tunnels??[]) t.name=tunnelName(t,cfg);
     return next;
   }
-  // What a walk in dialect d runs on: the lab as is (IOS XR), or with EOS names (validated again, once per lab). If
-  // two names collapse into one on EOS (Gi0/0/0/1 and Te0/0/0/1 on one PE), the walk keeps the lab's own names.
-  const cache=new WeakMap();
+  const eosConfig=(cfg)=>renamed(cfg,eosInterface,(t)=>eosTunnel(t.name));
+  const junosConfig=(cfg)=>renamed(cfg,junosInterface,junosLsp);
+  // What a walk in dialect d runs on: the lab as is (IOS XR), or with EOS or Junos names (validated again, once per
+  // lab and dialect). If two names collapse into one (Gi0/0/0/1 and Te0/0/0/1 on one PE on EOS), the walk keeps the
+  // lab's own names.
+  const mappers={eos:eosConfig,junos:junosConfig}, caches={eos:new WeakMap(),junos:new WeakMap()};
   function labFor(dialect,cfg,index) {
-    if (dialect!=="eos") return {cfg,index};
+    const map=mappers[dialect], cache=caches[dialect];
+    if (!map) return {cfg,index};
     if (!cache.has(cfg)) {
       const Config=typeof MplsConfig!=="undefined"?MplsConfig:require("./config.js");
-      const mapped=eosConfig(cfg);
+      const mapped=map(cfg);
       let lab={cfg,index};
       try { lab={cfg:mapped,index:Config.validate(mapped)}; } catch { /* keep the lab's names */ }
       cache.set(cfg,lab);
     }
     return cache.get(cfg);
   }
-  return {list,eosInterface,eosText,eosTunnel,eosConfig,labFor};
+  return {list,picker,eosInterface,eosText,eosTunnel,eosConfig,junosInterface,junosPhysical,junosText,junosLsp,junosConfig,labFor};
 })();
 
 if (typeof module!=="undefined") module.exports=MplsDialects;

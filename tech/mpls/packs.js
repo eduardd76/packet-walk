@@ -121,30 +121,35 @@ const MplsPacks = (() => {
       "show bgp vpn-ipv4 {sites.a2.prefix} detail  ({routers.pe1.name}: with {routers.pe2.name} down the path is withdrawn, or its next hop unresolved)"]},
   };
 
+  // Juniper Junos (MX, Junos 23.x): the same use cases and presets, with Junos verify commands.
+  const junos={};
+
   // L3VPN + SR is the default flavor; every other flavor brings its own use cases (and may bring schema, preset rules).
-  // A dialect kit (EOS) takes the flavor's eos texts: {packs: {useCaseId: {title?, summary?, verify?, labels?}}, unavailable?(preset, cfg) → reason}.
+  // A dialect kit (EOS, Junos) takes the flavor's eos or junos texts: {packs: {useCaseId: {title?, summary?, verify?, labels?}},
+  // unavailable?(preset, cfg) → reason}.
   for (const p of packs) p.flavor="l3vpn";
   const base=Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,entitiesFor});
   const kits=new Map([["l3vpn",base]]);
-  function eosKit(id,kit,texts) {
-    const Dialects=typeof MplsDialects!=="undefined"?MplsDialects:require("./dialects.js");
+  function dialectKit(id,kit,texts,mapCfg) {
     const why=texts.unavailable??(()=>undefined);
-    const eosPacks=kit.packs.map((u)=>{
+    const dPacks=kit.packs.map((u)=>{
       const o=texts.packs?.[u.id]??{};
       return {...u,title:o.title??u.title,summary:o.summary??u.summary,verify:o.verify??u.verify,presets:u.presets.map((p)=>({...p,label:o.labels?.[p.id]??p.label}))};
     });
     const available=(preset,cfg)=>!why(preset,cfg)&&kit.available(preset,cfg);
-    const eosKit=Core.useCaseKit({schema:kit.schema,typeLabels:kit.typeLabels,packs:eosPacks,available,resolveFlow:kit.resolveFlow,
+    const dKit=Core.useCaseKit({schema:kit.schema,typeLabels:kit.typeLabels,packs:dPacks,available,resolveFlow:kit.resolveFlow,
       entitiesFor:kit.entitiesFor,unavailableReason:(preset,cfg)=>why(preset,cfg)});
-    // Verify lines name interfaces and tunnels the EOS way (Gi0/0/0/1 → Ethernet1), like the walk itself.
-    return {...eosKit,resolve:(template,cfg)=>eosKit.resolve(template,Dialects.eosConfig(cfg))};
+    // Verify lines name interfaces and tunnels the dialect's way (Gi0/0/0/1 → Ethernet1 or ge-0/0/1.0), like the walk itself.
+    return {...dKit,resolve:(template,cfg)=>dKit.resolve(template,mapCfg(cfg))};
   }
   function forFlavor(id,dialect) {
-    const key=(dialect==="eos"?"eos:":"")+id;
+    const other=dialect==="eos"||dialect==="junos", key=(other?dialect+":":"")+id;
     if (kits.has(key)) return kits.get(key);
     const Flavors=typeof MplsFlavors!=="undefined"?MplsFlavors:require("./flavors.js"), f=Flavors.get(id);
+    const Dialects=typeof MplsDialects!=="undefined"?MplsDialects:require("./dialects.js");
     let kit;
-    if (dialect==="eos") kit=eosKit(id,forFlavor(id),f?f.eos??{}:{packs:eos});
+    if (dialect==="eos") kit=dialectKit(id,forFlavor(id),f?f.eos??{}:{packs:eos},Dialects.eosConfig);
+    else if (dialect==="junos") kit=dialectKit(id,forFlavor(id),f?f.junos??{}:{packs:junos},Dialects.junosConfig);
     else if (!f) return base;
     else kit=Core.useCaseKit({schema:{...schema,...(f.schema??{})},typeLabels:{...typeLabels,...(f.typeLabels??{})},
       packs:(f.packs??[]).map((p)=>({...p,flavor:id})),available:f.available??available,resolveFlow:f.resolveFlow??resolveFlow,entitiesFor:f.entitiesFor??entitiesFor});

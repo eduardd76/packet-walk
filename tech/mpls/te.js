@@ -19,6 +19,7 @@
 //   the label the repair endpoint expects is the same). flow.converged: every router has run SPF without the failure.
 const MplsTe = (() => {
   const Flavors = typeof MplsFlavors!=="undefined" ? MplsFlavors : require("./flavors.js");
+  const Dialects = typeof MplsDialects!=="undefined" ? MplsDialects : require("./dialects.js");
   const Lab = typeof MplsLab!=="undefined" ? MplsLab : require("./model.js");
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const {spf,vrfLookup,sidLabel,Xray}=Lab.lib;
@@ -91,7 +92,7 @@ const MplsTe = (() => {
   function trace(cfg,index,flow) {
     const {protocol="TCP",dstPort=443}=flow, srcPort=flow.srcPort??51000, converged=Boolean(flow.converged);
     // Arista EOS words and commands (flow.dialect); IOS XR is the default. dx(IOS XR, EOS).
-    const eos=flow.dialect==="eos", dx=(xr,eo)=>eos?eo:xr;
+    const eos=flow.dialect==="eos", junos=flow.dialect==="junos", dx=Dialects.picker(flow.dialect);
     const {link:cut,router:down}=failureOf(cfg,index,flow);
     const R=(id)=>index.routers.get(id), N=(id)=>R(id).name;
     const failed=(a,b)=>a===down||b===down||Boolean(cut)&&key(a,b)===key(cut[0],cut[1]);
