@@ -92,7 +92,7 @@ const DmvpnLab = (() => {
       case "lookup": return c.route?.code==="H"?ck(R(s.at),"show ip route nhrp","H "+c.dLan.prefix+" [250/1] via "+c.nh+", ≈00:00:12, Tunnel0: installed by the resolution reply",true)
         :ck(R(s.at),"show ip route "+c.dstIp,"Routing entry for "+c.route.prefix+" … Known via \"eigrp "+c.cfg.routing.as+"\", distance 90: * "+c.route.nh+", via Tunnel0");
       case "nhrp": return c.nhrp.kind==="static"?ck(R(s.at),"show ip nhrp nhs detail","Tunnel0: "+c.nh+" RE NBMA Address: "+c.peer.nbma.ip+" priority = 0 cluster = 0 (RE = responding, the registration was answered)",true)
-        :c.nhrp.kind==="miss"?ck(R(s.at),"show ip nhrp traffic interface Tunnel0","Resolution Request sent grows; no Resolution Reply received while the request is answered",true)
+        :c.nhrp.kind==="miss"?ck(R(s.at),"show ip nhrp traffic interface Tunnel0","Resolution Request sent grows; show ip nhrp lists "+c.nh+" as incomplete until the reply arrives",true)
         :c.nhrp.kind==="shortcut"?ck(R(s.at),"show dmvpn detail","peer NBMA "+c.peer.nbma.ip+", tunnel "+c.peer.tunnel.ip+", state UP, attribute D (dynamic); "+c.dLan.prefix+" listed with attribute DT2 (shortcut route)",true)
         :ck(R(s.at),"show ip nhrp "+c.nh,c.nh+"/32 via "+c.nh+" Tunnel0 created ≈00:12:40, expire ≈00:07:20 Type: dynamic, Flags: "+(c.nhrp.kind==="registered"?"registered used nhop":"router nhop rib")+" NBMA address: "+c.peer.nbma.ip,true);
       case "encap": return c.mtuDrop?ck(R(s.at),"show ip interface Tunnel0 | include MTU","MTU is "+c.S.tunnel.mtu+" bytes: a "+c.size+"-byte packet with DF set cannot leave Tunnel0")
@@ -152,14 +152,16 @@ const DmvpnLab = (() => {
   }
 
   function trace(cfg,index,flow) {
-    const protocol=flow.protocol??"TCP", dstPort=flow.dstPort??443, srcPort=flow.srcPort??51000;
+    const protocol=flow.traffic==="ping-df"||flow.traffic==="ping"?"ICMP":flow.protocol??"TCP", dstPort=flow.dstPort??443, srcPort=flow.srcPort??51000;
     const src=index.endpoints.get(flow.source), dst=index.endpoints.get(flow.destination);
     if (!src||!dst) throw new Error("Pick a source and a destination host.");
     const sLan=index.lans.get(src.lan), dLan=index.lans.get(dst.lan), S=index.routers.get(sLan.router), D=index.routers.get(dLan.router), hub=index.hub;
     const F=faults(index,flow.unavailableSpine), design=designFor(cfg,index,flow);
     design.isolated=new Set([...F.unreg,...F.ike]);
     const blocked=(a,b)=>F.pairs.some(([x,y])=>x===a&&y===b||x===b&&y===a);
-    const size=flow.size??1400, df=flow.df??true;
+    // flow.traffic "ping-df" / "ping": ping size 1500 with or without df-bit (the MTU walks); else flow.size (default 1400) and flow.df (default set).
+    const ping=flow.traffic==="ping-df"||flow.traffic==="ping";
+    const size=flow.size??(ping?1500:1400), df=ping?flow.traffic==="ping-df":flow.df??true;
     const R=(tunnelIp)=>cfg.routers.find((r)=>r.tunnel.ip===tunnelIp);
 
     // ---- Nodes and links: the hub in the middle of the routers, the transport(s) above ----
@@ -181,7 +183,7 @@ const DmvpnLab = (() => {
       for (const s of steps) s.check=checkFor(s,c);
       const packet=packetsFor(steps,c);
       return {nodes,links,steps,outcome,spine:steps.find((s)=>s.id==="transit")?.at,local:false,protocol,dstPort,srcPort,source:src,destination:dst,host:dst.name,
-        packet,design:design.name,shortcut:design.shortcut,size,df,...(stopText?{stopText}:{})};
+        packet,design:design.name,shortcut:["shortcut","resolved"].includes(c.nhrp?.kind)?"in use":design.shortcut?"asked for, not in use":"not asked for",size,df,...(stopText?{stopText}:{})};
     };
     const stop=(at,label,title,detail,facts,check,o="unreachable")=>{ c.stopCheck=check; add(at,"stop",label,title,detail,facts); outcome=o; stopText=title; return result(); };
     const bytes=protocol==="ICMP"?"ICMP echo":protocol+"/"+dstPort;
@@ -221,7 +223,7 @@ const DmvpnLab = (() => {
     const nh=route.nh; c.route=route; c.nh=nh;
     const lookupDetail=route.code==="H"?"An NHRP route is in the table: "+routeText(route)+". It is more specific than the summary "+design.summary+", which stays. How it got there: (1) the first packet went via "+hub.name+", which saw it leave Tunnel0, the NHRP network it came in on, and sent "+S.name+" an NHRP redirect (traffic indication); (2) "+S.name+" sent a resolution request for the destination host "+dst.ip+" toward the hub, which forwarded it to "+D.name+"; (3) "+D.name+", which owns "+dLan.prefix+", ran IKEv2 to "+S.name+"'s NBMA "+S.nbma.ip+"; (4) it answered over that tunnel with a resolution reply for the whole prefix "+dLan.prefix+" at "+D.tunnel.ip+" / NBMA "+D.nbma.ip+"; (5) "+S.name+" installed the H route (AD 250)."
       :route.override?"The resolution reply carried "+dLan.prefix+", the same prefix as the EIGRP route, so NHRP does not add a route: it overrides the next hop (% in the table) to "+nh+"."
-      :route.summary?"EIGRP named mode (AS "+cfg.routing.as+") runs over Tunnel0. "+S.name+" has no route for "+dLan.prefix+": "+hub.name+" sends the spokes only the summary "+route.prefix+" (summary-address under af-interface Tunnel0), with itself as next hop. "+(design.phase===3?"Phase 3 does not need the spokes to see each other's routes: the hub will redirect.":"With the summary kept in Phase 2 the next hop is always the hub, so a resolution is never triggered.")
+      :route.summary?"EIGRP named mode (AS "+cfg.routing.as+") runs over Tunnel0. "+S.name+" has no route for "+dLan.prefix+": "+hub.name+" sends the spokes only the summary "+route.prefix+" (summary-address under af-interface Tunnel0), with itself as next hop. "+(design.phase===3?"Phase 3 does not need the spokes to see each other's routes: the hub will redirect.":(design.shortcut?"":"With the summary kept in Phase 2 the next hop is always the hub, so a resolution is never triggered."))
       :S.role==="hub"?hub.name+" learned "+route.prefix+" over EIGRP from "+R(nh).name+", whose Tunnel0 address "+nh+" is the next hop.":
       route.from===hub.id?hub.name+" advertises its LAN "+route.prefix+" over EIGRP on Tunnel0 with itself as next hop.":
       "Without split horizon on its Tunnel0 "+hub.name+" sends "+index.routers.get(route.from).name+"'s "+route.prefix+" back out Tunnel0, and "+(design.nextHopSelf?"next-hop-self makes itself the next hop.":"with no next-hop-self the next hop stays "+nh+": "+S.name+" can go straight to "+R(nh).name+", once NHRP knows its NBMA address.");
@@ -264,7 +266,7 @@ const DmvpnLab = (() => {
     // ---- IPsec: tunnel protection ----
     const t=index.transports.get(S.nbma.transport), under=S.nbma.mtu??1500, cy=ciphers[cfg.crypto.transform];
     c.spiOut=spi(S.id,peer.id);
-    const ikeText="IKEv2 "+cfg.crypto.ikev2.proposal+" · prf "+cfg.crypto.ikev2.prf+" · group "+cfg.crypto.ikev2.group;
+    const ikeText=cfg.crypto.ikev2.proposal+" · prf "+cfg.crypto.ikev2.prf+" · group "+cfg.crypto.ikev2.group;
     add(S.id,"crypto","IPsec","Encrypt: ESP to "+peer.nbma.ip,"tunnel protection ipsec profile DMVPN encrypts every GRE packet Tunnel0 sends, to every peer: no crypto ACL, the profile protects GRE between the two NBMA addresses. "+
       (nhrp.kind==="shortcut"||nhrp.kind==="resolved"?"This is the spoke-to-spoke SA, negotiated when the resolution ran. ":"")+
       "ESP ("+cy.name+", "+cfg.crypto.mode+" mode) is inserted "+(cfg.crypto.mode==="transport"?"between the delivery header and GRE, and the outer protocol becomes 50.":"after a new outer header; the delivery header goes inside ESP with GRE.")+
@@ -284,7 +286,7 @@ const DmvpnLab = (() => {
       if (!hubRoute||hubRoute.iface==="Null0") {
         const iso=[...design.isolated].map((id)=>index.routers.get(id)).find((r)=>lansOf(cfg,r.id).some((l)=>l.id===dLan.id));
         return stop(hub.id,"Hub route","No route to "+dst.ip+" on "+hub.name+(hubRoute?": via Null0":""),(iso?cause(iso)+" ":"")+hub.name+" removes GRE and looks up "+dst.ip+": "+(hubRoute?routeText(hubRoute)+". The summary's discard route is the longest match left: "+dLan.prefix+" is missing because "+D.name+" is not an EIGRP neighbor. The packet is dropped.":"no route. The packet is dropped."),
-          [["Route",hubRoute?routeText(hubRoute):"none"],["Inner TTL","63 → 62 (≈)"],...(iso?[[iso.name,F.ike.has(iso.id)?"IKEv2 down, not registered":"not registered (NHRP authentication)"]]:[])],iso?causeCheck(iso,hub.name):undefined);
+          [["Route",hubRoute?routeText(hubRoute):"none"],...(iso?[[iso.name,F.ike.has(iso.id)?"IKEv2 down, not registered":"not registered (NHRP authentication)"]]:[])],iso?causeCheck(iso,hub.name):undefined);
       }
       c.hubRoute=hubRoute;
       c.redirect=design.redirect&&s2s;
