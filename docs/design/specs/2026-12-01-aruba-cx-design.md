@@ -52,3 +52,7 @@ The exact command per step case and its output wording (mark `approx` where not 
 - Vendor label: "HPE Aruba".
 - ESI unavailable and ingress-replication-only flooding must be confirmed by the AOS-CX expert review before merge; if AOS-CX supports either, change the design instead of shipping a wrong claim.
 - Campus VSX + active-gateway at aggregation: a later phase 2.
+
+## Build finding (2026-12-01)
+
+Current AOS-CX documentation (10.14–10.16) contradicts two calls above, confirmed by the AOS-CX review: EVPN ESI multihoming is supported (`evpn-ethernet-segment esi type-0 …` on a LAG, 8325/10000, exclusive with VSX), and BUM can use underlay multicast (`replication-mode underlay-multicast pim-bidir`, per-VNI `mcast-group flood`). The ESI presets stay available in AOS-CX wording and the group-flooding VNI keeps its group.
