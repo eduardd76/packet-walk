@@ -646,11 +646,97 @@ const EvpnDialects = (() => {
     esConfig:(es)=>" The segment is configured on both leaves as ethernet-segment "+es.name+" (system network-instance protocols evpn ethernet-segments bgp-instance 1) with esi "+es.esi+", multi-homing-mode all-active and interface "+srlPort(es.port)+", the LAG with the same lacp system-id on both leaves, so the host’s LACP sees one partner and bundles both links.",
   };
 
+  // SR Linux CLI. Output wording quoted in why is from the Nokia documentation and learn.srlinux.dev; approx where it is not
+  // (proxy-ARP, anycast-mac, the route-table and arpnd output details, lacp-state, mac-vrf interfaces).
+  const SRL_BGP="show network-instance default protocols bgp routes evpn route-type ";
+  const srlVxif=(vni,what)=>"show tunnel-interface vxlan1 vxlan-interface vxlan1."+vni+" "+what;
+  const srlTunnels="show tunnel vxlan-tunnel all";
+  const srlRoute=(vrf,prefix)=>"show network-instance "+vrf+" route-table ipv4-unicast prefix "+prefix;
+  const srlUnderlay=(vtep)=>srlRoute("default",vtep+"/32");
+  const srlArp="show arpnd arp-entries interface irb0";
+  const srlEs=(es)=>"show system network-instance ethernet-segments "+es.name;
   function srlCheck(s,c) {
-    return {on:c.nodes[s.at]?.label??"Leaf",cmd:"show version",why:"placeholder",approx:true};
+    const on=c.nodes[s.at]?.label??"Leaf", vrf=c.vrf.name;
+    const ck=(cmd,why,approx=false)=>({on,cmd,why,approx});
+    const macTable=(vni)=>"show network-instance "+srlMacvrf(vni.vlan)+" bridge-table mac-table all";
+    const flooding=ck(srlVxif(c.srcVni.vni,"bridge-table multicast-destinations destination *"),"The flooding list of vxlan1."+c.srcVni.vni+": one entry per remote VTEP that sent a Type-3 (IMET) route for evi "+c.srcVni.vlan+". BUM traffic gets one unicast copy per entry (ingress replication).");
+    const vteps=(list)=>list.map((l)=>l.vtep).join(", ");
+    const sub=(port)=>port+".0";
+    switch (s.id) {
+      case "ingress":
+        if (c.srcEs) return ck(srlEs(c.srcEs),"ES "+c.srcEs.name+": esi "+c.srcEs.esi+", multi-homing-mode all-active, interface "+srlPort(c.srcEs.port)+", oper state up, with Candidates "+vteps(c.esMembers(c.srcEs))+" (this leaf and the other member).");
+        return ck("show interface "+sub(c.src.port),sub(c.src.port)+" is up, a bridged subinterface (vlan encap untagged) in "+srlMacvrf(c.srcVni.vlan)+"; that mac-vrf’s vxlan-interface vxlan1."+c.srcVni.vni+" has ingress vni "+c.srcVni.vni+".");
+      case "gateway": return ck("show interface "+srlIrb(c.srcVni.vlan),srlIrb(c.srcVni.vlan)+" is up in ip-vrf "+vrf+" with "+c.srcVni.gateway+" (anycast-gw true), configured the same on every leaf. info from state interface irb0 subinterface "+c.srcVni.vlan+" anycast-gw shows the anycast MAC.",true);
+      case "lookup":
+        if (c.gatewayArp) return ck("show interface "+srlIrb(c.srcVni.vlan),"The ARP target "+c.srcVni.gateway.split("/")[0]+" is the anycast-gw address of "+srlIrb(c.srcVni.vlan)+", configured identically on every leaf.");
+        if (c.suppressed) return ck(SRL_BGP+"2 summary","The MAC/IP route for "+c.dst.ip+" → "+c.dst.mac+" from "+c.dstLeaf.vtep+": the mac-vrf’s proxy-ARP entry (bridge-table proxy-arp) is built from it, and the leaf answers on the host’s behalf. The proxy-ARP table and its own show command are not verified here.",true);
+        if (c.localHit) return ck(macTable(c.srcVni),c.dst.mac+" is a local entry on "+sub(c.dst.port)+", so proxy-ARP does not answer: the request goes to that port only.",true);
+        if (c.unknown) return ck(macTable(c.srcVni),"No entry for "+c.dst.mac+". That is why the frame is flooded.");
+        if (c.arpFlood) return flooding;
+        if (c.glean) return ck(srlRoute(vrf,Util.subnet(c.dstVni.gateway)),"Only the local route for the "+srlIrb(c.dstVni.vlan)+" subnet; there is no /32 for "+c.dst.ip+" yet ("+srlRoute(vrf,c.dst.ip+"/32")+" returns nothing).",true);
+        if (c.aliasing&&c.bridged) return ck(srlVxif(c.srcVni.vni,"bridge-table unicast-destinations destination *"),"Ethernet Segment Destinations: ESI "+c.dstEs.esi+" → vteps "+c.esVteps.join(", ")+
+          (c.esVteps.length>1?" (aliasing, from each member’s A-D routes).":": "+c.esGone.name+(c.esLink?" withdrew its per-ES A-D route (mass withdrawal).":" is down, so its routes are gone."))+" The mac-table entry for "+c.dst.mac+" points to this ESI.");
+        if (c.aliasing) return ck(srlRoute(vrf,c.dst.ip+"/32"),"Owner bgp-evpn, next hop"+(c.esVteps.length>1?"s "+c.esVteps.join(" and ")+" (a Type-5 /32 from each ES leaf, ECMP)":" "+c.esVteps[0]+" only (the other leaf of the segment is withdrawn)")+", VXLAN tunnels with VNI "+c.vrf.l3vni+".",true);
+        if (c.bridged) return c.local?ck(macTable(c.srcVni),c.dst.mac+", type learnt, on "+sub(c.dst.port)+"."):
+          ck(macTable(c.srcVni),c.dst.mac+", type evpn, destination vxlan-interface:vxlan1."+c.srcVni.vni+" vtep:"+c.dstLeaf.vtep+" vni:"+c.srcVni.vni+": it came from a BGP EVPN Type-2 route.");
+        return c.local?ck(srlArp,c.dst.ip+" on "+srlIrb(c.dstVni.vlan)+", a dynamic (local) entry.",true):
+          ck(srlRoute(vrf,c.dst.ip+"/32"),c.dst.ip+"/32, owner bgp-evpn, next hop a VXLAN tunnel to "+c.dstLeaf.vtep+" with VNI "+c.vrf.l3vni+". "+SRL_BGP+"5 detail shows the Type-5 route behind it, with Router MAC "+c.dstLeaf.rmac+".",true);
+      case "stop":
+        if (c.outcome==="unsupported") return ck("show network-instance summary","The two hosts are in different ip-vrfs.");
+        if (c.leafDown) return ck(srlTunnels,"The failed leaf’s system0.0 address is no longer listed; a host single-homed to it is unreachable.");
+        if (c.glean) return ck(SRL_BGP+"5 summary","No Type-5 /32 for "+c.dst.ip+" yet. When the host answers the glean ARP, its leaf adds the ARP entry on "+srlIrb(c.dstVni.vlan)+", makes it a host route and advertises it ("+srlArp+" on that leaf shows it first).",true);
+        return ck(srlTunnels,"Check which VTEPs are listed, and the uplinks to the spines.");
+      case "encap":
+        if (c.flood) return flooding;
+        if (c.aliasing) return ck(SRL_BGP+"1 summary","Ethernet A-D routes for ESI "+c.dstEs.esi+", per ES and per EVI, from "+c.esVteps.join(" and ")+
+          (c.esLink?". "+c.esGone.vtep+"’s per-ES route is gone (mass withdrawal).":c.esGone?". "+c.esGone.name+" is down, so its routes are gone.":": the VTEPs the MAC is aliased to. "+srlTunnels+" lists both."),true);
+        return c.bridged?ck(srlVxif(c.srcVni.vni,"bridge-table unicast-destinations destination *"),"vtep "+c.dstLeaf.vtep+" with vni "+c.srcVni.vni+": the unicast destination the Type-2 route created. "+srlTunnels+" lists the tunnel."):
+          ck(srlTunnels,c.dstLeaf.vtep+" is listed. The router MAC "+c.dstLeaf.rmac+" (the inner destination MAC) comes from the Type-5 route’s EVPN Router’s MAC extended community: "+SRL_BGP+"5 detail.",true);
+      case "transit": return ck(srlUnderlay(c.dstLeaf.vtep),c.dstLeaf.name+"’s system0.0 address in the default network-instance, learned through the underlay (eBGP in most designs), often with ECMP next hops. The spine uses only this table.");
+      case "decap": return c.bridged||c.arp?ck(srlVxif(c.dstVni.vni,"detail"),"Type bridged, ingress vni "+c.dstVni.vni+", in network-instance "+srlMacvrf(c.dstVni.vlan)+": the VNI maps back to the mac-vrf."):
+        ck(srlVxif(c.vrf.l3vni,"detail"),"Type routed, ingress vni "+c.vrf.l3vni+", in network-instance "+vrf+" (ip-vrf): the L3VNI selects the VRF.");
+      case "egress-lookup":
+        if (c.arpFlood) return ck("show network-instance "+srlMacvrf(c.dstVni.vlan)+" interfaces","The subinterfaces of "+srlMacvrf(c.dstVni.vlan)+": all of them receive the flooded request.",true);
+        if (c.unknown) return ck(macTable(c.dstVni),"No entry here either, so the frame is flooded to every subinterface of "+srlMacvrf(c.dstVni.vlan)+".");
+        // A segment leaf that did not learn the host installs it from the Type-2 route's ESI (the entry type differs).
+        return c.bridged?ck(macTable(c.dstVni),c.dstEs?c.dst.mac+" on "+sub(c.dst.port)+", the segment’s LAG on this leaf.":c.dst.mac+", type learnt, on "+sub(c.dst.port)+".",Boolean(c.dstEs)):
+          ck(srlArp,c.dst.ip+" on "+srlIrb(c.dstVni.vlan)+", a dynamic (local) entry.",true);
+      case "deliver":
+        if (c.gatewayArp) return ck(srlArp,"The leaf learned "+c.src.name+" ("+c.src.ip+") from its ARP request.",true);
+        if (c.suppressed) return ck(SRL_BGP+"2 summary","The MAC/IP route for "+c.dst.ip+": the source of the proxy-ARP reply.",true);
+        if (c.dstEs) return ck("show lag "+c.dst.port+" lacp-state",c.dst.port+" has its member link on "+on+" collecting and distributing; "+srlEs(c.dstEs)+" shows the segment up on this leaf.",true);
+        return ck("show interface "+c.dst.port,"The output counters go up as packets leave toward "+c.dst.name+".");
+      case "df": return ck(srlEs(c.dstEs)+" detail","ES "+c.dstEs.name+": Candidates "+c.esDf.list.map((l)=>l.vtep).join(", ")+", DF election modulo per EVI: for evi "+c.dstVni.vlan+" the DF is "+c.esDf.leaf.vtep+". "+SRL_BGP+"4 summary lists the Type-4 routes the election uses.");
+      case "local-bias": return ck(SRL_BGP+"1 summary","Per-ES Ethernet A-D routes for ESI "+c.srcEs.esi+" from "+vteps(c.esMembers(c.srcEs))+": "+c.srcLeaf.vtep+" originates one, so BUM from that VTEP is never sent to "+srlPort(c.srcEs.port)+" (local bias).",true);
+      case "peer-link": return ck("show interface "+srlPort((c.dstPair??c.srcPair)?.peerLink??"lag1"),"The lab pair’s link, carrying VLAN "+c.dstVni.vlan+" to "+on+": a lab design, not SR Linux (SR Linux dual-homes with an ethernet-segment).",true);
+      default: return null;
+    }
   }
+
   function srlExternal(s,c) {
-    return {on:c.nodes[s.at]?.label??"Leaf",cmd:"show version",why:"placeholder",approx:true};
+    const on=c.nodes[s.at]?.label??"Leaf", vrf=c.vrf.name;
+    const ck=(cmd,why,approx=false)=>({on,cmd,why,approx});
+    const subIf=c.ext?c.ext.port+"."+(c.ext.vlan??0):"";
+    switch (s.id) {
+      case "ingress": return c.inbound?ck("show network-instance "+vrf+" protocols bgp neighbor","The session to "+c.ext.peer+" is established in "+vrf+", and the router receives the fabric subnets."):
+        ck("show interface "+c.host.port+".0",c.host.port+".0 is up, a bridged subinterface in "+srlMacvrf(c.host.vni.vlan)+" (vxlan1."+c.host.vni.vni+").");
+      case "gateway": return ck("show interface "+srlIrb(c.host.vni.vlan),srlIrb(c.host.vni.vlan)+" is up with "+c.host.vni.gateway+" (anycast-gw true), the same on every leaf.");
+      case "lookup":
+        if (c.inbound) return c.local?ck(srlArp,"A local entry for "+c.host.ip+".",true):
+          ck(srlRoute(vrf,c.host.ip+"/32"),c.host.ip+"/32, owner bgp-evpn, a VXLAN tunnel to "+c.compute.vtep+" with VNI "+c.vrf.l3vni+": the Type-5 host route.",true);
+        if (!c.route) return ck("show network-instance "+vrf+" route-table ipv4-unicast summary","No route covers "+c.externalIp+".");
+        return ck(srlRoute(vrf,c.route.text),c.local?"The route "+c.route.text+" via "+c.ext.peer+" on "+subIf+", owner bgp ("+c.ext.protocol+").":
+          "The route "+c.route.text+", owner bgp-evpn, a VXLAN tunnel to "+c.border.vtep+" with VNI "+c.vrf.l3vni+". "+SRL_BGP+"5 summary shows the Type-5 route behind it.",!c.local);
+      case "encap": return ck(srlTunnels,(c.inbound?c.compute:c.border).vtep+" is listed.");
+      case "transit": return ck(srlUnderlay((c.inbound?c.compute:c.border).vtep),"The leaf’s system0.0 address, learned through the underlay.");
+      case "decap": return ck(srlVxif(c.vrf.l3vni,"detail"),"Type routed, ingress vni "+c.vrf.l3vni+", in ip-vrf "+vrf+".");
+      case "egress-lookup": return c.inbound?ck(srlArp,"A local entry for "+c.host.ip+" on "+srlIrb(c.host.vni.vlan)+".",true):
+        ck(srlRoute(vrf,c.route.text),"The border leaf’s own route "+c.route.text+" via "+c.ext.peer+" on "+subIf+".",true);
+      case "deliver": return c.inbound?ck("show interface "+c.host.port,"The output counters go up toward "+c.host.name+"."):
+        ck("show arpnd arp-entries interface "+c.ext.port+" subinterface "+(c.ext.vlan??0),"The router "+c.ext.peer+" is resolved on "+subIf+".",true);
+      case "stop": return ck("show network-instance "+vrf+" route-table ipv4-unicast summary","Check which prefixes the ip-vrf has.");
+      default: return null;
+    }
   }
 
   return {util:Util,

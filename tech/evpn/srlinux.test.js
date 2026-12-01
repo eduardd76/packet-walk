@@ -139,6 +139,63 @@ test("SR Linux words: irb0.<vlan>, mac-vrf-<vlan>, vxlan1.<vni>, ethernet-1/<n>,
   assert.equal(out.nodes.app.port, "ethernet-1/49.3001 · VLAN 3001");
   for (const d of ["nxos", "eos"]) assert.equal(fact(step(runPreset("routing/route", d), "egress-lookup"), "Next hop"), "Local, Vlan20");
 });
+// ---- Parity and commands ----
+const outerAddrs = (r) => r.steps.flatMap((s) => (s.packet ?? []).filter((l) => l.id === "outer-ip").flatMap((l) => l.fields.map(([, v]) => String(v).split(" ")[0])));
+test("every available SR Linux preset equals NX-OS step for step, with a command on every step; packets match unless the pair or the group is involved", () => {
+  let touched = 0, flooded = 0;
+  for (const [id, p] of available) {
+    const sr = run(p, "srl"), nx = run(p, "nxos");
+    assert.equal(sr.dialect, "srl");
+    assert.equal(sr.outcome, nx.outcome, id);
+    assert.deepEqual(ids(sr), ids(nx), id);
+    for (const s of sr.steps) {
+      assert.ok(s.check?.cmd && s.check.why && s.check.on, id + " " + s.id + " has a command");
+      assert.notEqual(s.check.why, "placeholder", id + " " + s.id);
+      assert.match(s.check.cmd, /^(show|info) /, id + " " + s.id);
+    }
+    if (id === "arp/flooded") {
+      flooded++;
+      assert.equal(fact(step(sr, "encap"), "Outer destination"), "10.0.0.2 (one of 3 copies)");
+      assert.equal(step(sr, "transit").label, "Spine");
+      for (const v of allFields(sr)) assert.doesNotMatch(v, /^2(2[4-9]|3\d)\./, id + ": " + v);
+    }
+    if (JSON.stringify(nx).includes(SHARED)) {
+      touched++;
+      assert.ok(!JSON.stringify(sr).includes(SHARED), id + " never mentions the shared VTEP");
+      for (const a of outerAddrs(sr)) assert.ok(OWN.has(a), id + ": outer address " + a + " is a leaf's own system0.0");
+    } else if (id !== "arp/flooded") {
+      assert.deepEqual(sr.steps.map((s) => s.packet), nx.steps.map((s) => colonPackets(s.packet)), id);
+      assert.deepEqual(sr.packet, colonPackets(nx.packet), id);
+    }
+  }
+  assert.ok(touched >= 3);
+  assert.equal(flooded, 1);
+});
+test("SR Linux commands", () => {
+  const cmd = (r, id) => step(r, id).check.cmd;
+  const bridge = runPreset("bridging/bridge", "srl");
+  assert.equal(cmd(bridge, "lookup"), "show network-instance mac-vrf-10 bridge-table mac-table all");
+  assert.match(step(bridge, "lookup").check.why, /vxlan-interface:vxlan1\.10010 vtep:10\.0\.0\.2/);
+  assert.equal(cmd(runPreset("arp/miss", "srl"), "lookup"), "show tunnel-interface vxlan1 vxlan-interface vxlan1.10010 bridge-table multicast-destinations destination *");
+  const alias = runPreset("esi/esi-alias", "srl");
+  assert.equal(cmd(alias, "lookup"), "show tunnel-interface vxlan1 vxlan-interface vxlan1.10010 bridge-table unicast-destinations destination *");
+  assert.match(step(alias, "lookup").check.why, /Ethernet Segment Destinations/);
+  const route = runPreset("routing/route", "srl");
+  assert.equal(cmd(route, "lookup"), "show network-instance TENANT1 route-table ipv4-unicast prefix 192.168.20.21/32");
+  assert.equal(cmd(route, "gateway"), "show interface irb0.10");
+  assert.equal(cmd(route, "transit"), "show network-instance default route-table ipv4-unicast prefix 10.0.0.2/32");
+  assert.equal(cmd(route, "decap"), "show tunnel-interface vxlan1 vxlan-interface vxlan1.50001 detail");
+  assert.equal(cmd(runPreset("esi/esi-df", "srl"), "df"), "show system network-instance ethernet-segments ES-1 detail");
+  assert.equal(cmd(runPreset("esi/esi-bias", "srl"), "local-bias"), "show network-instance default protocols bgp routes evpn route-type 1 summary");
+  const sup = step(runPreset("arp/suppressed", "srl"), "lookup").check;
+  assert.equal(sup.approx, true);
+  assert.match(sup.why, /proxy-ARP/);
+  assert.equal(cmd(runPreset("border/inbound", "srl"), "ingress"), "show network-instance TENANT1 protocols bgp neighbor");
+  assert.equal(cmd(runPreset("border/partner", "srl"), "deliver"), "show arpnd arp-entries interface ethernet-1/49 subinterface 3001");
+  assert.equal(cmd(runPreset("bridging/bridge", "srl"), "ingress"), "show interface ethernet-1/1.0");
+  assert.equal(cmd(runPreset("esi/esi-alias", "srl"), "ingress"), "show interface ethernet-1/5.0");
+  assert.equal(cmd(runPreset("esi/esi-bias", "srl"), "ingress"), "show system network-instance ethernet-segments ES-1");
+});
 test("irOnly is inert without the term", () => {
   const nx = M.trace(demo, index, {source: "app2", destination: "app1", traffic: "arp", dialect: "nxos"});
   assert.equal(step(nx, "transit").label, "Replicate");
