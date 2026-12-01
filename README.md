@@ -263,6 +263,22 @@ Pick **MPLS L3VPN + SR** in the header (or open `?tech=mpls`). The sample is pro
 
 SR labels, the S bit, push, swap and pop are exact; VPN and LDP label values and TTLs are illustrative (marked ≈ in the packet x-ray). The pack's **Model scope** panel lists what is not modelled (TI-LFA, SRv6, SR-TE, inter-AS, route reflectors, PE-CE protocols, and more).
 
+### L2VPN
+
+Pick **MPLS · L2VPN** in the MPLS menu (or open `?tech=mpls&flavor=l2vpn`). Same lab, LDP-signalled pseudowires over the SR core (IOS XR). Xconnect XC-100 (pw-id 100, control word) joins PE1 Gi0/0/0/4.100 (dot1q 100) to PE2 Gi0/0/0/4.200 (dot1q 200); a VLAN AC is an l2transport subinterface with `rewrite ingress tag pop 1 symmetric`, so the PW carries an untagged frame and each side pushes its own VLAN, and an AC without a VLAN is a whole port (port mode). XC-200 (pw-id 200, port mode) has a deliberate MTU mismatch: 1500 on PE1, 9000 on PE2. Bridge domain VPLS-RED (pw-id 300, no control word) has ACs on PE1 (two), PE2 and PE3 with a full mesh of PWs; PE3 has no prefix-SID, so its PWs have no LSP and stay down. Each PE allocates the PW labels it wants to receive (PE1 from 24100, PE2 from 24200, PE3 from 24300; illustrative). Two flow options: **Destination MAC learned (VPLS)** and **Broadcast (ARP request)**.
+
+| Source → destination | Input | Expected result in the sample |
+| --- | --- | --- |
+| E1 → E2 | TCP/443 | PE1 pops tag 100; XC-100 PW to 10.0.0.4 up (local label 24100, remote 24200, MTU 1500/1500); push 16004 \| 24200 + control word; P1 swaps 16004; P2 pops (PHP); PE2 pops PW label 24200, strips the control word, pushes tag 200 on Gi0/0/0/4.200 (no MAC lookup); delivered |
+| E2 → E1 | TCP 443 → 51000 | Reply: push 16001 \| 24100 + control word (the label PE1 asked for), P2 swaps, P1 pops; delivered with tag 100 |
+| F1 → F2 | TCP/443 | XC-200: MTU 1500 vs 9000, the LDP label mapping is not used, PW down: dropped at PE1's AC |
+| R1 → R2 | MAC learned | MAC lookup hits the PW to PE2: push 16004 \| 24202; PE2 pops 24202, looks up R2's MAC, sends it on Gi0/0/0/6.300 (tag 300); delivered |
+| R1 → R2 | MAC not learned | Flood: 2 copies (AC Gi0/0/0/7.300, PW to PE2); PE3 not sent (PW down, no LSP to 10.0.0.5); PE2 floods to its ACs only (split horizon); delivered |
+| R1 → R3 | MAC not learned | Same flood; the PW to PE3 is down, so no copy reaches R3: unreachable |
+| R2 → R1 | Broadcast (ARP) | PE2 floods 1 copy (PW to PE1; PE3 down): push 16001 \| 24102; PE1 sends it on both its ACs and never on the PW to PE3 (split horizon); delivered |
+
+The packet x-ray shows the customer's whole Ethernet frame (MACs, 802.1Q on the ACs, IP or ARP) under the control word, the PW label (S=1) and the transport label. Give PE3 a prefix-SID and the flood reaches every remote PE (3 copies). Not modelled: BGP-AD and BGP-signalled VPLS, H-VPLS, EVPN-VPWS and EVPN-MPLS, MAC withdraw, STP and storm control (see **Model scope**).
+
 ## Files and scope
 
 | Path | Responsibility |
@@ -279,7 +295,7 @@ SR labels, the S bit, push, swap and pop are exact; VPN and LDP label values and
 | `tech/evpn/` | The VXLAN EVPN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, `trace.test.js` |
 | `tech/sdwan/` | The Cisco SD-WAN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
 | `tech/sda/` | The Cisco SD-Access pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
-| `tech/mpls/` | The MPLS L3VPN + SR pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
+| `tech/mpls/` | The MPLS pack: `config.js`, `model.js`, `packs.js`, `pack.js`, the flavors (`flavors.js`, `l2vpn.js`), and their tests |
 | `tech/e2e/` | The end-to-end walk: the combined config, the stitching of the ACI and SD-WAN traces, use cases, and tests |
 
 The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing, bridging, and the contract behaviour described above. The editor reads the simulator's JSON format. The app has no APIC connector and makes no changes to lab switches. Compare a modelled flow with your own APIC and leaf evidence when testing real traffic.

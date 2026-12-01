@@ -50,7 +50,26 @@ const MplsConfig = (() => {
       {id:"hb1",name:"B1",site:"b1",ip:"172.16.1.10"},
       {id:"hb2",name:"B2",site:"b2",ip:"172.16.2.10"},
       {id:"hc1",name:"C1",site:"c1",ip:"10.30.1.10"},
-      {id:"hc2",name:"C2",site:"c2",ip:"10.30.2.10"}]
+      {id:"hc2",name:"C2",site:"c2",ip:"10.30.2.10"}],
+    // L2VPN (the L2VPN flavor, LDP-signalled). An AC with a vlan is an l2transport subinterface (encapsulation dot1q,
+    // rewrite ingress tag pop 1 symmetric); without one it is a whole port. mtu is the AC MTU signalled for the PW
+    // (per side when it differs): XC-200 has a deliberate mismatch, 1500 on PE1 and 9000 on PE2.
+    xconnects:[
+      {id:"xc100",name:"XC-100",pwId:100,controlWord:true,mtu:1500,a:{pe:"pe1",interface:"Gi0/0/0/4.100",vlan:100},b:{pe:"pe2",interface:"Gi0/0/0/4.200",vlan:200}},
+      {id:"xc200",name:"XC-200",pwId:200,controlWord:true,mtu:1500,a:{pe:"pe1",interface:"Gi0/0/0/5"},b:{pe:"pe2",interface:"Gi0/0/0/5",mtu:9000}}],
+    // A VPLS bridge domain with a full mesh of PWs (VFI) between its PEs. PE3 has no prefix-SID, so its PWs have no LSP.
+    bridgeDomains:[
+      {id:"red",name:"VPLS-RED",pwId:300,acs:[{pe:"pe1",interface:"Gi0/0/0/6.300",vlan:300},{pe:"pe1",interface:"Gi0/0/0/7.300",vlan:300},
+        {pe:"pe2",interface:"Gi0/0/0/6.300",vlan:300},{pe:"pe3",interface:"Gi0/0/0/6.300",vlan:300}]}],
+    l2hosts:[
+      {id:"e1",name:"E1",mac:"0050.5600.0101",ip:"192.168.100.1",attach:{xconnect:"xc100",pe:"pe1",interface:"Gi0/0/0/4.100"}},
+      {id:"e2",name:"E2",mac:"0050.5600.0102",ip:"192.168.100.2",attach:{xconnect:"xc100",pe:"pe2",interface:"Gi0/0/0/4.200"}},
+      {id:"f1",name:"F1",mac:"0050.5600.0201",ip:"192.168.200.1",attach:{xconnect:"xc200",pe:"pe1",interface:"Gi0/0/0/5"}},
+      {id:"f2",name:"F2",mac:"0050.5600.0202",ip:"192.168.200.2",attach:{xconnect:"xc200",pe:"pe2",interface:"Gi0/0/0/5"}},
+      {id:"r1",name:"R1",mac:"0050.5600.0301",ip:"192.168.30.1",attach:{bd:"red",pe:"pe1",interface:"Gi0/0/0/6.300"}},
+      {id:"r2",name:"R2",mac:"0050.5600.0302",ip:"192.168.30.2",attach:{bd:"red",pe:"pe2",interface:"Gi0/0/0/6.300"}},
+      {id:"r3",name:"R3",mac:"0050.5600.0303",ip:"192.168.30.3",attach:{bd:"red",pe:"pe3",interface:"Gi0/0/0/6.300"}},
+      {id:"r4",name:"R4",mac:"0050.5600.0304",ip:"192.168.30.4",attach:{bd:"red",pe:"pe1",interface:"Gi0/0/0/7.300"}}]
   };
 
   // A route distinguisher or route target: ASN:nn (2-byte ASN with a 32-bit number, or 4-byte ASN with a 16-bit one)
