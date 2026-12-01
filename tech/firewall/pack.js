@@ -1,5 +1,5 @@
 "use strict";
-// Firewall technology pack (Cisco ASA / FTD order of operations, Palo Alto PAN-OS packet flow, Fortinet FortiOS debug flow order, and Juniper SRX flow-mode first path): registers the model with the Packet Walk core.
+// Firewall technology pack (Cisco ASA / FTD order of operations, Palo Alto PAN-OS packet flow, Fortinet FortiOS debug flow order, Juniper SRX flow-mode first path, and the Check Point gateway packet flow): registers the model with the Packet Walk core.
 (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const Config = typeof FirewallConfig!=="undefined" ? FirewallConfig : require("./config.js");
@@ -8,9 +8,10 @@
   const Panos = typeof PanosLab!=="undefined" ? PanosLab : require("./panos.js");
   const Fortios = typeof FortiosLab!=="undefined" ? FortiosLab : require("./fortios.js");
   const Srx = typeof SrxLab!=="undefined" ? SrxLab : require("./srx.js");
+  const Checkpoint = typeof CheckpointLab!=="undefined" ? CheckpointLab : require("./checkpoint.js");
 
-  // Vendor dialects: one lab (interfaces, routes, hosts); Cisco ASA reads its NAT rules and ACLs, PAN-OS its panos section, FortiOS its fortios section, the SRX its srx section.
-  const dialects=[["asa","Cisco ASA / FTD","Cisco"],["panos","Palo Alto PAN-OS","Palo Alto"],["fortios","Fortinet FortiOS","Fortinet"],["srx","Juniper SRX (Junos)","Juniper"]];
+  // Vendor dialects: one lab (interfaces, routes, hosts); Cisco ASA reads its NAT rules and ACLs, PAN-OS its panos section, FortiOS its fortios section, the SRX its srx section, Check Point its checkpoint section.
+  const dialects=[["asa","Cisco ASA / FTD","Cisco"],["panos","Palo Alto PAN-OS","Palo Alto"],["fortios","Fortinet FortiOS","Fortinet"],["srx","Juniper SRX (Junos)","Juniper"],["checkpoint","Check Point (Gaia R81)","Check Point"]];
   const asa={
     id:"firewall",
     dialect:"asa",
@@ -58,6 +59,7 @@
   const panos={...asa,dialect:"panos",title:"Palo Alto PAN-OS packet flow",validate:Panos.validate,trace:Panos.trace,useCases:Packs.forDialect("panos"),ui:Panos.ui};
   const fortios={...asa,dialect:"fortios",title:"Fortinet FortiOS debug flow order",validate:Fortios.validate,trace:Fortios.trace,useCases:Packs.forDialect("fortios"),ui:Fortios.ui};
   const srx={...asa,dialect:"srx",title:"Juniper SRX flow-mode packet processing",validate:Srx.validate,trace:Srx.trace,useCases:Packs.forDialect("srx"),ui:Srx.ui};
-  const variants={asa,panos,fortios,srx};
+  const checkpoint={...asa,dialect:"checkpoint",title:"Check Point gateway packet flow (SecureXL and firewall kernel)",validate:Checkpoint.validate,trace:Checkpoint.trace,useCases:Packs.forDialect("checkpoint"),ui:Checkpoint.ui};
+  const variants={asa,panos,fortios,srx,checkpoint};
   Core.registerTech({...asa,forDialect:(d)=>variants[d]??asa});
 })();

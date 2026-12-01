@@ -157,7 +157,7 @@ const PacketWalk = (() => {
       for (let n=base+256;n<2**32;n+=1) if (n%256>0&&n%256<255&&!used.has(n)) return net.ipString(n);
       return fallback;
     },
-    // Junos, AOS-CX, PAN-OS and FortiOS print MACs in colon form: 0050.5600.0101 → 00:50:56:00:01:01 (other values unchanged).
+    // Junos, AOS-CX, PAN-OS, FortiOS and Check Point Gaia print MACs in colon form: 0050.5600.0101 → 00:50:56:00:01:01 (other values unchanged).
     colonMac: (mac) => net.isMac(mac)?mac.replace(/\./g,"").match(/../g).join(":").toLowerCase():mac,
     // Every dotted MAC in a text; exactly three groups, so a longer dotted value (an ESI) is left alone.
     colonMacs: (text) => typeof text==="string"?text.replace(/(?<![0-9a-f]\.)\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b(?!\.[0-9a-f])/gi,net.colonMac):text,
