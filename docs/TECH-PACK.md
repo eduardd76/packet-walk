@@ -55,6 +55,8 @@ Why classic scripts and not ES modules: `index.html` must work when it is opened
 
 `registerTech` throws if `id`, `name`, `sample`, `validate`, `trace` or `useCases` is missing, or if the `id` is already registered.
 
+**Vendor dialects (optional).** A pack that speaks more than one vendor adds `dialects: [[id, label], …]` (the first is the default) and `forDialect(id)`, which returns a complete pack variant with the same `id`, `sample` and `validate` and a `dialect` field: its own `trace` (EVPN passes `flow.dialect` to the model), `useCases` with the same pack and preset IDs, and `ui` texts. `PacketWalk.tech(id, dialect)` returns the variant (an unknown dialect falls back to the first); the app shows a **Vendor** picker for packs with two or more dialects, loads `?vendor=<id>` or the last one used (`packetwalk.<id>.dialect`), and reloads on change. The dialect never goes into the lab config. `core/contract.test.js` runs every preset of every variant. Example: `tech/evpn/dialects.js` (`terms`, `check`, `externalCheck` per vendor) and `tech/evpn/pack.js`.
+
 ### UI hooks (`ui`)
 
 | Hook | Used for | Default |
