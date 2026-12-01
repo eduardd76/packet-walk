@@ -68,4 +68,5 @@ test("a vendor name matches without spaces (?vendor=paloalto)", () => {
   PacketWalk.registerTech({id:"space-fixture",name:"S",vendor:"Palo Fixture",sample:{},validate:()=>({}),trace:()=>({}),useCases:{packs:[]}});
   assert.equal(PacketWalk.vendorOfDialect("palofixture"), "Palo Fixture");
   assert.equal(PacketWalk.vendorOfDialect("Palo Fixture"), "Palo Fixture");
+  assert.equal(PacketWalk.vendorOfDialect("fixture"), "Palo Fixture", "one word of a multi-word vendor name");
 });

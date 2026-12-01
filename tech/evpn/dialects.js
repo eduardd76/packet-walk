@@ -447,17 +447,17 @@ const EvpnDialects = (() => {
   // the same on both members); Ethernet segments are EVPN multihoming (evpn-ethernet-segment, 8325 and 10000 series, never on a VSX member).
   const cxSvi=(v)=>"vlan"+v;
   const AOSCX={
-    macText:(m)=>colon(m), lagWord:"LAG",
-    groupNote:" (on AOS-CX the replication mode is set once under interface vxlan 1, for every VNI: replication-mode underlay-multicast pim-bidir with a flood-group-range the groups come from; the twin keeps the lab’s per-VNI group for comparison)",
+    macText:(m)=>colon(m), lagWord:"LAG", islWord:"ISL", islLabel:"ISL",
+    groupNote:(vni)=>" (replication-mode underlay-multicast pim-bidir under interface vxlan 1, and mcast-group flood "+vni.replication+" under vni "+vni.vni+" to pin this VNI’s group)",
     pair:"VSX", member:"VSX member", memberWord:"member", orphanParen:"", members:"VSX members", pairOf:(n)=>"VSX pair "+n, peerLink:"VSX ISL",
     peerLinkPort:(p)=>"VSX ISL "+cxPort(p), portChannel:"multi-chassis LAG", vtepWord:"logical VTEP",
-    vniMap:(vlan,vni)=>" (vni "+vni+" with vlan "+vlan+" under interface vxlan 1)", hashedTo:(pair,names)=>"VSX pair "+pair.name+", "+names,
+    vniMap:(vlan,vni)=>" (vni "+vni+" with vlan "+vlan+" under interface vxlan 1)", hashedTo:(pair,names)=>"VSX: "+names,
     gatewayMacSrc:"active-gateway ip mac, the same on every leaf’s interface vlan",
     unknownFlood:"Unknown unicast is flooded like BUM traffic in the VNI, the AOS-CX default. ",
     macSync:"VSX synchronizes MAC tables between the members over the ISL",
     vtepPort:(ip)=>"vxlan1 (remote VTEP "+ip+")", pointsTo:(ip)=>"points to interface vxlan 1, remote VTEP "+ip,
     survivingMember:"surviving VSX member",
-    dualNote:(dst,pair,pips,ingress)=>" "+dst+" is dual-attached to both members of VSX pair "+pair.name+" on a multi-chassis LAG. Both advertise it with the logical VTEP "+pair.vip+" as next hop: interface vxlan 1 has source ip "+pair.vip+" on both members (a loopback with the same address, kept in sync with vsx-sync), while each member’s own loopback0 ("+pips+") sources its BGP sessions. So "+ingress+" sees one next hop and the underlay may deliver to either member.",
+    dualNote:(dst,pair,pips,ingress)=>" "+dst+" is dual-attached to both members of VSX pair "+pair.name+" on a multi-chassis LAG. Both advertise it with the logical VTEP "+pair.vip+" as next hop: interface vxlan 1 has source ip "+pair.vip+" on both members (a loopback with the same address, configured identically on both members), while each member’s own loopback0 ("+pips+") sources its BGP sessions. So "+ingress+" sees one next hop and the underlay may deliver to either member.",
     orphanNote:(dst,leaf,pair)=>" "+dst+" is single-attached to "+leaf+" (a port that is not a multi-chassis LAG). Its route still carries the pair’s logical VTEP "+pair.vip+" as next hop, so the packet may land on either member.",
     nextHopFact:(pair)=>pair.vip+" = logical VTEP of VSX pair "+pair.name,
     rmacNote:(leaf,rmac)=>" VSX members share one system-mac (system-mac under vsx), so both advertise one router MAC and a routed packet that lands on either member is routed. The twin shows each member’s own router MAC instead, here "+leaf+"’s "+rmac+".",
@@ -476,12 +476,12 @@ const EvpnDialects = (() => {
     memberLink:" (its link of the multi-chassis LAG)", upOnOne:" The multi-chassis LAG is up on this member only: it keeps forwarding on the surviving links.",
     peerLinkLabel:(pair)=>"ISL "+cxPort(pair.peerLink??"")+" · logical VTEP "+pair.vip,
     orphan:"single-attached", orphanOn:(leaf)=>"a single-attached port on "+leaf,
-    port:cxPort, supOn:"ARP suppression is on", supOff:"ARP suppression is off",
+    port:cxPort, supOn:"ARP suppression is on", supOff:"ARP suppression (arp-suppression under evpn, switch-wide on AOS-CX; the twin keeps the lab’s per-VNI setting for comparison) is off",
     cache:"EVPN MAC-IP table", cacheTitle:"EVPN MAC-IP table", supLabel:"ARP suppress", supFact:"Suppression", underlay:"underlay routing (OSPF in the usual Aruba design)",
     svi:cxSvi, sviIf:(v)=>"interface vlan "+v, sviNamed:(vni)=>"interface vlan "+vni.vlan+" ("+vni.name+")",
     esi:(es)=>"ESI "+cxEsi(es.esi), esiFact:(es)=>cxEsi(es.esi)+" (type 0)",
     dfTimer:"≈ after the DF election hold time",
-    esConfig:(es)=>" The segment is configured under interface "+cxPort(es.port)+" on both leaves (no routing, then evpn-ethernet-segment esi "+cxEsi(es.esi)+", type 0; type 1 is derived from LACP with esi type-1 auto), and both present the same LACP partner, so the host bundles both links. EVPN multihoming runs on the 8325 and 10000 series and excludes VSX on the same switch.",
+    esConfig:(es)=>" The segment is configured under interface "+cxPort(es.port)+" on both leaves (no routing, then evpn-ethernet-segment esi type-0 "+cxEsi(es.esi)+"; a type-1 ESI is derived from LACP with evpn-ethernet-segment esi type-1 auto), and both present the same LACP partner, so the host bundles both links. EVPN multihoming runs on the 8325 and 10000 series and excludes VSX on the same switch.",
   };
 
   function aoscxCheck(s,c) {
@@ -503,15 +503,15 @@ const EvpnDialects = (() => {
         if (c.suppressed) return ck("show evpn mac-ip",c.dst.ip+" → "+colon(c.dst.mac)+" in EVI "+c.srcVni.vlan+", learned from "+c.dstLeaf.vtep+" (its Type-2 MAC/IP route): the leaf answers the ARP from this binding.",true);
         if (c.localHit) return ck("show arp vrf "+vrf,c.dst.ip+" is a local entry, so the leaf forwards the request to the port instead of replying.",true);
         if (c.unknown) return ck(macCmd(c.dst),"No entry. That is why the frame is flooded.");
-        if (c.arpFlood) return c.ir?vteps:ck("show interface vxlan 1","Replication mode underlay-multicast: BUM traffic for VNI "+c.srcVni.vni+" goes to group "+c.srcVni.replication+" (from the flood-group-range).",true);
-        if (c.glean) return ck("show ip route vrf "+vrf+" "+c.dst.ip,"Only the "+Util.subnet(c.dstVni.gateway)+" subnet route (connected, vlan"+c.dstVni.vlan+"). There is no /32 for "+c.dst.ip+" yet.",true);
+        if (c.arpFlood) return c.ir?vteps:ck("show interface vxlan 1","Replication mode underlay-multicast: BUM traffic for VNI "+c.srcVni.vni+" goes to group "+c.srcVni.replication+" (mcast-group flood under the VNI, else one from the flood-group-range).",true);
+        if (c.glean) return ck("show ip route "+c.dst.ip+" vrf "+vrf,"Only the "+Util.subnet(c.dstVni.gateway)+" subnet route (connected, vlan"+c.dstVni.vlan+"). There is no /32 for "+c.dst.ip+" yet.",true);
         if (c.aliasing&&c.bridged) return ck(macCmd(c.dst),colon(c.dst.mac)+" in VLAN "+c.srcVni.vlan+" behind vxlan1, ESI "+cxEsi(c.dstEs.esi)+(c.esVteps.length>1?": it resolves to VTEPs "+c.esVteps.join(" and ")+" through the segment’s A-D routes (aliasing).":": only "+c.esVteps[0]+" remains, "+c.esGone.name+(c.esLink?" withdrew its per-ES A-D route (mass withdrawal).":" is down."))+" show bgp l2vpn evpn lists the Type-1 routes behind it.",true);
-        if (c.aliasing) return ck("show ip route vrf "+vrf+" "+c.dst.ip,c.dst.ip+"/32 "+(c.esVteps.length>1?"via "+c.esVteps.join(" and via ")+" (the second path by IP aliasing on the segment’s A-D routes where the release supports it, else one path; maximum-paths under the VRF for ECMP)":"via "+c.esVteps[0]+" only, the other leaf of the segment is withdrawn")+", VNI "+c.vrf.l3vni+".",true);
+        if (c.aliasing) return ck("show ip route "+c.dst.ip+" vrf "+vrf,c.dst.ip+"/32 "+(c.esVteps.length>1?"via "+c.esVteps.join(" and via ")+" (the second path by IP aliasing on the segment’s A-D routes where the release supports it, else one path; maximum-paths under the VRF for ECMP)":"via "+c.esVteps[0]+" only, the other leaf of the segment is withdrawn")+", VNI "+c.vrf.l3vni+".",true);
         if (c.peerHop&&c.local) return ck(macCmd(c.dst),"The port is the ISL: the MAC was learned on the VSX peer’s port and synchronized.",true);
         if (vip&&c.bridged) return ck("show bgp l2vpn evpn","Type-2 routes for "+colon(c.dst.mac)+" from "+(c.dst.vpc?"both VSX members":"the VSX pair")+", next hop "+vip+", the logical VTEP. show mac-address-table lists the MAC on vxlan1 toward "+vip+".",true);
         if (c.bridged) return c.local?ck(macCmd(c.dst),"A local entry on "+c.dst.port+"."):
           ck(macCmd(c.dst),colon(c.dst.mac)+" on vxlan1 toward VTEP "+c.dstLeaf.vtep+", learned from EVPN: it came from a BGP EVPN Type-2 route.",true);
-        return ck(c.local?"show arp vrf "+vrf:"show ip route vrf "+vrf+" "+c.dst.ip,
+        return ck(c.local?"show arp vrf "+vrf:"show ip route "+c.dst.ip+" vrf "+vrf,
           c.local?"A local ARP entry for "+c.dst.ip+" on vlan"+c.dstVni.vlan+".":c.dst.ip+"/32 via "+c.dstLeaf.vtep+", learned from BGP EVPN, over VNI "+c.vrf.l3vni+" (router MAC "+colon(c.dstLeaf.rmac)+").",true);
       case "stop":
         if (c.outcome==="unsupported") return ck("show vrf","The two hosts are in different VRFs.");
@@ -566,16 +566,16 @@ const EvpnDialects = (() => {
         ck("show interface vxlan vni","VNI "+c.host.vni.vni+" is mapped to VLAN "+c.host.vni.vlan+".",true);
       case "gateway": return ck("show running-config interface vlan"+c.host.vni.vlan,"active-gateway ip "+c.host.vni.gateway.split("/")[0]+" with the shared active-gateway ip mac, the same on every leaf.");
       case "lookup":
-        if (c.inbound) return ck(c.local?"show arp vrf "+vrf:"show ip route vrf "+vrf+" "+c.host.ip,
+        if (c.inbound) return ck(c.local?"show arp vrf "+vrf:"show ip route "+c.host.ip+" vrf "+vrf,
           c.local?"A local ARP entry for "+c.host.ip+".":c.host.ip+"/32 via "+c.compute.vtep+", learned from BGP EVPN, over VNI "+c.vrf.l3vni+".",true);
-        if (!c.route) return ck("show ip route vrf "+vrf+" "+c.externalIp,"No route covers "+c.externalIp+".",true);
-        return ck("show ip route vrf "+vrf+" "+c.externalIp,c.local?"The route "+c.route.text+" via "+c.ext.peer+" on "+subIf+", learned over "+c.ext.protocol+".":
+        if (!c.route) return ck("show ip route "+c.externalIp+" vrf "+vrf,"No route covers "+c.externalIp+".",true);
+        return ck("show ip route "+c.externalIp+" vrf "+vrf,c.local?"The route "+c.route.text+" via "+c.ext.peer+" on "+subIf+", learned over "+c.ext.protocol+".":
           "The route "+c.route.text+" via "+c.border.vtep+", over VNI "+c.vrf.l3vni+". show bgp l2vpn evpn shows the Type-5 route behind it.",true);
       case "encap": return ck("show interface vxlan vteps",(c.inbound?c.compute:c.border).vtep+" is listed for VNI "+c.vrf.l3vni+".",true);
       case "transit": return ck("show ip route "+(c.inbound?c.compute:c.border).vtep,"The VTEP loopback, learned through the underlay (OSPF).");
       case "decap": return ck("show interface vxlan vni","VNI "+c.vrf.l3vni+" is mapped to VRF "+vrf+" (routing).",true);
       case "egress-lookup": return c.inbound?ck("show arp vrf "+vrf,"A local ARP entry for "+c.host.ip+" on vlan"+c.host.vni.vlan+"."):
-        ck("show ip route vrf "+vrf+" "+c.externalIp,"The border leaf’s own route "+c.route.text+" via "+c.ext.peer+" on "+subIf+".",true);
+        ck("show ip route "+c.externalIp+" vrf "+vrf,"The border leaf’s own route "+c.route.text+" via "+c.ext.peer+" on "+subIf+".",true);
       case "deliver": return c.inbound?ck("show interface "+c.host.port,"The output counters go up toward "+c.host.name+"."):
         ck("show arp vrf "+vrf,"The router "+c.ext.peer+" is resolved on "+subIf+".");
       case "stop": return ck("show ip route vrf "+vrf,"Check which prefixes the VRF has.",true);

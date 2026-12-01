@@ -16,11 +16,12 @@ const kit = P.forDialect("aoscx");
 const presets = kit.packs.flatMap((u) => u.presets.map((p) => [u.id + "/" + p.id, p, u]));
 const available = presets.filter(([, p]) => kit.available(p, demo));
 const run = (p, dialect, cfg = demo) => M.trace(cfg, C.validate(cfg), {...P.resolveFlow(p, cfg), dialect});
+const from0 = () => step(M.trace(demo, index, {source: "web4", destination: "web1", protocol: "TCP", dstPort: 443, dialect: "aoscx"}), "ingress");
 const flow = (f) => M.trace(demo, index, {protocol: "TCP", dstPort: 443, ...f, dialect: "aoscx"});
 
 // Words of NX-OS, Arista EOS, Juniper Junos and Cisco campus switches.
 const FORBIDDEN = [/\bnve\d?\b/i, /vPC/, /\bVIP\b/, /\bPIP\b/, /NX-OS/, /anycast-gateway/, /fabric forwarding/, /l2route/, /suppression-cache/, /CFSoE/, /advertise-pip/,
-  /Vxlan1/, /MLAG/, /ip address virtual/, /virtual-router/, /Ethernet\d/, /port-channel/i, /show vxlan/, /\bEOS\b/, /Arista/,
+  /Vxlan1/, /MLAG/, /ip address virtual/, /virtual-router/, /Ethernet\d/, /port-channel/i, /peer-link/i, /\bvPC\b/, /vsx-sync/, /show vxlan/, /\bEOS\b/, /Arista/,
   /lo0\.0/, /irb\.\d/, /xe-0\//, /\bae\d/, /show ethernet-switching/, /show route table/, /Junos/,
   /HSRP/, /\bstandby\b/, /0000\.0c9f/, /show ip bgp/, /show ip cef/, /show ip ospf database/, /show mac address-table/, /show ip arp/, /show interfaces/,
   /\bGi\d/, /\bTe\d/, /GigabitEthernet/, /\bVlan\d/, /Null0/, /Loopback0/, /IOS XE/, /Catalyst/, /\bO IA\b/, /\bEth\d/, /\bPo\d/];
@@ -32,7 +33,7 @@ test("the EVPN pack offers HPE Aruba AOS-CX, vendor HPE Aruba, last in the list"
   assert.deepEqual(PacketWalk.dialects("evpn").at(-1), ["aoscx", "HPE Aruba AOS-CX", "HPE Aruba"]);
   assert.ok(PacketWalk.vendorsOf("evpn").includes("HPE Aruba"));
   assert.equal(PacketWalk.dialectFor("evpn", "HPE Aruba"), "aoscx");
-  for (const v of ["aoscx", "hpearuba", "HPE Aruba"]) assert.equal(PacketWalk.vendorOfDialect(v), "HPE Aruba", v);
+  for (const v of ["aoscx", "hpearuba", "HPE Aruba", "aruba"]) assert.equal(PacketWalk.vendorOfDialect(v), "HPE Aruba", v);
   assert.ok(PacketWalk.techsFor("HPE Aruba").some((t) => t.id === "evpn"));
   const t = PacketWalk.tech("evpn", "aoscx");
   assert.equal(t.dialect, "aoscx");
@@ -66,7 +67,12 @@ test("VSX: the logical VTEP is the next hop and the outer source, a single-attac
   const orphan = flow({source: "web1", destination: "web5"});
   const isl = step(orphan, "peer-link");
   assert.equal(isl.title, "Cross the VSX ISL to Leaf-4");
-  assert.equal(fact(isl, "Peer-link"), "lag1");
+  assert.equal(isl.label, "ISL");
+  assert.equal(fact(isl, "ISL"), "lag1");
+  assert.equal(step(orphan, "egress-lookup").title, "Find the port: the ISL");
+  assert.equal(fact(from0(), "Hashed to"), "Leaf-3 (VSX: Leaf-3 + Leaf-4)");
+  assert.match(step(to, "egress-lookup").detail, /never sends this frame across the ISL/);
+  assert.match(step(to, "lookup").detail, /configured identically on both members/);
   assert.equal(isl.check.cmd, "show vsx status");
   assert.ok(orphan.links.some((l) => l[2]?.kind === "peer" && l[2].label === "ISL lag1 · logical VTEP 10.0.0.34"));
   assert.match(step(orphan, "lookup").detail, /single-attached to Leaf-4 \(a port that is not a multi-chassis LAG\)/);
@@ -98,7 +104,7 @@ test("ESI multihoming in AOS-CX words: the ESI as 0000.0000.0000.0000.0101, evpn
   assert.equal(alias.nodes.app.port, "lag20 · ES-1 · VLAN 10");
   assert.match(step(alias, "lookup").detail, /ESI 0000\.0000\.0000\.0000\.0101/);
   assert.equal(fact(step(alias, "lookup"), "ESI"), "0000.0000.0000.0000.0101 (type 0) (ES-1)");
-  assert.match(step(alias, "deliver").detail, /interface lag20 on both leaves \(no routing, then evpn-ethernet-segment esi 0000\.0000\.0000\.0000\.0101/);
+  assert.match(step(alias, "deliver").detail, /interface lag20 on both leaves \(no routing, then evpn-ethernet-segment esi type-0 0000\.0000\.0000\.0000\.0101/);
   assert.match(step(alias, "deliver").detail, /excludes VSX on the same switch/);
   assert.equal(step(alias, "deliver").check.cmd, "show evpn ethernet-segment");
   const df = flow({source: "web5", destination: "web6", traffic: "arp", learned: false});
@@ -116,8 +122,8 @@ test("BUM: head-end replication by default, and the multicast VNI keeps its grou
   const mc = flow({source: "app2", destination: "app1", traffic: "arp"});
   const outer = step(mc, "encap").packet.find((l) => l.id === "outer-ip").fields.find(([k]) => k === "dst")[1];
   assert.equal(outer, "239.1.1.20");
-  assert.match(step(mc, "lookup").detail, /replication-mode underlay-multicast pim-bidir with a flood-group-range/);
-  assert.match(step(mc, "lookup").detail, /for every VNI/);
+  assert.match(step(mc, "lookup").detail, /replication-mode underlay-multicast pim-bidir under interface vxlan 1, and mcast-group flood 239\.1\.1\.20 under vni 10020/);
+  assert.match(step(mc, "lookup").detail, /arp-suppression under evpn, switch-wide on AOS-CX; the twin keeps the lab’s per-VNI setting/);
   assert.equal(step(mc, "transit").check.cmd, "show ip mroute");
   assert.match(step(mc, "transit").check.why, /PIM-BIDIR/);
 });
@@ -131,7 +137,7 @@ test("AOS-CX words: vlan10, interface vlan, 1/1/x ports, lag, sub-interface 1/1/
   assert.match(step(routed, "gateway").check.why, /active-gateway ip mac .* active-gateway ip 192\.168\.10\.1/);
   assert.equal(fact(step(routed, "egress-lookup"), "Next hop"), "Local, vlan20");
   assert.match(step(routed, "ingress").detail, /vni 10010 with vlan 10 under interface vxlan 1/);
-  assert.equal(step(routed, "lookup").check.cmd, "show ip route vrf TENANT1 192.168.20.21");
+  assert.equal(step(routed, "lookup").check.cmd, "show ip route 192.168.20.21 vrf TENANT1");
   assert.equal(step(routed, "transit").check.cmd, "show ip route 10.0.0.2");
   assert.equal(step(routed, "deliver").check.cmd, "show interface 1/1/2");
   const br = flow({source: "web1", destination: "web2"});
