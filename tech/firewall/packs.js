@@ -98,9 +98,10 @@ const FirewallPacks = (() => {
   }
 
   const kit=Core.useCaseKit({schema,typeLabels,packs,available,unavailableReason,resolveFlow,entitiesFor});
-  // One kit per vendor dialect: PAN-OS has its own use cases (tech/firewall/panos.js).
+  // One kit per vendor dialect: PAN-OS and FortiOS have their own use cases (tech/firewall/panos.js, fortios.js).
   const panos=()=>(typeof PanosLab!=="undefined"?PanosLab:require("./panos.js")).useCases;
-  return {...kit,forDialect:(d)=>d==="panos"?panos():kit};
+  const fortios=()=>(typeof FortiosLab!=="undefined"?FortiosLab:require("./fortios.js")).useCases;
+  return {...kit,forDialect:(d)=>d==="panos"?panos():d==="fortios"?fortios():kit};
 })();
 
 if (typeof module!=="undefined") module.exports=FirewallPacks;

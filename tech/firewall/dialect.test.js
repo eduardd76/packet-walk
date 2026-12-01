@@ -1,5 +1,5 @@
 "use strict";
-// Vendor dialects of the Firewall pack: Cisco ASA output is pinned to a baseline, and no ASA word reaches PAN-OS text.
+// Vendor dialects of the Firewall pack: Cisco ASA and PAN-OS output are pinned to baselines, and no ASA word reaches PAN-OS text (nor an ASA or PAN-OS word FortiOS text).
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -15,14 +15,23 @@ test("Cisco ASA runs and texts are unchanged by the dialect work", () => {
   for (const id of Object.keys(base.runs)) assert.deepEqual(now.runs[id], base.runs[id], id);
 });
 
+const panosFile = path.join(__dirname, "panos-baseline.json");
+test("Palo Alto PAN-OS runs and texts are unchanged by later dialect work", () => {
+  assert.ok(fs.existsSync(panosFile), "tech/firewall/panos-baseline.json is the PAN-OS guard; regenerate it only for an intended PAN-OS change");
+  const base = JSON.parse(fs.readFileSync(panosFile, "utf8")), now = snapshot("panos");
+  assert.deepEqual(now.texts, base.texts, "UI texts");
+  assert.deepEqual(Object.keys(now.runs), Object.keys(base.runs), "the same presets");
+  for (const id of Object.keys(base.runs)) assert.deepEqual(now.runs[id], base.runs[id], id);
+});
+
 // Words that only the ASA uses. Interface IDs (inside, outside) are lab IDs; ASA syntax around them is not allowed.
 const FORBIDDEN = [/packet-tracer/, /access-group/, /access-list/, /security-level/, /xlate/i, /show conn/, /show nat/, /\bASA\b/, /\bFTD\b/, /\bLina\b/, /nat \(inside/, /nameif/, /show asp/];
 const PacketWalk = require("../../core/registry.js");
 require("./pack.js");
-test("PAN-OS text has no ASA word (runs, facts, commands, use cases, notes)", () => {
-  const tech = PacketWalk.tech("firewall", "panos"), cfg = tech.sample, index = tech.validate(cfg), ui = tech.ui;
-  assert.equal(tech.dialect, "panos");
-  assert.deepEqual(PacketWalk.vendorsOf("firewall"), ["Cisco", "Palo Alto"]);
+// Every text a dialect shows: titles, notes, options, use cases, and every preset's run (steps, facts, commands).
+function textsOf(dialect) {
+  const tech = PacketWalk.tech("firewall", dialect), cfg = tech.sample, index = tech.validate(cfg), ui = tech.ui;
+  assert.equal(tech.dialect, dialect);
   const texts = [tech.title, ui.tagline, ui.mapperIntro, ui.editorIntro, ...ui.notes, ...ui.links.flat(), ...ui.options.flatMap((o) => [o.label, o.title]),
     JSON.stringify(ui.summary(cfg, index)), JSON.stringify(ui.endpoints(cfg, index)), JSON.stringify(ui.failable.choices(cfg))];
   for (const u of tech.useCases.packs) {
@@ -32,9 +41,32 @@ test("PAN-OS text has no ASA word (runs, facts, commands, use cases, notes)", ()
       texts.push(JSON.stringify(run.steps), JSON.stringify(run.nodes), JSON.stringify(run.legs ?? []), run.host, run.stopText ?? "", JSON.stringify(ui.flowFacts(run)));
     }
   }
+  return texts;
+}
+const leaks = (texts, words, label) => {
   for (const text of texts) {
-    const hit = FORBIDDEN.filter((re) => re.test(text));
-    assert.deepEqual(hit.map(String), [], "ASA word in PAN-OS text: " + String(text).slice(0, 200));
+    const hit = words.filter((re) => re.test(text));
+    assert.deepEqual(hit.map(String), [], label + ": " + String(text).slice(0, 200));
+  }
+};
+test("the Firewall pack has three vendors", () => {
+  assert.deepEqual(PacketWalk.vendorsOf("firewall"), ["Cisco", "Palo Alto", "Fortinet"]);
+});
+test("PAN-OS text has no ASA word (runs, facts, commands, use cases, notes)", () => {
+  leaks(textsOf("panos"), FORBIDDEN, "ASA word in PAN-OS text");
+});
+// Words of the other two vendors (ASA syntax, PAN-OS syntax and terms).
+const NOT_FORTIOS = [...FORBIDDEN, /test security-policy-match/, /nat-policy-match/, /zone untrust/, /PAN-OS/, /Palo Alto/, /App-ID/, /interzone-default/, /intrazone-default/, /\bDIPP\b/, /show session all/];
+test("FortiOS text has no ASA or PAN-OS word (runs, facts, commands, use cases, notes)", () => {
+  leaks(textsOf("fortios"), NOT_FORTIOS, "ASA or PAN-OS word in FortiOS text");
+});
+
+test("every FortiOS preset runs and every step has a FortiOS command on FG-1", () => {
+  const tech = PacketWalk.tech("firewall", "fortios"), cfg = tech.sample, index = tech.validate(cfg);
+  for (const u of tech.useCases.packs) for (const p of u.presets) {
+    assert.ok(tech.useCases.available(p, cfg), u.id + "/" + p.id + " is available on the sample");
+    const run = tech.trace(cfg, index, tech.useCases.resolveFlow(p, cfg));
+    for (const s of run.steps) assert.ok(s.check && s.check.on === "FG-1" && s.check.cmd && s.check.why, u.id + "/" + p.id + " " + s.id + " has a command");
   }
 });
 
