@@ -124,3 +124,128 @@ test("every data run: the x-ray of a branch step continues from its from step", 
   assert.equal(PacketWalk.prior(run, at("rpf-4")), at("replicate-2"));
   assert.deepEqual(step(run, "rpf-4").packet.map((l) => l.fields), step(run, "replicate-2").packet.map((l) => l.fields));
 });
+
+const join = (receiver, group, extra = {}) => tech.trace(cfg, index, {source: receiver, destination: "g:" + group, traffic: "join", ...extra});
+
+test("PC-B joins 239.1.1.1: IGMPv3 report, snooping learns Gi1/0/9, Dist-2 (*,G), PIM join to 10.0.0.14, Core-2 is the RP", () => {
+  const run = join("pc-b", "video");
+  assert.equal(run.outcome, "deliver");
+  assert.deepEqual(ids(run), ["ingress", "snoop", "igmp", "join", "deliver"]);
+  assert.deepEqual(run.steps.map((s) => s.at), ["acc2", "acc2", "dist2", "dist2", "core2"]);
+  assert.equal(run.nodes.web.label, "PC-B"); assert.equal(run.nodes.app.label, "RP 10.255.0.4 · Loopback0");
+  assert.deepEqual([field(step(run, "ingress"), "ip", "dst"), field(step(run, "ingress"), "ip", "TTL"), field(step(run, "ingress"), "eth", "dst")], ["224.0.0.22", "1", "0100.5e00.0016"]);
+  assert.match(field(step(run, "ingress"), "igmp", "type"), /v3 Membership Report/);
+  assert.match(facts(run, "snoop"), /Gi1\/0\/9/);
+  assert.match(facts(run, "igmp"), /\(\*, 239\.1\.1\.1\), RP 10\.255\.0\.4/);
+  assert.equal(field(step(run, "join"), "pim", "upstream neighbor"), "10.0.0.14");
+  assert.deepEqual([field(step(run, "join"), "ip", "dst"), field(step(run, "join"), "ip", "TTL")], ["224.0.0.13", "1"]);
+  assert.match(field(step(run, "join"), "pim", "joins"), /\(\*, 239\.1\.1\.1\).*RP 10\.255\.0\.4/);
+  assert.equal(step(run, "deliver").hop, true);
+  assert.deepEqual(run.legs.map((l) => l.label.split(" · ")[0]), ["IGMP", "PIM Join/Prune"]);
+  assert.deepEqual([step(run, "snoop").leg, step(run, "join").leg], [1, 2]);
+  assert.match(step(run, "join").check.cmd, /^show ip rpf 10\.255\.0\.4$/);
+  assert.deepEqual(recv(run), {"pc-b": "deliver"});
+});
+
+test("SSM: PC-B joins (10.2.10.23, 232.1.1.1) straight to the source via Core-1, no RP", () => {
+  const run = join("pc-b", "feed");
+  assert.equal(run.outcome, "deliver");
+  assert.deepEqual(ids(run), ["ingress", "snoop", "igmp", "join", "join-2", "deliver"]);
+  assert.deepEqual(run.steps.map((s) => s.at).slice(3), ["dist2", "core1", "dc1"]);
+  assert.deepEqual(["join", "join-2"].map((id) => field(step(run, id), "pim", "upstream neighbor")), ["10.0.0.10", "10.0.0.26"]);
+  assert.match(field(step(run, "ingress"), "igmp", "record"), /INCLUDE \{10\.2\.10\.23\}/);
+  assert.match(field(step(run, "join"), "pim", "joins"), /\(10\.2\.10\.23, 232\.1\.1\.1\)/);
+  assert.equal(run.nodes.app.label, "Feed-1 · 10.2.10.23");
+  assert.ok(!JSON.stringify(run.steps.map((s) => s.facts)).includes("10.255.0.4"), "no RP in SSM");
+});
+
+test("SSM data: Feed-1 → 232.1.1.1 reaches PC-B only; PC-A's IGMPv2 report created no state", () => {
+  const run = walk("feed-1", "feed");
+  assert.equal(run.outcome, "deliver");
+  assert.deepEqual(run.steps.filter((s) => s.id.startsWith("rpf")).map((s) => s.at), ["dc1", "core1", "dist2"]);
+  assert.ok(!ids(run).includes("register"));
+  assert.equal(step(run, "replicate-2").badge, undefined, "Core-1 OIL ×1");
+  assert.equal(run.nodes.app.label, "PC-B");
+  assert.deepEqual(recv(run), {"pc-a": "unreachable", "pc-b": "deliver"});
+  assert.match(run.receivers.find((r) => r.id === "pc-a").why, /IGMPv2.*SSM/);
+});
+
+test("PC-A's IGMPv2 report for 232.1.1.1 is ignored on Dist-1: no state, no join", () => {
+  const run = join("pc-a", "feed");
+  assert.equal(run.outcome, "unreachable");
+  assert.deepEqual(ids(run), ["ingress", "snoop", "igmp", "stop"]);
+  assert.equal(step(run, "stop").at, "dist1");
+  assert.match(step(run, "igmp").detail, /IGMPv2 report cannot name a source/);
+  assert.match(step(run, "igmp").check.cmd, /^show ip igmp groups 232\.1\.1\.1$/);
+});
+
+test("no PIM on Dist-2–Core-2: Dist-2's RPF neighbour for the RP is none, the join is never sent; the data reaches Dist-1 only", () => {
+  const run = join("pc-b", "video", {pimOff: "dist2-core2"});
+  assert.equal(run.outcome, "unreachable");
+  assert.deepEqual(ids(run), ["ingress", "snoop", "igmp", "join"]);
+  const j = step(run, "join");
+  assert.equal(j.at, "dist2"); assert.equal(j.drop, true);
+  assert.equal(j.check.cmd, "show ip rpf 10.255.0.4"); assert.match(j.check.why, /show ip pim neighbor Te1\/1\/2/);
+  assert.ok(run.links.some(([a, b, o]) => a === "dist2" && b === "core2" && o?.kind === "blocked"));
+  const data = walk("video-1", "video", {pimOff: "dist2-core2"});
+  assert.equal(data.outcome, "deliver");
+  assert.equal(step(data, "replicate-2").at, "core1"); assert.equal(step(data, "replicate-2").badge, undefined, "Core-1 OIL ×1");
+  assert.ok(!data.steps.some((s) => s.at === "dist2" || s.at === "acc2"));
+  assert.deepEqual(recv(data), {"pc-a": "deliver", "pc-c": "deliver", "pc-b": "unreachable"});
+  assert.match(data.failure, /No PIM on Dist-2–Core-2/);
+});
+
+test("the static mroute on Dist-2 fixes it: RPF toward the RP via Core-1, the join is delivered", () => {
+  const run = join("pc-b", "video", {pimOff: "dist2-core2", mroute: true});
+  assert.equal(run.outcome, "deliver");
+  assert.deepEqual(run.steps.map((s) => s.at).slice(3), ["dist2", "core1", "core2"]);
+  assert.equal(field(step(run, "join"), "pim", "upstream neighbor"), "10.0.0.10");
+  assert.match(facts(run, "join"), /static mroute 10\.255\.0\.4\/32 via 10\.0\.0\.10/);
+  assert.equal(field(step(run, "join-2"), "pim", "upstream neighbor"), "10.0.0.22");
+});
+
+test("no RP for 239.2.2.2: the data dies on DC-1 at register, the join never leaves Dist-1", () => {
+  const data = walk("lab-cam", "lab");
+  assert.equal(data.outcome, "unreachable");
+  assert.deepEqual(ids(data), ["ingress", "rpf", "register"]);
+  assert.equal(step(data, "register").drop, true); assert.equal(step(data, "register").at, "dc1");
+  assert.match(step(data, "register").check.cmd, /^show ip pim rp mapping 239\.2\.2\.2$/);
+  const j = join("pc-a", "lab");
+  assert.deepEqual(ids(j), ["ingress", "snoop", "igmp", "join"]);
+  assert.equal(step(j, "join").at, "dist1"); assert.equal(step(j, "join").drop, true);
+  assert.match(facts(j, "join"), /RP 0\.0\.0\.0/);
+});
+
+test("RP mismatch: Dist-2 maps 239.1.0.0/16 to 10.255.0.3; Core-1 drops the (*,G) join (%PIM-6-INVALID_RP_JOIN)", () => {
+  const run = join("pc-b", "video", {wrongRp: "dist2"});
+  assert.equal(run.outcome, "unreachable");
+  assert.deepEqual(ids(run), ["ingress", "snoop", "igmp", "join", "join-2"]);
+  assert.equal(field(step(run, "join"), "pim", "upstream neighbor"), "10.0.0.10");
+  assert.match(field(step(run, "join"), "pim", "joins"), /RP 10\.255\.0\.3/);
+  const drop = step(run, "join-2");
+  assert.equal(drop.at, "core1"); assert.equal(drop.drop, true);
+  assert.equal(drop.check.cmd, "show logging | include INVALID_RP_JOIN");
+  assert.match(drop.check.why, /%PIM-6-INVALID_RP_JOIN: Received \(\*, 239\.1\.1\.1\) Join from 10\.0\.0\.9 for invalid RP 10\.255\.0\.3/);
+  assert.match(run.failure, /Dist-2 maps the RP to 10\.255\.0\.3/);
+});
+
+test("the use cases and their presets (the README's Multicast table), with the failure select showing PIM faults", () => {
+  const kit = tech.useCases;
+  assert.deepEqual(kit.packs.map((u) => [u.id, u.presets.map((p) => p.id)]), [
+    ["spt", ["video", "first", "infinity"]], ["ttl", ["ticker", "trainer"]], ["join", ["pc-b-video", "pc-a-video"]],
+    ["ssm", ["pc-b-feed", "feed-data", "pc-a-feed"]],
+    ["die", ["pim-off-join", "pim-off-data", "pim-off-mroute", "lab-data", "lab-join", "wrong-rp"]], ["snooping", ["snoop-on", "snoop-off"]]]);
+  const flow = kit.resolveFlow(kit.packs.find((u) => u.id === "die").presets[0], cfg);
+  assert.equal(flow.unavailableSpine, "pim:dist2-core2");
+  assert.ok(tech.ui.failable.choices(cfg).some(([v]) => v === "pim:dist2-core2"));
+  assert.ok(tech.ui.failable.choices(cfg).some(([v]) => v === "rp:dist2"));
+  const outcomes = Object.fromEntries(kit.packs.flatMap((u) => u.presets.map((p) => [p.id, tech.trace(cfg, index, kit.resolveFlow(p, cfg)).outcome])));
+  assert.deepEqual(outcomes, {video: "deliver", first: "deliver", infinity: "deliver", ticker: "unreachable", trainer: "deliver", "pc-b-video": "deliver", "pc-a-video": "deliver",
+    "pc-b-feed": "deliver", "feed-data": "deliver", "pc-a-feed": "unreachable", "pim-off-join": "unreachable", "pim-off-data": "deliver", "pim-off-mroute": "deliver",
+    "lab-data": "unreachable", "lab-join": "unreachable", "wrong-rp": "unreachable", "snoop-on": "deliver", "snoop-off": "deliver"});
+  assert.deepEqual(kit.entitiesFor(kit.packs[0], cfg).map((e) => e.type + ":" + e.id), ["mcast/sources:video-1", "mcast/groups:video", "mcast/receivers:pc-a", "mcast/receivers:pc-c", "mcast/receivers:pc-b", "mcast/rps:rp-core2"]);
+  const mapped = kit.applyValues(cfg, [{type: "mcast/sources", id: "video-1", key: "ttl", raw: "4"}]);
+  const r = tech.trace(mapped, tech.validate(mapped), {source: "video-1", destination: "g:video", traffic: "data"});
+  assert.equal(field(r.steps.find((s) => s.id === "deliver"), "ip", "TTL"), "1", "the mapped TTL follows");
+  assert.equal(tech.ui.checkFlow({source: "video-1", destination: "pc-a"}), "Pick a group as the destination.");
+});

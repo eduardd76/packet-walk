@@ -407,6 +407,18 @@ Pick **Campus ▾ → Multicast (PIM · IGMP)** (or open `?tech=campus&flavor=mu
 | Ticker → 239.1.1.2 | Multicast data | TTL 1 from the source: dropped on DC-1, nothing leaves (`show ip mfib`) |
 | Trainer → 239.1.1.3 | Multicast data | TTL 8: PC-A gets it with TTL 5; Dist-2 does not forward out Vlan20 (TTL 5 below the threshold 16, `show ip multicast interface Vlan20`); delivered to PC-A only |
 | Video-1 → 239.1.1.1 | IGMP snooping off | Acc-1 floods the frame to every port of VLAN 10 (Gi1/0/5 PC-1, Gi1/0/7, Gi1/0/8, and the trunk to Dist-2 if spanning tree forwards it) |
+| PC-B → 239.1.1.1 | IGMP join | IGMPv3 report to 224.0.0.22; Acc-2 snooping learns Gi1/0/9 and passes it to its mrouter port Te1/1/2; Dist-2 creates (*,G) RP 10.255.0.4 and sends a PIM join out of its RPF interface Te1/1/2 to 224.0.0.13, upstream neighbour 10.0.0.14; Core-2 is the RP: the join stops there |
+| PC-B → 232.1.1.1 | IGMP join | SSM: IGMPv3 INCLUDE {10.2.10.23}; Dist-2 joins (10.2.10.23, 232.1.1.1) to 10.0.0.10 (Core-1), Core-1 to 10.0.0.26 (DC-1); no RP |
+| Feed-1 → 232.1.1.1 | Multicast data | DC-1 → Core-1 (OIL ×1) → Dist-2 → PC-B; no Register; PC-A gets nothing (its IGMPv2 report created no state) |
+| PC-A → 232.1.1.1 | IGMP join | IGMPv2 in the SSM range: ignored on Dist-1 (no `ip igmp ssm-map`), no state, no join |
+| PC-B → 239.1.1.1 | IGMP join, no PIM on Dist-2–Core-2 | Dist-2's RPF interface toward the RP (Te1/1/2) has no PIM neighbour: RPF neighbour none, the join is never sent (`show ip rpf 10.255.0.4`, `show ip pim neighbor Te1/1/2`) |
+| Video-1 → 239.1.1.1 | Multicast data, no PIM on Dist-2–Core-2 | Dist-2 never joined: Core-1's OIL has only Te1/0/1; PC-A and PC-C delivered, PC-B gets nothing |
+| PC-B → 239.1.1.1 | IGMP join, no PIM on Dist-2–Core-2, static mroute | `ip mroute 10.255.0.4 255.255.255.255 10.0.0.10` on Dist-2: RPF toward the RP via Core-1 (Te1/1/1); join to 10.0.0.10, Core-1 joins on to Core-2 (10.0.0.22); delivered |
+| Lab-Cam → 239.2.2.2 | Multicast data | No RP for 239.2.2.2 (outside 239.1.0.0/16): dropped on DC-1, nothing to register to; no dense-mode fallback |
+| PC-A → 239.2.2.2 | IGMP join | Dist-1 holds (*, 239.2.2.2) with RP 0.0.0.0 and sends no join |
+| PC-B → 239.1.1.1 | IGMP join, Dist-2 maps the RP to 10.255.0.3 | Dist-2 joins toward 10.255.0.3 via Core-1 (10.0.0.10); Core-1's RP for the group is 10.255.0.4, so it drops the join: `%PIM-6-INVALID_RP_JOIN` |
+
+Every step shows an IOS XE command (`show ip mroute`, `show ip mfib`, `show ip rpf`, `show ip pim neighbor`, `show ip pim interface`, `show ip pim rp mapping`, `show ip pim tunnel`, `show ip igmp groups`, `show ip igmp snooping groups`, `show ip multicast interface`, `show logging | include INVALID_RP_JOIN`). The x-ray keeps the group MAC as destination, rewrites the source MAC and decrements the TTL at each router (snooping changes nothing), shows the Register's outer IP and PIM header over the untouched inner packet, and the IGMP reports and PIM Join/Prunes as their own packets (TTL 1, 224.0.0.22 / 224.0.0.13). Under **HPE Aruba** the flavor is listed but its traces are unavailable for now. Not modelled: Anycast RP and MSDP, Auto-RP and BSR, dense mode, Bidir-PIM, DR election and assert, IGMP querier election and timers, IPv6, mVPN.
 
 ## Firewall
 

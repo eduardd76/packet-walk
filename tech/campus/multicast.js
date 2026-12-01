@@ -240,7 +240,7 @@ const CampusMulticast = (() => {
           check:{on:N(fhr),cmd:"show ip pim rp mapping "+G,why:"No RP is listed for "+G+" (the static RP covers "+M.rps.map((r)=>r.groups).join(", ")+" only); show ip mroute "+G+" shows RP 0.0.0.0."}},
           arrival,{ip:["dst"]});
         for (const r of receivers) if (!r.why) Object.assign(r,{at:fhr,why:"no RP for "+G});
-        outcome="unreachable"; return;
+        outcome="unreachable"; treeText="None: no RP for "+G; return {fhr,srcNet};
       }
       // One router: its RPF step, then its replicate step (the copies), then each copy's branch.
       const emitChildren=(node,repId,stack,lg)=>{
@@ -274,7 +274,7 @@ const CampusMulticast = (() => {
             (nothing?"The "+(kind==="sg"?"(S,G)":"(*,G)")+" entry has an empty outgoing interface list: no downstream router joined and no receiver is directly connected, so "+N(X)+" forwards nothing.":
             "The "+(kind==="sg"?"("+src.ip+", "+G+")":"(*, "+G+")")+" entry lists "+n+" outgoing interface"+(n>1?"s":"")+": "+node.outs.map(what).join("; ")+". "+
             "The router makes one copy per OIL interface, not one per receiver, and never sends one back out of the incoming interface "+node.inIface+". "+
-            "Each copy leaves with TTL "+node.ttlIn+" → "+ttlOut+", the group MAC "+gmac+" as destination and "+N(X)+"'s MAC as source."+
+            (allBlocked?"A copy would leave with TTL ":"Each copy leaves with TTL ")+node.ttlIn+" → "+ttlOut+", the group MAC "+gmac+" as destination and "+N(X)+"'s MAC as source."+
             (blocked.length?" "+blocked.map((o)=>o.iface+" has ip multicast ttl-threshold "+o.thr+": the packet would leave with TTL "+ttlOut+", below the threshold, so it is not forwarded there").join("; ")+" (the threshold applies on the outgoing interface only).":"")),
           facts:[["Entry",entryText(e,kind,src.ip)],...node.outs.map((o)=>["OIL "+o.iface,(o.child?"→ "+N(o.to):"→ "+o.net.prefix+" ("+andList(o.access.flatMap((a)=>a.rcvs.map((r)=>r.name)))+")")+(o.blocked?" · not forwarded: TTL "+ttlOut+" below threshold "+o.thr:"")]),
             ["TTL",node.ttlIn+" → "+ttlOut]],
@@ -399,6 +399,7 @@ const CampusMulticast = (() => {
         add({id:"register-stop",at:fhr,label:"Reg-Stop",title:"RP "+N(rpX)+" sends Register-Stop to "+N(fhr),
           detail:"When the first Register arrived, "+N(rpX)+" joined ("+src.ip+", "+G+") toward the source; when the native packets arrive it sends a Register-Stop, unicast from "+rpAddr+" to the register source "+regSrc+", and "+N(fhr)+" stops encapsulating. "+
             (rpSg&&!rpSg.oil.length?"With every last-hop router pruned off the shared tree its (S,G) OIL is now Null (flag P), so "+N(rpX)+" also prunes ("+src.ip+", "+G+") toward "+N(fhr)+": "+N(fhr)+"'s OIL keeps only "+oilText(t.routers[fhr].sg).replace(/, Forward\/Sparse/g,"")+".":""),
+          result:"Source tree in place: "+N(fhr)+" stops registering",
           facts:[["Register-Stop",rpAddr+" → "+regSrc],["DC entry now",entryText(t.routers[fhr].sg,"sg",src.ip)],["RP entry now",rpSg?entryText(rpSg,"sg",src.ip):"none"]],
           check:{on:N(fhr),cmd:"show ip mroute "+G+" "+src.ip,why:entryText(t.routers[fhr].sg,"sg",src.ip)+": no Tunnel0 (register) in the OIL any more."},...(last?.at===rpX?{hop:true}:{from:"rp-decap"}),leg:3},
           [ethL(R(rpX).mac,R(fhr).mac,CTL),ipL(rpAddr,regSrc,255,CTL,[["protocol","103 PIM"]]),{id:"pim",name:"PIM Register-Stop",group:CTL,fields:[["type","Register-Stop"],["group",G],["source",src.ip]]}],{pim:["type"]});
@@ -540,13 +541,13 @@ const CampusMulticast = (() => {
     const byRouter=new Map();
     for (const sw of accs) { const X=accRouter(sw); if (!byRouter.has(X)) byRouter.set(X,[]); byRouter.get(X).push(sw); }
     for (const [X,list] of byRouter) list.forEach((sw,i)=>{
-      nodes[sw]={type:"Switch",label:W.switches.get(sw).name,xyz:[xyz[X][0]+(i-(list.length-1)/2)*3.2,0,2.5],pipeline:true,size:"slim",tag:flow.noSnooping?"snooping off":"IGMP snooping"};
+      nodes[sw]={type:"Switch",label:W.switches.get(sw).name,xyz:[xyz[X][0]+(i-(list.length-1)/2)*3.4,0,5],pipeline:true,size:"slim",tag:flow.noSnooping?"snooping off":"IGMP snooping"};
       links.push([sw,X]);
     });
     // Receivers in front of their access switch: the main one is app (data) or web (join).
     const place=(r,id)=>{
       const mates=[mainRcv,...extra].filter((x)=>x&&x.switch===r.switch), i=mates.findIndex((x)=>x.id===r.id), base=nodes[r.switch].xyz;
-      nodes[id]={type:"Endpoint",label:r.name,port:r.port+" · VLAN "+r.vlan,xyz:[base[0]+(i-(mates.length-1)/2)*2.1,0,4.4]};
+      nodes[id]={type:"Endpoint",label:r.name,port:r.port+" · VLAN "+r.vlan,xyz:[base[0]+(i-(mates.length-1)/2)*3,0,8]};
       links.push([id,r.switch]);
     };
     if (src) {
@@ -560,7 +561,7 @@ const CampusMulticast = (() => {
       place(rcv0,"web");
       const X=target.router, p=xyz[X];
       nodes.app=target.kind==="none"?{type:"Endpoint",label:target.label,shape:"cloud",xyz:[p[0]+2.6,0,p[2]+2.2]}:
-        target.kind==="source"?{type:"Endpoint",label:target.label,port:target.port,xyz:[p[0],0,3.4]}:{type:"Endpoint",label:target.label,port:target.port,xyz:[p[0]+(p[0]>0?2.8:-2.8),p[1],p[2]]};
+        target.kind==="source"?{type:"Endpoint",label:target.label,port:target.port,xyz:[p[0],0,3.4]}:{type:"Endpoint",label:target.label,port:target.port,xyz:[p[0]+(p[0]>0?4:-4),p[1],p[2]-1.4]};
       links.push(["app",X]);
     }
     for (const l of I.links.values()) links.push(l.id===net.downLink?.id?[l.a,l.b,{kind:"down",label:N(l.a)+"–"+N(l.b)+" down"}]:
@@ -591,6 +592,30 @@ const CampusMulticast = (() => {
       summary:"Ticker sends with TTL 1 (a common application default): DC-1 drops it at once. Trainer sends with TTL 8: PC-A gets it with 5, but Dist-2 has ip multicast ttl-threshold 16 on Vlan20, so that one branch is not forwarded while the others are.",
       presets:[{id:"ticker",label:"Ticker → 239.1.1.2 (TTL 1)",flow:d("ticker","ticker")},{id:"trainer",label:"Trainer → 239.1.1.3 (TTL 8, threshold 16)",flow:d("trainer","trainer")}],
       verify:["show ip mfib 239.1.1.2  ({routers.dc1.name}: packets counted, none forwarded)","show ip multicast interface Vlan20  ({routers.dist2.name}: Multicast TTL threshold 16)"]},
+    {id:"join",group:"Receivers join",title:"Receivers pull: IGMP, then PIM joins toward the RP",
+      summary:"PC-B reports 239.1.1.1 with IGMPv3; Acc-2's snooping learns Gi1/0/9 and passes the report to its mrouter port; Dist-2 creates (*,G) and joins toward the RP: RPF for 10.255.0.4 is Te1/1/2 (Core-2), so the PIM join goes out of that interface only, to 224.0.0.13 with upstream neighbour 10.0.0.14. Core-2 is the RP: the join stops there.",
+      presets:[{id:"pc-b-video",label:"PC-B joins 239.1.1.1",flow:j("pc-b","video")},{id:"pc-a-video",label:"PC-A joins 239.1.1.1 (IGMPv2)",flow:j("pc-a","video")}],
+      verify:["show ip igmp snooping groups vlan 20 239.1.1.1  ({switches.acc2.name}: Gi1/0/9)","show ip igmp groups 239.1.1.1 detail  ({routers.dist2.name}: Vlan20, last reporter PC-B)",
+        "show ip rpf 10.255.0.4  ({routers.dist2.name}: RPF interface Te1/1/2, neighbour 10.0.0.14)","show ip pim neighbor  ({routers.dist2.name}: Core-1 and Core-2)","show ip mroute 239.1.1.1  ({routers.core2.name}: (*,G), incoming Null, OIL toward both dists)"]},
+    {id:"ssm",group:"SSM",title:"Source-specific multicast: no RP, IGMPv3 only",
+      summary:"In 232/8 (ip pim ssm default) a receiver names the source: PC-B's IGMPv3 INCLUDE {10.2.10.23} makes Dist-2 join (10.2.10.23, 232.1.1.1) straight toward the source (RPF via Core-1 to DC-1). No RP, no Register, no shared tree. PC-A reports with IGMPv2, which cannot name a source: Dist-1 ignores it and PC-A gets nothing.",
+      presets:[{id:"pc-b-feed",label:"PC-B joins (10.2.10.23, 232.1.1.1)",flow:j("pc-b","feed")},{id:"feed-data",label:"Feed-1 → 232.1.1.1",flow:d("feed-1","feed")},
+        {id:"pc-a-feed",label:"PC-A joins 232.1.1.1 with IGMPv2",flow:j("pc-a","feed")}],
+      verify:["show ip mroute 232.1.1.1  ({routers.core1.name}: (10.2.10.23, 232.1.1.1) flags sT, OIL Te1/0/2)","show ip igmp groups 232.1.1.1 detail  ({routers.dist2.name}: INCLUDE, source 10.2.10.23)",
+        "show ip igmp groups 232.1.1.1  ({routers.dist1.name}: nothing: the IGMPv2 report was ignored)"]},
+    {id:"die",group:"Where did my multicast die",title:"Where did my multicast die: RPF without PIM, no RP, the wrong RP",
+      summary:"Each failure dies where IOS XE says it does. PIM off on Dist-2–Core-2: Dist-2's RPF interface toward the RP has no PIM neighbour, so its (*,G) join is never sent and PC-B gets nothing while PC-A and PC-C do; a static mroute via Core-1 fixes it. 239.2.2.2 has no RP: the DR cannot register and no (*,G) join leaves. Dist-2 mapping the RP to 10.255.0.3: Core-1 drops the join for the wrong RP.",
+      presets:[{id:"pim-off-join",label:"PC-B joins 239.1.1.1, no PIM Dist-2–Core-2",flow:j("pc-b","video",{pimOff:"dist2-core2"})},
+        {id:"pim-off-data",label:"Video-1 → 239.1.1.1, no PIM Dist-2–Core-2",flow:d("video-1","video",{pimOff:"dist2-core2"})},
+        {id:"pim-off-mroute",label:"…fixed by a static mroute on Dist-2",flow:j("pc-b","video",{pimOff:"dist2-core2",mroute:true})},
+        {id:"lab-data",label:"Lab-Cam → 239.2.2.2 (no RP)",flow:d("lab-cam","lab")},{id:"lab-join",label:"PC-A joins 239.2.2.2 (no RP)",flow:j("pc-a","lab")},
+        {id:"wrong-rp",label:"PC-B joins 239.1.1.1, Dist-2 maps the RP to 10.255.0.3",flow:j("pc-b","video",{wrongRp:"dist2"})}],
+      verify:["show ip rpf 10.255.0.4  ({routers.dist2.name}: RPF neighbour 0.0.0.0 when PIM is off on the RPF interface)","show ip pim neighbor Te1/1/2  ({routers.dist2.name}: empty)",
+        "show ip mroute 239.2.2.2  ({routers.dist1.name}: RP 0.0.0.0, incoming Null)","show ip pim rp mapping 239.1.1.1  (on every router: the same RP)","show logging | include INVALID_RP_JOIN  ({routers.core1.name})"]},
+    {id:"snooping",group:"IGMP snooping",title:"IGMP snooping: only the ports that asked",
+      summary:"With snooping (the default) Acc-1 sends the group's frames only to Gi1/0/7 and Gi1/0/8, the ports PC-A and PC-C reported on; PC-1 on Gi1/0/5 in the same VLAN gets nothing. Without it the frame is flooded like a broadcast to every port of VLAN 10. Snooping is layer 2: the frame and its TTL do not change.",
+      presets:[{id:"snoop-on",label:"Video-1 → 239.1.1.1 (snooping on)",flow:d("video-1","video")},{id:"snoop-off",label:"Video-1 → 239.1.1.1 (snooping off)",flow:d("video-1","video",{noSnooping:true})}],
+      verify:["show ip igmp snooping groups vlan 10  ({switches.acc1.name}: 239.1.1.1 on Gi1/0/7, Gi1/0/8)","show ip igmp snooping mrouter vlan 10  ({switches.acc1.name}: Te1/1/1 toward Dist-1)"]},
   ];
   const available=(p,cfg)=>{
     const m=cfg.mcast; if (!m) return false;
