@@ -24,6 +24,15 @@ test("Palo Alto PAN-OS runs and texts are unchanged by later dialect work", () =
   for (const id of Object.keys(base.runs)) assert.deepEqual(now.runs[id], base.runs[id], id);
 });
 
+const fortiosFile = path.join(__dirname, "fortios-baseline.json");
+test("Fortinet FortiOS runs and texts are unchanged by later dialect work", () => {
+  assert.ok(fs.existsSync(fortiosFile), "tech/firewall/fortios-baseline.json is the FortiOS guard; regenerate it only for an intended FortiOS change");
+  const base = JSON.parse(fs.readFileSync(fortiosFile, "utf8")), now = snapshot("fortios");
+  assert.deepEqual(now.texts, base.texts, "UI texts");
+  assert.deepEqual(Object.keys(now.runs), Object.keys(base.runs), "the same presets");
+  for (const id of Object.keys(base.runs)) assert.deepEqual(now.runs[id], base.runs[id], id);
+});
+
 // Words that only the ASA uses. Interface IDs (inside, outside) are lab IDs; ASA syntax around them is not allowed.
 const FORBIDDEN = [/packet-tracer/, /access-group/, /access-list/, /security-level/, /xlate/i, /show conn/, /show nat/, /\bASA\b/, /\bFTD\b/, /\bLina\b/, /nat \(inside/, /nameif/, /show asp/];
 const PacketWalk = require("../../core/registry.js");
