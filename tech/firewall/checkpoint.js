@@ -277,15 +277,14 @@ const CheckpointLab = (() => {
         return gw(fwm,ln(c.inEth,"i",p.src,p.dst,p.sport,p.dport)+" (≈ the instance tag and the line format vary by release): point i, the packet as it arrived on "+c.inEth+", before any inspection.");
       case "securexl":
         if (c.conn) return gw("fwaccel conns | grep "+p.src,"The connection is in the SecureXL table in both directions (Source · SPort · Destination · DPort · PR · Flags, ≈ columns): this packet is accelerated, the firewall kernel does not see it. fw monitor still captures it (SecureXL-aware since R80.20).");
-        if (c.tmpl) return gw("fwaccel stat · fwaccel templates | grep "+p.dst,"Accept Templates : enabled (≈ layout); a template from an earlier connection matching rule "+c.tmpl.no+" covers this packet: SecureXL creates the connection itself and tells the firewall (≈ template output).");
-        return gw("fwaccel stat · fwaccel stats -s","Accelerator Status : on · Accept Templates : enabled · NAT Templates : enabled (≈ layout). fwaccel stats -s: F2Fed pkts goes up (≈): no SecureXL connection and no template for this packet, so it goes to the firewall (F2F).");
+        if (c.tmpl) return gw("fwaccel stat · fwaccel templates | grep "+p.dst,c.tmplStat+" · NAT Templates : enabled (≈ layout). Rule "+c.tmpl.no+" is above that rule, so a template from an earlier connection matching it covers this packet: SecureXL creates the connection itself and tells the firewall (≈ template output).");
+        return gw("fwaccel stat · fwaccel stats -s","Accelerator Status : on · "+c.tmplStat+" · NAT Templates : enabled (≈ layout). fwaccel stats -s: F2Fed pkts goes up (≈): no SecureXL connection and no template for this packet, so it goes to the firewall (F2F).");
       case "antispoof":
         if (c.spoofDrop) return gw(zd,";[cpu_0];[fw4_0];fw_log_drop_ex: Packet proto="+proto+" "+p.src+":"+p.sport+" -> "+p.dst+":"+p.dport+" dropped by fw_antispoofing Reason: Address spoofing (≈ the function and reason text vary by release).");
         return sc("Gateway > Network Management > "+c.inEth+" > Topology","Leads To: "+c.leads+" · Perform Anti-Spoofing based on interface topology: "+c.asMode[0].toUpperCase()+c.asMode.slice(1)+(c.asMode==="off"?"":" · "+p.src+" is a valid source for "+c.inEth+"."),false);
       case "conn":
+        if (c.noSyn) return gw(zd,"fw_log_drop_ex: Packet proto=6 "+p.src+":"+p.sport+" -> "+p.dst+":"+p.dport+" dropped by fw_first_packet_state_checks Reason: First packet isn't SYN; (≈ the line prefix varies by release). Logs & Monitor: TCP packet out of state: First packet isn't SYN; tcp_flags: ACK.");
         return gw("fw tab -t connections -u -f | grep "+p.src,"Nothing for "+p.src+":"+p.sport+" → "+p.dst+":"+p.dport+" (≈ the formatted output varies): no connection, so this is the first packet of a new connection.");
-      case "state":
-        return gw(zd,";[cpu_0];[fw4_0];fw_log_drop_ex: Packet proto=6 "+p.src+":"+p.sport+" -> "+p.dst+":"+p.dport+" dropped by fw_conn_post_inspect Reason: TCP packet out of state (≈). The log says TCP packet out of state: First packet isn't SYN; tcp_flags: ACK (≈).");
       default: break;
     }
     if (/^policy(-\d+)?$/.test(s.id)) {
@@ -293,10 +292,11 @@ const CheckpointLab = (() => {
       const where=policyPath+" > layer "+m.layer+(m.implied?" (implied rules: Actions > Implied Rules)":m.path.length?" > rule "+ruleNo(m)+" (Hits)":" (implicit cleanup)");
       const log=(m.action==="accept"?"Accept":"Drop")+" · Layer Name: "+m.layer+" · Rule: "+(m.implied?"implied":ruleNo(m)||"implicit")+(m.rule?" · Rule Name: "+m.rule.name:"")+" (≈ log field names)";
       if (m.action==="accept") return sc(where+" · Logs & Monitor > Logs (src:"+p.src+")",log);
-      return sc(where+" · Logs & Monitor > Logs (src:"+p.src+") · CP-GW: "+zd,log+". On "+c.gw+": dropped by fw_handle_first_packet Reason: Rulebase drop - rule "+(ruleNo(m)||"0")+" (≈ the kernel rule number may differ from the SmartConsole number).");
+      return sc(where+" · Logs & Monitor > Logs (src:"+p.src+") · CP-GW: "+zd,log+". On "+c.gw+": dropped by fw_handle_first_packet Reason: Rulebase drop - on layer \""+m.layer+"\" rule "+(ruleNo(m)||"0")+" (≈ the kernel rule number may differ from the SmartConsole number).");
     }
     switch (s.id) {
       case "nat": {
+        if (c.tmpl) return gw("fwaccel stat · fwaccel conns | grep "+p.src,"NAT Templates : enabled (≈ layout): the template carries the translation, and SecureXL applies it to the connection it creates.");
         if (c.conn) return gw("fw tab -t connections -u -f | grep "+p.src,"The connection entry holds its translation (≈ layout): SecureXL applies it to this packet without the NAT rule base.");
         const n=c.nres, rs=[...new Set([n.source,n.destination].filter(Boolean))];
         if (!rs.length) return sc("Security Policies > Access Control > NAT","No rule matches "+p.src+" → "+p.dst+": no translation.",false);
@@ -304,20 +304,21 @@ const CheckpointLab = (() => {
       }
       case "dnat": return gw(fwm,ln(c.inEth,"I",p.src,c.realDst,p.sport,p.dport)+" (≈): point I, after inbound inspection"+(c.realDst!==p.dst?": the destination is already "+c.realDst+".":": no destination translation."));
       case "route":
-        if (!c.route) return gw("show route destination "+c.realDst+" (clish) · ip route get "+c.realDst+" (expert)","No route"+(c.outDown?" ("+c.outDownEth+" is down)":"")+": RTNETLINK answers: Network is unreachable (≈). fw monitor shows i and I for this packet, and no o.");
-        return gw("show route destination "+c.realDst+" (clish) · ip route get "+c.realDst+" (expert)",c.realDst+(c.route.connected?"":" via "+c.route.nextHop)+" dev "+c.outEth+" src "+addrOf(c.outIf.ip)+" (ip route get, ≈ layout).");
+        if (!c.route) return gw("show route (clish) · ip route get "+c.realDst+" (expert)","No route"+(c.outDown?" ("+c.outDownEth+" is down)":"")+": RTNETLINK answers: Network is unreachable (≈). fw monitor shows i and I for this packet, and no o.");
+        return gw("show route (clish) · ip route get "+c.realDst+" (expert)",c.realDst+(c.route.connected?"":" via "+c.route.nextHop)+" dev "+c.outEth+" src "+addrOf(c.outIf.ip)+" (ip route get, ≈ layout).");
       case "outbound": return gw(fwm,ln(c.outEth,"o",p.src,c.realDst,p.sport,p.dport)+" (≈): point o, the packet on its way out of "+c.outEth+", before outbound inspection; the source is still "+p.src+".");
       case "snat": return gw(fwm+" · fw tab -t connections -u -f | grep "+p.src,ln(c.outEth,"O",c.mappedSrc,c.realDst,c.mappedSport,p.dport)+" (≈"+(c.hide?" the hide port":"")+"): point O, after outbound inspection"+(c.mappedSrc!==p.src?": the source is "+c.mappedSrc+".":": the source is unchanged."));
       case "offload": return gw("fwaccel conns | grep "+p.src,"The new connection appears in the SecureXL table in both directions (≈ columns): its later packets and the replies take the accelerated path."+(c.tmplNote?" "+c.tmplNote:""));
       case "egress": return gw("arp -an | grep "+c.nextHop,"? ("+c.nextHop+") at "+(c.nextHopMac??"<MAC>")+" [ether] on "+c.outEth+": the entry the frame is built from.");
       case "deliver":
-        if (c.local) return gw("cpview","Overview > Network: the packet is for "+c.gw+" itself (≈).");
-        return gw("cpview · "+fwm,"Network > Traffic counts the packet out of "+c.outEth+" (≈); fw monitor shows its O line toward "+c.dstLabel+".");
+        if (c.local) return gw(fwm,"The i and I lines show the packet; there is no o or O line: it is for "+c.gw+" itself (≈).");
+        { const r=c.rewrite??{src:c.mappedSrc,sport:c.mappedSport,dst:c.realDst,dport:p.dport};
+          return gw(fwm,ln(c.outEth,"O",r.src,r.dst,r.sport,r.dport)+" (≈): the last capture before the frame leaves "+c.outEth+" toward "+c.dstLabel+"."); }
       case "stop":
         if (c.inDown) return gw("show interface "+c.inEth+" (clish)",c.inEth+" is down.");
-        if (c.noArp) return gw("show arp proxy all (clish)","No proxy ARP entry for "+p.dst+" on "+c.inEth+". add arp proxy ipv4-address "+p.dst+" interface "+c.inEth+" real-ipv4-address "+addrOf(c.inIf.ip)+" (clish, ≈ syntax) adds it; with Merge manual proxy ARP configuration the policy installation uses it.");
+        if (c.noArp) return gw("show arp proxy all (clish)","No proxy ARP entry for "+p.dst+" on "+c.inEth+". add arp proxy ipv4-address "+p.dst+" interface "+c.inEth+" real-ipv4-address "+addrOf(c.inIf.ip)+" (clish, ≈ syntax) · save config adds it and keeps it; with Merge manual proxy ARP configuration the policy installation uses it.");
         if (c.noHost) return gw("arp -an | grep "+c.realDst,"? ("+c.realDst+") at <incomplete> on "+c.outEth+": the ARP request gets no reply and the packet is dropped (≈).");
-        return gw("show route destination "+c.realDst+" (clish)","No route.");
+        return gw("show route (clish) · ip route get "+c.realDst+" (expert)","No route.");
       default: return null;
     }
   }
@@ -340,7 +341,7 @@ const CheckpointLab = (() => {
         securexl:()=>rd,
         antispoof:()=>({read:{ip:["src"]}}),
         conn:()=>rd,
-        nat:()=>c.rewrite?{stack:stack.map((l)=>l.id==="ip"?ip(c.rewrite.src,c.rewrite.dst):l.id==="l4"?l4(c.rewrite.sport,c.rewrite.dport,false):l),read:{ip:["src","dst"]}}:{read:{ip:["src","dst"]}},
+        nat:()=>c.rewrite?{stack:stack.map((l)=>l.id==="ip"?ip(c.rewrite.src,c.rewrite.dst):l.id==="l4"?l4(c.rewrite.sport,c.rewrite.dport,Boolean(c.tmpl&&c.hide)):l),read:{ip:["src","dst"]}}:{read:{ip:["src","dst"]}},
         dnat:()=>c.realDst!==p.dst?{stack:stack.map((l)=>l.id==="ip"?ip(p.src,c.realDst):l),read:{ip:["dst"]}}:{read:{ip:["dst"]}},
         route:()=>({read:{ip:["dst"]}}),
         snat:()=>c.mappedSrc!==p.src||c.mappedSport!==p.sport?{stack:stack.map((l)=>l.id==="ip"?ip(c.mappedSrc,c.realDst):l.id==="l4"?l4(c.mappedSport,p.dport,c.hide):l),read:{ip:["src"]}}:{read:{ip:["src"]}},
@@ -419,19 +420,23 @@ const CheckpointLab = (() => {
     const noSyn=!conn&&replying&&protocol==="TCP"&&C.stateful?.dropOutOfStateTcp!==false;
     const pktInfo={src:pkt.src,dst:pkt.dst,protocol,dport:pkt.dport,toGateway};
     const X=C.secureXL??{};
-    // Accept template: SecureXL creates a similar connection itself (≈ only rules with no inline layer and no translation here).
+    // Accept templates: the first rule with an inline layer disables template offloads from that rule onward (fwaccel stat says so);
+    // rules above it are templated. NAT templates are on, so a translation does not prevent a template.
+    const firstLayer=layers.get(index.ordered[0]), stopRule=firstLayer.rules.find((r)=>r.action?.inline);
+    const tmplFrom=stopRule?{layer:firstLayer.id,no:stopRule.no}:null;
+    const tmplStat=X.acceptTemplates===false?"Accept Templates : disabled":tmplFrom?"Accept Templates : disabled by Firewall · Layer "+tmplFrom.layer+" disables template offloads from rule #"+tmplFrom.no:"Accept Templates : enabled";
+    const templatable=(tp)=>X.enabled!==false&&X.acceptTemplates!==false&&protocol==="TCP"&&tp.every((m)=>m.action==="accept")&&Boolean(tp[0].rule)&&!tp[0].inline&&(!tmplFrom||Number(tp[0].path[0])<tmplFrom.no);
     let tmpl=null;
-    if (flow.template&&!conn&&!inDown&&!noArp&&!spoofDrop&&!toGateway&&X.enabled!==false&&X.acceptTemplates!==false&&protocol==="TCP") {
-      const tp=policyAll(ix,pktInfo), tn=natLookup(ix,pkt);
-      const xl=[tn.source,tn.destination].some((r)=>r&&(r.translated.source!=="original"||r.translated.destination!=="original"));
-      if (tp.every((m)=>m.action==="accept")&&tp[0].rule&&!tp[0].inline&&!xl) tmpl={no:tp[0].path[0],name:tp[0].rule.name,layer:tp[0].layer};
+    if (flow.template&&!conn&&!inDown&&!noArp&&!spoofDrop&&!toGateway&&!noSyn) {
+      const tp=policyAll(ix,pktInfo);
+      if (templatable(tp)) tmpl={no:tp[0].path[0],name:tp[0].rule.name,layer:tp[0].layer,nres:natLookup(ix,pkt)};
     }
 
     // ---- Decisions (firewall path) ----
     const live=!conn&&!tmpl&&!inDown&&!noArp&&!spoofDrop;
     const pol=live?policyAll(ix,pktInfo):null;
     const permit=Boolean(pol)&&pol.every((m)=>m.action==="accept");
-    const nres=permit&&!toGateway&&!noSyn?natLookup(ix,pkt):{};
+    const nres=tmpl?tmpl.nres:permit&&!toGateway&&!noSyn?natLookup(ix,pkt):{};
     const td=nres.destination?.translated.destination, ts=nres.source?.translated.source;
     const realDst=conn?conn.realSrc:td&&td!=="original"?objects.get(td.object).value:pkt.dst;
     const forward=Boolean(conn||tmpl||(permit&&!toGateway&&!noSyn));
@@ -461,7 +466,8 @@ const CheckpointLab = (() => {
     const cp=(port)=>protocol==="ICMP"?0:port;
     const forms=(conn?[[pkt.src,pkt.dst,dp],[conn.preNatDst,conn.realSrc,cp(conn.realSport)]]:[[pkt.src,pkt.dst,dp],[pkt.src,realDst,dp],[mappedSrc,realDst,dp]])
       .filter(([a,b,c],i,l)=>l.findIndex(([x,y,z])=>x===a&&y===b&&z===c)===i);
-    const fwmon="fw monitor "+forms.map(([a,b,c])=>"-F \""+a+",0,"+b+","+c+","+pn+"\"").join(" ")+(conn?"":" -F \""+pkt.dst+","+dp+","+pkt.src+",0,"+pn+"\"");
+    const back=conn?[]:[[pkt.dst,pkt.src],[realDst,mappedSrc]].filter(([a,b],i,l)=>l.findIndex(([x,y])=>x===a&&y===b)===i);
+    const fwmon="fw monitor "+forms.map(([a,b,c])=>"-F \""+a+",0,"+b+","+c+","+pn+"\"").join(" ")+back.map(([a,b])=>" -F \""+a+","+dp+","+b+",0,"+pn+"\"").join("");
 
     // ---- Nodes: the gateway in the middle, interfaces on an arc ----
     const order=cfg.interfaces;
@@ -481,14 +487,14 @@ const CheckpointLab = (() => {
     const add=(id,label,title,detail,facts,extra={})=>steps.push({id,label,title,at:"cp1",detail,facts,...extra});
     const upstream=Base.routeLookup(cfg,src.ip)?.nextHop;
     const arrivalMac=remote(src)||spoofIf?{v:(spoofIf?cfg.routes.find((r)=>r.interface===inIf.id)?.nextHop??"router":upstream??"router")+" MAC",desc:true}:src.mac?{v:cmac(src.mac),desc:false}:{v:src.name+" MAC",desc:true};
-    const rewrite=conn?{src:conn.preNatDst,sport:pkt.sport,dst:conn.realSrc,dport:conn.realSport}:null;
+    const rewrite=conn?{src:conn.preNatDst,sport:pkt.sport,dst:conn.realSrc,dport:conn.realSport}:tmpl&&(mappedSrc!==pkt.src||realDst!==pkt.dst)?{src:mappedSrc,sport:mappedSport,dst:realDst,dport:pkt.dport}:null;
     const leads=leadsText(index.topologyOf(inIf.id));
     const finish=(outcome,extra={})=>{
-      const turn=steps.findIndex((s)=>s.id==="outbound"||s.id==="nat"&&conn||s.id==="egress");
+      const turn=steps.findIndex((s)=>s.id==="outbound"||s.id==="nat"&&(conn||tmpl)||s.id==="egress");
       steps.forEach((s,i)=>{s.leg=turn>=0&&i>=turn?2:1;});
       const legs=[{label:"Inbound "+inEth},...(outEth?[{label:"Outbound "+outEth}]:[])];
       const ctx={C,gw,cfg,inIf,inEth,outIf,outEth,outDownEth:outDown?ethOf(outDown):null,pkt,route,outDown,realDst,pol,nres,mappedSrc,mappedSport,hide,nextHop,nextHopMac,dstLabel,conn,tmpl,noSyn,noHost,inDown,noArp,
-        spoofDrop,asMode,leads,protocol,rewrite,arrivalMac,fwmon,local:toGateway,tmplNote:extra.tmplNote};
+        spoofDrop,asMode,leads,protocol,rewrite,arrivalMac,fwmon,local:toGateway,tmplNote:extra.tmplNote,tmplStat};
       for (const s of steps) s.check=checkFor(s,ctx);
       const packet=packetsFor(steps,ctx);
       const connection=outcome==="deliver"&&!conn&&!toGateway?{inIf:inIf.id,outIf:outIf.id,client:pkt.src,realSrc:pkt.src,realSport:pkt.sport,mappedSrc,mappedSport,hide,preNatDst:pkt.dst,realDst}:undefined;
@@ -504,7 +510,7 @@ const CheckpointLab = (() => {
         [["Interface",inEth],["ARP for",pkt.dst],["Proxy ARP","None on "+inEth]]);
       add("stop","No ARP","Never arrives: no proxy ARP for "+pkt.dst,
         "No proxy ARP entry for "+pkt.dst+" on "+inEth+": the ARP request is not answered, so the upstream router never sends the packet. Nothing reaches the gateway; fw monitor shows nothing. "+
-        "Add the entry in Gaia (add arp proxy ipv4-address "+pkt.dst+" interface "+inEth+" real-ipv4-address "+addrOf(inIf.ip)+", ≈ syntax) and keep Merge manual proxy ARP configuration on, or use automatic NAT.",
+        "Add the entry in Gaia (add arp proxy ipv4-address "+pkt.dst+" interface "+inEth+" real-ipv4-address "+addrOf(inIf.ip)+", then save config; ≈ syntax) and keep Merge manual proxy ARP configuration on, or use automatic NAT.",
         [["Interface",inEth],["Result","No ARP reply → never sent"]],{drop:true});
       return finish("unreachable",{stopText:"No proxy ARP for "+pkt.dst});
     }
@@ -541,8 +547,11 @@ const CheckpointLab = (() => {
     if (tmpl) {
       add("securexl","SecureXL","SecureXL: accept template hit (rule "+tmpl.no+")",
         "No connection yet, but an earlier connection matching rule "+tmpl.no+" ("+tmpl.name+", layer "+tmpl.layer+") left an accept template. SecureXL creates this connection itself from the template and notifies the firewall: "+
-        "the packet does not go to the firewall path (F2F), no layer is matched again. Templates are disabled from rules SecureXL cannot template onward (≈ conditions vary by release; inline layers and NAT templates are not modelled here).",
+        "the packet does not go to the firewall path (F2F), no layer is matched again. "+(tmplFrom?"Layer "+tmplFrom.layer+" disables template offloads from rule #"+tmplFrom.no+" (its inline layer) onward; rule "+tmpl.no+" is above it. ":"")+"NAT templates are enabled, so a translated connection can be templated too (≈ release details).",
         [["SecureXL","Template hit"],["Template","hit (rule "+tmpl.no+")"],["Path","Accept template"]],{badge:{text:"✓ template",tone:"permit"}});
+      if (route&&rewrite) add("nat","NAT","SecureXL applies the template's translation",
+        "The template carries the translation (NAT templates): "+(rewrite.src!==pkt.src?"the source becomes "+sp(rewrite.src,rewrite.sport)+(hide?" ≈":""):"")+(rewrite.src!==pkt.src&&rewrite.dst!==pkt.dst?" and ":"")+(rewrite.dst!==pkt.dst?"the destination becomes "+rewrite.dst:"")+".",
+        [["Source",rewrite.src!==pkt.src?pkt.src+" → "+rewrite.src:pkt.src+" (unchanged)"],["Destination",rewrite.dst!==pkt.dst?pkt.dst+" → "+rewrite.dst:pkt.dst+" (unchanged)"]],{badge:{text:"NAT template",tone:"rewrite"}});
       if (!route) {
         add("stop","No route","No route to "+realDst,"No route for "+realDst+" in the Gaia routing table: the packet is dropped.",[["Destination",realDst]],{drop:true});
         return finish("unreachable",{stopText:"No route to "+realDst});
@@ -553,8 +562,8 @@ const CheckpointLab = (() => {
       return finish("deliver");
     }
     add("securexl","SecureXL","SecureXL: no connection → firewall path (F2F)",
-      "SecureXL looks the packet up first. No connection and no accept template matches"+(flow.template?" (a template applies only to a rule with no inline layer and no translation here, ≈)":"")+
-      ", so SecureXL forwards it to the firewall kernel (F2F, the firewall path). Packets that need deeper inspection but no full firewall path take the medium path (PXL, Application Control and similar blades), not modelled.",
+      "SecureXL looks the packet up first. No connection and no accept template matches"+(tmplFrom?" (layer "+tmplFrom.layer+" disables template offloads from rule #"+tmplFrom.no+", its inline layer, onward)":"")+
+      ", so SecureXL forwards it to the firewall kernel (F2F, the firewall path). For an F2F packet, SecureXL hands it to the kernel, where i is captured. Packets that need deeper inspection but no full firewall path take the medium path (PXL, Application Control and similar blades), not modelled.",
       [["SecureXL","Miss"],["Path","Firewall path (F2F)"]],{badge:{text:"F2F",tone:"rewrite"}});
     add("antispoof","Anti-spoof",spoofDrop?"Anti-spoofing: dropped":"Anti-spoofing: "+(asMode==="off"?"off":"valid source"),
       "Anti-spoofing compares the source "+pkt.src+" with the topology of "+inEth+" (Leads To "+leads+"): "+
@@ -568,10 +577,13 @@ const CheckpointLab = (() => {
     if (spoofDrop) return finish("deny",{stopText:"Dropped by anti-spoofing on "+inEth});
     add("conn","Conn","Connections table: "+(noSyn?"miss, and not a SYN":"miss, new connection"),
       noSyn?"No connection matches "+tuple(pkt.src,pkt.sport,pkt.dst,pkt.dport)+". "+(flow.asymmetric?"The first packets took another path (asymmetric routing), so "+gw+" never saw the SYN. ":"")+
-        "The packet is still handled as a first packet: the rule base is matched first; a TCP packet that is not a SYN is dropped after it, by the connection post-inspection (TCP packet out of state; ≈ the position is not verified on a lab gateway).":
+        "The first-packet state checks drop a TCP packet that is not a SYN and matches no connection here, before the rule base: no layer is consulted, whatever the rules say (TCP packet out of state: First packet isn't SYN). "+
+        "This holds with the global property Drop out of state TCP packets on (the default). Fix the path so both directions cross the same gateway; an exception for out-of-state packets is the last resort.":
         "No connection matches "+tuple(pkt.src,pkt.sport,pkt.dst,pkt.dport)+(replying&&protocol!=="TCP"?" (for "+protocol+" this packet is simply treated as a new one)":"")+
         ": this is a new connection. The Access Control layers decide it, then the NAT rule base.",
-      [["Lookup","Miss"],["TCP flags",protocol!=="TCP"?"—":noSyn?"ACK (not SYN)":"SYN"]]);
+      [["Lookup","Miss"],["TCP flags",protocol!=="TCP"?"—":noSyn?"ACK (not SYN)":"SYN"],...(noSyn?[["Result","Dropped: out of state"]]:[])],
+      noSyn?{drop:true,badge:{text:"✕ out of state",tone:"deny"}}:{});
+    if (noSyn) return finish("deny",{stopText:"Dropped: TCP packet out of state (First packet isn't SYN)"});
     // The ordered layers: one step each, first match, on the original packet.
     for (const [i,m] of pol.entries()) {
       const id=i===0?"policy":"policy-"+(i+1), ok=m.action==="accept";
@@ -592,13 +604,6 @@ const CheckpointLab = (() => {
           ...(m.inline?[["Path",m.path.join(" → ")]]:[]),...(tried.length?[["Implied",tried.join("; ")]]:[]),["Action",ok?"Accept":m.action==="reject"?"Reject":"Drop"]],
         {badge:{text:(ok?"✓ ":"✕ ")+(m.implied?"implied":ruleNo(m)?ruleNo(m)+" "+(m.rule?.name??"cleanup"):"cleanup"),tone:ok?"permit":"deny"},...(ok?{}:{drop:true})});
       if (!ok) return finish("deny",{stopText:"Dropped by layer "+m.layer+" "+(m.rule?"rule "+ruleNo(m)+" ("+m.rule.name+")":m.inline?"rule "+m.path[0]+" → inline "+m.inline+" implicit cleanup":"implicit cleanup")});
-    }
-    if (noSyn) {
-      add("state","State","Dropped: TCP packet out of state ≈",
-        "Every layer accepts, but the packet is a TCP packet without SYN and there is no connection: the connection post-inspection drops it as out of state (Global Properties > Stateful Inspection: Drop out of state TCP packets, on by default; ≈ its position after the rule base is not verified on a lab gateway). "+
-        "No connection is created. Fix the path so both directions cross the same gateway; an exception for out-of-state packets is the last resort.",
-        [["Connection","None"],["TCP flags","ACK (not SYN)"],["Rule base","Accepted"]],{drop:true,badge:{text:"✕ out of state",tone:"deny"}});
-      return finish("deny",{stopText:"Dropped: TCP packet out of state"});
     }
     if (toGateway) {
       add("deliver","Local","Accepted for "+gw+" itself","The rule base accepts the packet for the gateway; it goes to the local stack.",[["Host",gw]]);
@@ -637,10 +642,10 @@ const CheckpointLab = (() => {
         "Static source NAT: "+pkt.src+" becomes "+mappedSrc+".")+" Source NAT is the last step of outbound inspection: fw monitor point O (post-outbound) shows "+mappedSrc+".":
         "No source translation for this packet. fw monitor point O (post-outbound) shows the source "+pkt.src+".",
       [["Source",xlSrc?sp(pkt.src,pkt.sport)+" → "+sp(mappedSrc,mappedSport)+(hide?" ≈":""):"None (no source rule)"],["fw monitor","O"]],xlSrc?{badge:{text:"SNAT → "+mappedSrc,tone:"rewrite"}}:{});
-    const tmplOk=X.acceptTemplates!==false&&!pol[0].inline&&!xlDst&&!xlSrc&&protocol==="TCP";
+    const tmplOk=templatable(pol);
     const tmplNote=tmplOk?"An accept template for rule "+pol[0].path[0]+" is created (≈): a similar new connection will be created by SecureXL.":"";
     add("offload","Offload","Connection offloaded to SecureXL",
-      "The firewall hands the connection to SecureXL: later packets and the replies take the accelerated path and never reach the firewall kernel. "+(tmplNote||"No accept template for this connection (inline layer or translation, ≈)."),
+      "The firewall hands the connection to SecureXL: later packets and the replies take the accelerated path and never reach the firewall kernel. "+(tmplNote||"No accept template for this connection: "+(tmplFrom?"layer "+tmplFrom.layer+" disables template offloads from rule #"+tmplFrom.no+" onward, and it matched rule "+pol[0].path[0]+" (≈).":"its rule cannot be templated (≈).")),
       [["SecureXL","Connection added"],["Template",tmplOk?"Created (rule "+pol[0].path[0]+") ≈":"None"]]);
     add("egress","Egress","Out of "+outEth+" to "+nextHop,
       gw+" resolves "+nextHop+(route.connected?" (the destination itself, connected)":" (the route's next hop)")+" with ARP on "+outEth+" and builds the frame: source "+(cmac(outIf.mac)??"its "+outEth+" MAC")+", destination "+(nextHopMac??nextHop+"'s MAC")+".",
@@ -679,7 +684,7 @@ const CheckpointLab = (() => {
       verify:[fm+"  (i, I and o show {hosts.pc1.ip}; O shows the eth0 address and a new source port ≈)",
         "fw tab -t connections -u -f | grep {hosts.pc1.ip}  (the connection with its translation, ≈ layout)",
         "fwaccel conns | grep {hosts.pc1.ip}  (offloaded: both directions in SecureXL)",
-        "show route destination {hosts.inet1.ip}  (clish: the default route via {routes.default.nextHop} on eth0)"]},
+        "show route  (clish: the default route via {routes.default.nextHop} on eth0) · ip route get {hosts.inet1.ip}  (expert)"]},
     {id:"static",group:"NAT",title:"Internet → DMZ web (automatic static NAT)",
       summary:"An Internet host connects to 203.0.113.10, Web-1's valid address. The rule base sees that original packet: rule 3 names Web-1, an object with automatic static NAT, and its inline layer's rule 3.1 accepts HTTPS (≈ Web-1 matches its valid address). NAT rule 4 translates the destination at I, before routing (client side), so the route to 172.16.1.10 needs no host route. Port 80 reaches the inline cleanup rule.",
       presets:[
@@ -688,7 +693,7 @@ const CheckpointLab = (() => {
       verify:["fw monitor -F \"{hosts.inet1.ip},0,203.0.113.10,443,6\" -F \"{hosts.inet1.ip},0,{hosts.web1.ip},443,6\"  (i shows 203.0.113.10, I already shows {hosts.web1.ip})",
         "SmartConsole: Security Policies > Access Control > NAT  (automatic rules 3 and 4 for Web-1, Valid Address 203.0.113.10)",
         "SmartConsole: Logs & Monitor > Logs, src:{hosts.inet1.ip}  (Layer Network, rule 3.1 Web published, the translated destination in the log)",
-        "fw ctl zdebug + drop | grep {hosts.inet1.ip}  (for port 80: Rulebase drop - rule … ≈)"]},
+        "fw ctl zdebug + drop | grep {hosts.inet1.ip}  (for port 80: Reason: Rulebase drop - on layer \"Network\" rule 3.3 ≈)"]},
     {id:"nat-order",group:"NAT",title:"NAT rule order: manual, static, hide",
       summary:"The NAT rule base is matched top down on the original packet: manual rules first, then automatic static, then automatic hide. Manual rule 1 (LAN-NET → VPN-NET = Original) keeps PC-1's source toward the VPN partner. Web-1's automatic static rule 3 beats DMZ-NET's hide rule 8, so Web-1 leaves as 203.0.113.10. PC-1 to the Internet falls through to hide rule 6.",
       presets:[
@@ -707,7 +712,7 @@ const CheckpointLab = (() => {
         {id:"dmz-lan",label:"Web-1 → PC-1 (443): rule 4",flow:{source:"web1",destination:"pc1",dstPort:443}}],
       verify:["SmartConsole: Security Policies > Access Control > Policy  (layers Network and Egress-Control, rule 3 Action: Inline Layer DMZ-Inline)",
         "SmartConsole: Logs & Monitor > Logs, src:{hosts.web1.ip}  (Drop · Layer Name: Egress-Control · Rule: 1, ≈ field names)",
-        "fw ctl zdebug + drop | grep {hosts.pc1.ip}  (Rulebase drop - rule … ≈ the kernel number may differ)"]},
+        "fw ctl zdebug + drop | grep {hosts.web1.ip}  (port 80 out: Reason: Rulebase drop - on layer \"Egress-Control\" rule 1 ≈ the kernel number may differ)"]},
     {id:"manual-nat",group:"NAT",title:"Manual NAT: proxy ARP and the original address",
       summary:"Replace Web-1's automatic NAT by manual rules. Nothing answers ARP for 203.0.113.10 any more: manual NAT needs a proxy ARP entry in Gaia. With the entry the packet arrives, but rule 3 names Web-1, which now matches only 172.16.1.10, while the rule base sees 203.0.113.10: the cleanup rule drops it. The rule must name Web-1-Public.",
       presets:[
@@ -715,21 +720,21 @@ const CheckpointLab = (() => {
         {id:"manual-real",label:"Proxy ARP added, rule names Web-1: cleanup",flow:{source:"inet1",destination:"web1",dstPort:443,manualNat:true,proxyArpAdded:true}},
         {id:"manual-public",label:"Rule names Web-1-Public: accepted",flow:{source:"inet1",destination:"web1",dstPort:443,manualNat:true,proxyArpAdded:true,publicInRule:true}}],
       verify:["show arp proxy all  (clish: 203.0.113.10 on eth0)",
-        "add arp proxy ipv4-address 203.0.113.10 interface eth0 real-ipv4-address 203.0.113.1  (clish, ≈ syntax)",
+        "add arp proxy ipv4-address 203.0.113.10 interface eth0 real-ipv4-address 203.0.113.1 · save config  (clish, ≈ syntax)",
         "SmartConsole: Global Properties > NAT  (Automatic ARP configuration, Merge manual proxy ARP configuration)"]},
     {id:"state",group:"State",title:"Connections, SecureXL, state and spoofing",
-      summary:"A reply matches the connection SecureXL holds: accelerated path, no rule, the translation reversed. An accept template lets SecureXL create a similar new connection itself. A TCP packet without SYN and without a connection goes through the rule base; if a rule accepts it, it is dropped as out of state (≈). PC-1's address arriving on eth0 is dropped by anti-spoofing: eth0 leads to the Internet, and 10.1.1.0/24 is behind eth1.",
+      summary:"A reply matches the connection SecureXL holds: accelerated path, no rule, the translation reversed. An accept template lets SecureXL create a similar new connection itself. A TCP packet without SYN and without a connection is dropped as out of state by the first-packet state checks, before the rule base. PC-1's address arriving on eth0 is dropped by anti-spoofing: eth0 leads to the Internet, and 10.1.1.0/24 is behind eth1.",
       presets:[
         {id:"reply",label:"Web-1 replies (static NAT reversed)",flow:{source:"web1",destination:"inet1",srcPort:443,dstPort:51000,reply:true}},
         {id:"hide-reply",label:"Internet replies to PC-1 (hide reversed)",flow:{source:"inet1",destination:"pc1",srcPort:443,dstPort:51000,reply:true}},
         {id:"asymmetric",label:"PC-1 → Internet, SYN took another path: out of state",flow:{source:"pc1",destination:"inet1",asymmetric:true}},
-        {id:"asymmetric-return",label:"Asymmetric return to PC-1: cleanup first",flow:{source:"inet1",destination:"pc1",srcPort:443,dstPort:51000,asymmetric:true}},
+        {id:"asymmetric-return",label:"Asymmetric return to PC-1: out of state",flow:{source:"inet1",destination:"pc1",srcPort:443,dstPort:51000,asymmetric:true}},
         {id:"spoof",label:"PC-1's address on eth0: anti-spoofing",flow:{source:"pc1",destination:"web1",dstPort:443,spoof:true}},
         {id:"template",label:"PC-1 → VPN partner again: accept template",flow:{source:"pc1",destination:"vpn1",template:true}}],
       verify:["fwaccel conns | grep {hosts.web1.ip}  (the connection in SecureXL, both directions)",
         "fwaccel stat  (Accelerator Status, Accept Templates, NAT Templates)",
         "fwaccel stats -s  (Accelerated pkts / F2Fed pkts)",
-        "fw ctl zdebug + drop | grep {hosts.pc1.ip}  (TCP packet out of state ≈; Address spoofing ≈)"]},
+        "fw ctl zdebug + drop | grep {hosts.pc1.ip}  (fw_first_packet_state_checks Reason: First packet isn't SYN; Address spoofing ≈)"]},
   ];
   const find=(cfg,type,id)=>cfg[type]?.find((item)=>item.id===id);
   const resolveFlow=(preset)=>({protocol:"TCP",dstPort:443,traffic:"unicast",...preset.flow});
@@ -763,9 +768,9 @@ const CheckpointLab = (() => {
     failable:{label:"Interface down",choices:(cfg)=>cfg.interfaces.map(({id})=>[id,cfg.checkpoint.interfaces[id]])},
     options:[
       {key:"reply",label:"Reply in an existing connection",default:false,title:"The packet answers a connection the other direction opened: if that direction was accepted, SecureXL holds the connection and the packet takes the accelerated path."},
-      {key:"asymmetric",label:"First packet took another path (asymmetric)",default:false,title:"A TCP packet whose SYN never crossed this gateway: no connection. The rule base is matched; if a rule accepts it, it is dropped as out of state (≈)."},
+      {key:"asymmetric",label:"First packet took another path (asymmetric)",default:false,title:"A TCP packet whose SYN never crossed this gateway: no connection. The first-packet state checks drop it as out of state, before the rule base (Drop out of state TCP packets on, the default)."},
       {key:"spoof",label:"Source address arrives on another interface",default:false,title:"The packet carries the source's address but enters on another interface: anti-spoofing (from the interface topology) drops it."},
-      {key:"template",label:"A similar connection ran before (accept template)",default:false,title:"An earlier connection left an accept template: SecureXL creates this connection itself, without the firewall path (≈ templates only for a rule with no inline layer and no translation)."},
+      {key:"template",label:"A similar connection ran before (accept template)",default:false,title:"An earlier connection left an accept template: SecureXL creates this connection itself, without the firewall path (only for rules above the first inline layer, which disables template offloads from its rule onward)."},
       {key:"manualNat",label:"Manual NAT for Web-1",default:false,title:"Remove Web-1's automatic NAT and use the manual rules in checkpoint.mistakes.manualNat instead."},
       {key:"proxyArpAdded",label:"Proxy ARP entry added in Gaia",default:false,title:"Add the Gaia proxy ARP entry for the manual NAT address (checkpoint.mistakes.manualNat.proxyArp)."},
       {key:"publicInRule",label:"Rules name Web-1-Public",default:false,title:"Add the object in checkpoint.mistakes.publicInRule to the destination of the listed rules."}],
@@ -778,11 +783,11 @@ const CheckpointLab = (() => {
       "objects (hosts, networks and the gateway, with automatic static or hide NAT), services, layers (ordered layers in policy order, inline layers used by a rule), implied rules, nat (manual rules above or below the automatic ones and the Global Properties switches), "+
       "proxyArp (Gaia entries), secureXL, stateful and mistakes (what a preset changes). The same file works in every vendor mode. Valid configurations are saved in this browser.",
     notes:["The Firewall pack in Check Point mode models one security gateway on Gaia R81.20 (no cluster), managed by a Security Management Server, with static routes. Every packet meets SecureXL first. Without a SecureXL connection or accept template it is forwarded to the firewall kernel (F2F, the firewall path), "+
-      "whose inbound and outbound chains wrap the Gaia routing: anti-spoofing (from the interface topology, Leads To), the connections table, each ordered Access Control layer (first match; an inline layer's own result is final; implied rules at their positions; a drop in any layer drops), the NAT rule base (first match on the original packet: manual rules above, automatic static, automatic hide, manual rules below; bidirectional), "+
+      "whose inbound and outbound chains wrap the Gaia routing: anti-spoofing (from the interface topology, Leads To), the connections table, each ordered Access Control layer (first match; an inline layer's own result is final; implied rules at their positions; a drop in any layer drops), the NAT rule base (first match on the original packet: manual rules above, automatic static, automatic hide, manual rules below; with Allow bi-directional NAT, up to two automatic rules (one source, one destination) apply; a manual rule applies one way only), "+
       "destination NAT at the end of the inbound chain (translate destination on client side), the Gaia route on the translated destination, the outbound chain, source NAT last, and the connection is offloaded to SecureXL. "+
       "fw monitor captures at four points: i (pre-inbound), I (post-inbound), o (pre-outbound), O (post-outbound); since R80.20 it also sees accelerated packets. The rule base sees the original packet; an object with automatic static NAT also matches its valid address (≈, not verified on a lab gateway). "+
-      "A TCP packet without SYN and without a connection is matched against the rule base and, if accepted, dropped as out of state (≈, not verified on a lab gateway). Automatic NAT is answered by ARP automatically (Automatic ARP configuration); manual NAT needs a proxy ARP entry in Gaia.",
-      "Three paths: accelerated (SecureXL alone: later packets, replies, accept templates), medium (PXL: SecureXL with the firewall's streaming for blades such as Application Control; explained, not modelled) and the firewall path (F2F). "+
+      "A TCP packet without SYN and without a connection is dropped by the first-packet state checks before the rule base (TCP packet out of state: First packet isn't SYN), with the global property Drop out of state TCP packets on (the default). Automatic NAT is answered by ARP automatically (Automatic ARP configuration); manual NAT needs a proxy ARP entry in Gaia.",
+      "Three paths: accelerated (SecureXL alone: later packets, replies, accept templates; a rule with an inline layer disables template offloads from that rule onward, NAT templates keep translated connections templatable), medium (PXL: SecureXL with the firewall's streaming for blades such as Application Control; explained, not modelled) and the firewall path (F2F). "+
       "Not modelled: Threat Prevention, Application Control and URL Filtering, Content Awareness, HTTPS Inspection, Identity Awareness, VPN (the VPN partner is only routed), ClusterXL and VRRP, VSX and Maestro, CoreXL instance selection, Dynamic Dispatcher, QoS, IPv6 and NAT64, NAT pools and port allocation, "+
       "security zones and updatable objects, policy installation, dynamic routing, and implied rules other than Accept control connections and Accept ICMP requests. fw monitor lines, zdebug reasons, kernel rule numbers, hide ports and command layouts are illustrative (≈); R82 output is assumed the same for everything modelled (≈)."],
     links:[["Check Point R81.20 Security Management Administration Guide (Access Control, NAT: automatic and manual rules)","https://sc1.checkpoint.com/documents/R81.20/WebAdminGuides/EN/CP_R81.20_SecurityManagement_AdminGuide/Default.htm"],

@@ -124,13 +124,18 @@ test("PC-1 → Internet: firewall path, policy on the original packet, hide NAT 
   assert.equal(ip(step(run, "snat")).src, "203.0.113.1", "hide behind the egress interface");
   assert.ok(step(run, "snat").packet.find((l) => l.id === "l4").approx.includes("ports"), "the hide port is illustrative");
   assert.match(step(run, "ingress").check.cmd, /^fw monitor -F "10\.1\.1\.10,0,198\.51\.100\.20,443,6"/);
-  assert.match(step(run, "ingress").check.cmd, /-F "203\.0\.113\.1,0,198\.51\.100\.20,443,6" -F "198\.51\.100\.20,443,10\.1\.1\.10,0,6"$/);
+  assert.match(step(run, "ingress").check.cmd, /-F "203\.0\.113\.1,0,198\.51\.100\.20,443,6" -F "198\.51\.100\.20,443,10\.1\.1\.10,0,6" -F "198\.51\.100\.20,443,203\.0\.113\.1,0,6"$/, "the post-NAT reply filter too");
+  assert.match(step(run, "securexl").check.why, /Accept Templates : disabled by Firewall · Layer Network disables template offloads from rule #3/);
+  assert.match(step(run, "securexl").detail, /SecureXL hands it to the kernel, where i is captured/);
+  assert.equal(fact(step(run, "offload"), "Template"), "None", "rule 5 is below the inline layer at rule 3");
+  assert.equal(step(run, "deliver").check.cmd, step(run, "ingress").check.cmd, "the delivery check is the fw monitor O line");
+  assert.match(step(run, "deliver").check.why, /eth0:O\[60\]: 203\.0\.113\.1 -> 198\.51\.100\.20/);
   assert.match(step(run, "ingress").check.why, /eth1:i\[60\]: 10\.1\.1\.10 -> 198\.51\.100\.20 \(TCP\)/);
   assert.match(step(run, "snat").check.why, /eth0:O\[60\]: 203\.0\.113\.1 -> 198\.51\.100\.20/);
   assert.equal(step(run, "policy").check.on, "SmartConsole");
   assert.equal(step(run, "nat").check.on, "SmartConsole");
   assert.equal(step(run, "route").check.on, "CP-GW");
-  assert.equal(step(run, "route").check.cmd, "show route destination 198.51.100.20 (clish) · ip route get 198.51.100.20 (expert)");
+  assert.equal(step(run, "route").check.cmd, "show route (clish) · ip route get 198.51.100.20 (expert)");
   for (const s of run.steps) assert.ok(["CP-GW", "SmartConsole"].includes(s.check.on), s.id);
   assert.deepEqual(run.steps.map((s) => s.leg), [1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2], "legs split at outbound");
   assert.deepEqual(run.legs.map((l) => l.label), ["Inbound eth1", "Outbound eth0"]);
@@ -170,7 +175,7 @@ test("Internet → Web-1:80: the inline cleanup drops", () => {
   assert.ok(step(run, "policy").drop);
   assert.equal(fact(step(run, "policy"), "Rule"), "3.3 Inline cleanup");
   assert.match(step(run, "policy").check.cmd, /fw ctl zdebug \+ drop/);
-  assert.match(step(run, "policy").check.why, /Rulebase drop - rule 3\.3 \(≈/);
+  assert.match(step(run, "policy").check.why, /Reason: Rulebase drop - on layer "Network" rule 3\.3 \(≈/);
   assert.match(step(run, "policy").detail, /parent layer's later rules are never reached/);
 });
 
@@ -213,6 +218,7 @@ test("Web-1 → Internet TCP/80: Egress-Control drops after Network accepts", ()
   assert.ok(step(run, "policy-2").drop);
   assert.equal(fact(step(run, "policy-2"), "Rule"), "1 No clear-text web from DMZ");
   assert.equal(run.stopText, "Dropped by layer Egress-Control rule 1 (No clear-text web from DMZ)");
+  assert.match(step(run, "policy-2").check.why, /Reason: Rulebase drop - on layer "Egress-Control" rule 1 /);
 });
 
 test("Web-1 → PC-1: rule 4 DMZ to LAN", () => {
@@ -263,29 +269,29 @@ test("accept template: the first packet of a similar connection is created by Se
   assert.equal(run.outcome, "deliver");
   assert.deepEqual(ids(run), TEMPLATE);
   assert.equal(fact(step(run, "securexl"), "Template"), "hit (rule 2)");
-  assert.match(step(run, "securexl").check.why, /Accept Templates/);
+  assert.match(step(run, "securexl").check.why, /Layer Network disables template offloads from rule #3 · NAT Templates : enabled/);
+  assert.equal(fact(step(trace({source: "pc1", destination: "vpn1"}), "offload"), "Template"), "Created (rule 2) ≈", "rule 2 is above the inline layer");
   const hide = trace({source: "pc1", destination: "inet1", template: true});
-  assert.deepEqual(ids(hide), FIRST, "a translated connection gets no template here (≈): firewall path");
+  assert.deepEqual(ids(hide), FIRST, "rule 5 is below the inline layer at rule 3, which disables template offloads: firewall path");
+  // A translated connection above the inline layer is templated (NAT templates): put LAN → Internet web at rule 2.
+  const cfg = clone(); cfg.checkpoint.layers[0].rules[1] = {no: 2, name: "LAN web out", source: ["LAN-NET"], destination: ["Any"], service: ["https"], action: "accept"};
+  const nat = traceOn(cfg, {source: "pc1", destination: "inet1", template: true});
+  assert.deepEqual(ids(nat), ["ingress", "securexl", "nat", "egress", "deliver"]);
+  assert.equal(ip(step(nat, "nat")).src, "203.0.113.1");
 });
 
-test("asymmetric, the rule base accepts: TCP packet out of state, dropped after the rule base (≈ ruling)", () => {
-  const run = trace({source: "pc1", destination: "inet1", asymmetric: true});
-  assert.equal(run.outcome, "deny");
-  assert.deepEqual(ids(run), [...FIRST.slice(0, 6), "state"]);
-  assert.ok(!step(run, "conn").drop, "the connections-table miss does not drop by itself");
-  assert.equal(fact(step(run, "conn"), "TCP flags"), "ACK (not SYN)");
-  assert.ok(step(run, "state").drop);
-  assert.match(step(run, "state").check.why, /TCP packet out of state/);
-  assert.match(step(run, "state").check.why, /First packet isn't SYN/);
-  assert.ok(step(run, "state").check.approx);
-  assert.equal(run.stopText, "Dropped: TCP packet out of state");
-});
-
-test("asymmetric return with no accepting rule: the cleanup rule decides first", () => {
-  const run = trace({source: "inet1", destination: "pc1", srcPort: 443, dstPort: 51000, asymmetric: true});
-  assert.equal(run.outcome, "deny");
-  assert.deepEqual(ids(run), FIRST.slice(0, 5));
-  assert.equal(fact(step(run, "policy"), "Rule"), "7 Cleanup");
+test("asymmetric: TCP out of state, dropped by the first-packet state checks before the rule base", () => {
+  for (const flow of [{source: "pc1", destination: "inet1", asymmetric: true}, {source: "inet1", destination: "pc1", srcPort: 443, dstPort: 51000, asymmetric: true}]) {
+    const run = trace(flow);
+    assert.equal(run.outcome, "deny");
+    assert.deepEqual(ids(run), FIRST.slice(0, 4), "no policy step");
+    assert.ok(step(run, "conn").drop);
+    assert.equal(fact(step(run, "conn"), "TCP flags"), "ACK (not SYN)");
+    assert.match(step(run, "conn").check.why, /^fw_log_drop_ex: Packet proto=6 \S+ -> \S+ dropped by fw_first_packet_state_checks Reason: First packet isn't SYN;/);
+    assert.match(step(run, "conn").check.why, /TCP packet out of state: First packet isn't SYN; tcp_flags: ACK/);
+    assert.match(step(run, "conn").detail, /Drop out of state TCP packets on \(the default\)/);
+    assert.equal(run.stopText, "Dropped: TCP packet out of state (First packet isn't SYN)");
+  }
 });
 
 test("spoofed source on eth0: anti-spoofing from the topology drops it; with anti-spoofing off it reaches the policy", () => {
@@ -308,6 +314,7 @@ test("manual NAT: no proxy ARP → never arrives; with it, the rule must name th
   assert.equal(none.outcome, "unreachable");
   assert.deepEqual(ids(none), ["ingress", "stop"]);
   assert.match(step(none, "stop").check.cmd, /^show arp proxy all/);
+  assert.match(step(none, "stop").check.why, /· save config/);
   const real = trace({source: "inet1", destination: "web1", manualNat: true, proxyArpAdded: true});
   assert.equal(real.outcome, "deny");
   assert.equal(fact(step(real, "policy"), "Rule"), "7 Cleanup");

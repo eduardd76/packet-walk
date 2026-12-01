@@ -63,15 +63,15 @@ Drops (each `drop:true` and a `badge`):
 | `securexl` | CP-GW | `fwaccel stat` (Accelerator Status, Accept Templates, NAT Templates) · `fwaccel stats -s` (F2Fed pkts/Total pkts) · hit: `fwaccel conns \| grep <ip>` |
 | `antispoof` | SmartConsole | Gateway > Network Management > eth0 > Topology: Leads To, Perform Anti-Spoofing: Prevent; drop: on CP-GW `fw ctl zdebug + drop \| grep <src>` (≈ reason text) |
 | `conn` | CP-GW | `fw tab -t connections -u -f \| grep <src>` (miss: nothing); out of state: `fw ctl zdebug + drop` → `dropped by fw_first_packet_state_checks Reason: First packet isn't SYN` |
-| `policy`, `policy-n` | SmartConsole | Security Policies > Access Control > layer, rule N (Hits); Logs & Monitor shows Accept/Drop with rule and layer name; a drop also gets CP-GW `fw ctl zdebug + drop` → `Reason: Rulebase drop - rule N` (≈ the kernel number may differ from the SmartConsole number) |
+| `policy`, `policy-n` | SmartConsole | Security Policies > Access Control > layer, rule N (Hits); Logs & Monitor shows Accept/Drop with rule and layer name; a drop also gets CP-GW `fw ctl zdebug + drop` → `Reason: Rulebase drop - on layer "<layer>" rule N` (≈ the kernel number may differ from the SmartConsole number) |
 | `nat` | SmartConsole | Security Policies > Access Control > NAT, rule N (manual or automatic); log fields Xlate Source/Destination (≈) |
 | `dnat` | CP-GW | `fw monitor -F …` line `eth0:I[60]: 198.51.100.20 -> 172.16.1.10` |
-| `route` | CP-GW | clish `show route destination <ip>` · expert `ip route get <ip>` |
+| `route` | CP-GW | clish `show route` · expert `ip route get <ip>` |
 | `outbound` | CP-GW | `fw monitor -F …` line `eth2:o[60]` |
 | `snat` | CP-GW | `fw monitor -F …` line `eth0:O[60]: 203.0.113.1 -> 198.51.100.20` (hide port ≈) · `fw tab -t connections -u -f \| grep <src>` (the entry with its translation) |
 | `offload` | CP-GW | `fwaccel conns \| grep <ip>` · `fwaccel stat` (templates) |
 | `egress` | CP-GW | `arp -an \| grep <next hop>` (colon MAC) |
-| `deliver` | CP-GW | `cpview` (Network > Traffic) · `fw monitor` O line |
+| `deliver` | CP-GW | `fw monitor -F …` O line (revised after the CCSM review) |
 | `stop` (no proxy ARP) | CP-GW | clish `show arp proxy all` · `add arp proxy ipv4-address 203.0.113.10 interface eth0 real-ipv4-address 203.0.113.1` (≈ syntax) |
 
 `fw tab -t connections -u -f` is used rather than `fw ctl conntab` (R80.20+, output not pinned here).
@@ -145,11 +145,11 @@ New section "### Check Point" after "### Juniper SRX": how to open it (`?tech=fi
 ## Could not verify (must be checked on an R81.20 gateway or by a CCSE before goldens are frozen)
 
 1. That an object with **automatic NAT** matches its valid address in the Access Control rule base (community sources agree the rule base sees the pre-NAT packet; the guide's "translated objects with the valid IP addresses" wording is ambiguous). If wrong, the sample's rule 3/3.1 need `Web-1-Public` and use case 5 changes.
-2. That out-of-state TCP is dropped at the connections lookup **before** the rule base (community output shows `fw_first_packet_state_checks`; the default "Drop out of state TCP packets" is documented, the position relative to the rule base is not).
+2. ~~That out-of-state TCP is dropped at the connections lookup before the rule base~~: confirmed by the CCSM review (`fw_first_packet_state_checks`, before the rule base).
 3. The exact `fw ctl zdebug + drop` reason text for anti-spoofing (seen as "Address spoofing" or "Monitored Spoofed"); shown ≈.
 4. The finer order of automatic NAT rules (host before network before range) beyond "static before hide"; and default positions of implied rules.
 5. Whether accept templates apply on rules below an inline layer and with NAT templates on R81.20 (`fwaccel stat` "disables template offloads from rule #N" wording); the template preset uses the no-NAT rule 2 to stay clear of it.
-6. Gaia clish syntax `add arp proxy ipv4-address … interface … real-ipv4-address …` and `show route destination`; the `fw monitor` line format on R81.20/R82 (fw instance tag, `len`).
+6. Gaia clish syntax `add arp proxy ipv4-address … interface … real-ipv4-address …` (then `save config`) and `show route`; the `fw monitor` line format on R81.20/R82 (fw instance tag, `len`).
 7. `fw ctl chain` module names and positions (`SecureXL inbound (sxl_in)`, `fw VM inbound`, `fw VM outbound`, `SecureXL outbound (sxl_out)`, `SecureXL deliver (sxl_deliver)`) cited in the notes; shown ≈.
 
 ## Open questions for the owner (recommended default in bold)
@@ -168,4 +168,6 @@ The owner delegated every open question on 2026-12-01 at 22:45. The recommended 
 
 No lab gateway is available, so Task 0 is settled by ruling instead of a lab check. Both rulings are shown as ≈ in the walk, never as exact:
 1. **Rule base and automatic NAT.** The rule base is matched on the original packet. An object with automatic NAT also matches traffic to its NAT address. This is the documented intent of automatic NAT: rules name the real object.
-2. **Out-of-state TCP.** A TCP packet without SYN and with no connection is dropped after the rule base by the connection post-inspection ("TCP packet out of state", the zdebug function name `fw_conn_post_inspect`). So the walk runs to the policy first and drops there, like the SRX "first pak not syn".
+2. **Out-of-state TCP**, revised after the CCSM review: dropped in the first-packet state checks before the rule base. A TCP packet without SYN and with no connection is dropped at the `conn` step (zdebug `fw_log_drop_ex: Packet proto=6 <src>:<sport> -> <dst>:<dport> dropped by fw_first_packet_state_checks Reason: First packet isn't SYN;`, log "TCP packet out of state: First packet isn't SYN; tcp_flags: ACK"), with the global property Drop out of state TCP packets on (the default). No `policy` step follows; both asymmetric presets end there.
+
+Other CCSM review decisions: the rulebase drop reason reads `Reason: Rulebase drop - on layer "<layer>" rule <n>`; accept templates are disabled from the first rule with an inline layer onward (`fwaccel stat`: Accept Templates : disabled by Firewall, Layer Network disables template offloads from rule #3), and a translation does not prevent a template (NAT templates enabled); with Allow bi-directional NAT up to two automatic rules apply, a manual rule one way only; the delivery check is the fw monitor O line; hide walks add the post-NAT reply filter; `show route` plus expert `ip route get`; `save config` after the proxy ARP add.
