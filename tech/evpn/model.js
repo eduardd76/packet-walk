@@ -23,10 +23,11 @@ const EvpnLab = (() => {
   const Dialects = typeof EvpnDialects!=="undefined" ? EvpnDialects : require("./dialects.js");
   const subnet=Dialects.util.subnet;
   const dialectOf=(flow)=>Dialects[flow.dialect]??Dialects.nxos;
-  // A dialect with macText (Junos) prints MACs its own way in step prose and facts; commands do it themselves.
+  // A dialect with macText (Junos, AOS-CX) prints MACs its own way in step prose and facts; commands do it themselves.
+  // Exactly three dotted groups: a longer dotted value (the AOS-CX ESI 0000.0000.0000.0000.0101) is not a MAC.
   const macProse=(T,steps)=>{
     if (!T.macText) return;
-    const fix=(v)=>typeof v==="string"?v.replace(/\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b/gi,T.macText):v;
+    const fix=(v)=>typeof v==="string"?v.replace(/(?<![0-9a-f]\.)\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b(?!\.[0-9a-f])/gi,T.macText):v;
     for (const s of steps) { s.title=fix(s.title); s.detail=fix(s.detail); s.facts=s.facts.map((f)=>f.map(fix)); }
   };
 
@@ -96,7 +97,7 @@ const EvpnLab = (() => {
   function trace(cfg,index,flow) {
     if (flow.source==="ext"||flow.destination==="ext") return traceExternal(cfg,index,flow);
     const {protocol="TCP",dstPort=443,unavailableSpine}=flow;
-    const D=dialectOf(flow), T=D.terms;
+    const D=dialectOf(flow), T=D.terms, lagW=T.lagWord??"port-channel";
     const srcPort=flow.srcPort??51000;
     const endpoint=(id)=>{
       const ep=index.endpoints.get(id), vni=index.vnis.get(ep.vni);
@@ -256,13 +257,13 @@ const EvpnLab = (() => {
     };
 
     inStep("ingress","Access","Map the port's VLAN to its VNI",
-      src.name+" sends "+(arp?"an ARP request (a broadcast)":"a frame")+" on "+src.port+", an access "+(srcEs?"port-channel":"port")+" in VLAN "+srcVni.vlan+". "+
+      src.name+" sends "+(arp?"an ARP request (a broadcast)":"a frame")+" on "+src.port+", an access "+(srcEs?lagW:"port")+" in VLAN "+srcVni.vlan+". "+
       ingress+" maps VLAN "+srcVni.vlan+" to L2VNI "+srcVni.vni+T.vniMap(srcVni.vlan,srcVni.vni)+". "+
       "There is no endpoint group as in ACI: the VLAN, and so the VNI, is the identity the packet gets."+
       (src.vpc?" "+src.name+" is dual-attached: "+src.port+" is a "+T.portChannel+" with one link to each "+T.memberWord+" of "+T.pairOf(srcPair.name)+
-        ". The host’s port-channel hash picks the link, so a flow can enter on either member; the twin shows "+ingress+
+        ". The host’s "+lagW+" hash picks the link, so a flow can enter on either member; the twin shows "+ingress+
         (down&&srcPair.leaves.includes(down)?" (the other member, "+index.leaves.get(down).name+", is down, so every flow uses this one).":", the first member that is up."):"")+
-      (srcEs?" "+src.name+" is multihomed: "+src.port+" is a port-channel on Ethernet segment "+srcEs.name+" ("+T.esi(srcEs)+"), with one link to each of "+srcEs.leaves.map(leafName).join(" and ")+
+      (srcEs?" "+src.name+" is multihomed: "+src.port+" is a "+lagW+" on Ethernet segment "+srcEs.name+" ("+T.esi(srcEs)+"), with one link to each of "+srcEs.leaves.map(leafName).join(" and ")+
         ". Both leaves are active (all-active) and each keeps its own VTEP: there is no shared address and no peer-link. The host’s hash picks the link, so a flow can enter on either leaf; the twin shows "+ingress+
         (srcAt!==srcEs.leaves[0]?" ("+leafName(srcEs.leaves[0])+(esLink===srcEs.leaves[0]?"’s link to the segment is down":" is down")+", so every flow uses this one).":", the first leaf that is up.")+T.esConfig(srcEs):""),
       [["Attachment",vpcPort(src,srcVni)],["L2VNI",srcVni.vni+" ("+srcVni.name+")"],["VRF",vrf.name]]
@@ -478,7 +479,7 @@ const EvpnLab = (() => {
       arp?dst.name+" owns "+dst.ip+" and answers with a unicast ARP reply.":
         outLeaf.name+" sends the frame out of "+dst.port+(dst.vpc?T.memberLink:"")+(dstEs?" (its link of Ethernet segment "+dstEs.name+")":"")+" in VLAN "+dstVni.vlan+(bridged?", unchanged.":", with "+dst.mac+" as destination and the gateway MAC as source.")+
         (dst.vpc&&down&&dstPair.leaves.includes(down)?T.upOnOne:"")+
-        (dstEs&&esGone?" The segment is up on this leaf only: "+dst.name+"’s port-channel keeps forwarding on its surviving link.":"")+(dstEs?T.esConfig(dstEs):""),
+        (dstEs&&esGone?" The segment is up on this leaf only: "+dst.name+"’s "+lagW+" keeps forwarding on its surviving link.":"")+(dstEs?T.esConfig(dstEs):""),
       [["Egress port",vpcPort(dst,dstVni).split(" · ")[0]+(dst.vpc?" via "+outLeaf.name:"")],["VLAN",dstVni.vlan],["Destination MAC",dmacIn],["Source MAC",bridged?src.mac:cfg.anycastGatewayMac]].concat(arp?[["Target IP",dst.ip]]:[]));
     return result(arp?{deliverText:"ARP request reached "+dst.name}:{});
   }

@@ -1,6 +1,6 @@
 "use strict";
 // VXLAN EVPN switch editor hooks: the leaf fields, smart defaults for new switches, and the
-// "show nve peers" (NX-OS), "show vxlan vtep" (Arista EOS) and "show ethernet-switching vxlan-tunnel-end-point remote" (Junos) imports. Pure functions, wired into the core's Switches dialog through ui.topology.
+// "show nve peers" (NX-OS), "show vxlan vtep" (Arista EOS), "show ethernet-switching vxlan-tunnel-end-point remote" (Junos) and "show interface vxlan vteps" (AOS-CX) imports. Pure functions, wired into the core's Switches dialog through ui.topology.
 const EvpnTopology = (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const {next}=Core.topology, net=Core.net;
@@ -77,6 +77,28 @@ const EvpnTopology = (() => {
       "The output has no router MACs: new leaves get the next one in the lab’s pattern. Take the real one from show evpn l3-context extensive (Router MAC) and edit it."]);
   }
 
+  // text: AOS-CX "show interface vxlan vteps" output. Each tunnel row starts with "<source VTEP> <destination VTEP>", then
+  // origin (evpn, static), status (operational …), VNI and the VLAN or VRF; one row per VNI, so a VTEP repeats. The source is
+  // the leaf the command ran on, so it is added too. No router MACs: new leaves get the next one in the lab's pattern.
+  function parseVxlanVteps(text,cfg) {
+    if (typeof text!=="string"||!text.trim()) throw new Error("Paste the output of show interface vxlan vteps first.");
+    if (text.length>524288) throw new Error("Paste under 512 KB of switch output.");
+    const peers=new Map();
+    let local=null;
+    for (const line of text.split(/\r?\n/)) {
+      const m=/^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+(\d{1,3}(?:\.\d{1,3}){3})\b(.*)$/.exec(line);
+      if (!m||net.ipNumber(m[1])===null||net.ipNumber(m[2])===null) continue;
+      local??=m[1];
+      const status=/\b(operational|up)\b/i.test(m[3])?"up":(/\b(down|configured|not[-\s]?operational)\b/i.exec(m[3])?.[1]??"up");
+      // A VTEP that is operational for any VNI stays up.
+      if (peers.get(m[2])?.state!=="up") peers.set(m[2],{ip:m[2],state:status});
+    }
+    if (!peers.size) throw new Error("No VTEPs found. Paste lines like \"10.0.0.1   10.0.0.2   evpn   operational   10010\" from show interface vxlan vteps.");
+    if (local&&!peers.has(local)&&!cfg.leaves.some((l)=>l.vtep===local)) peers.set(local,{ip:local,state:"up"});
+    return addPeers(peers,cfg,[(local?"The source VTEP "+local+" is the leaf you ran the command on; it is included. ":"")+"Spines are not in this output, so they stay as they are.",
+      "show interface vxlan vteps has no router MACs: new leaves get the next one in the lab’s pattern. Take the real one from show bgp l2vpn evpn (the Router MAC of a leaf’s routes) and edit it."]);
+  }
+
   function addPeers(peers,cfg,extraNotes) {
     // A vPC/MLAG pair is listed by its shared VTEP, not by its members: never a new leaf.
     const shared=[];
@@ -98,7 +120,7 @@ const EvpnTopology = (() => {
     return {leaves,spines:cfg.spines.map((s)=>({...s})),links,notes};
   }
 
-  return {limits,nextRmac,newLeaf,newSpine,parseNvePeers,parseVxlanVtep,parseRemoteVteps};
+  return {limits,nextRmac,newLeaf,newSpine,parseNvePeers,parseVxlanVtep,parseRemoteVteps,parseVxlanVteps};
 })();
 
 if (typeof module!=="undefined") module.exports=EvpnTopology;
