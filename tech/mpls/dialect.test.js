@@ -65,8 +65,10 @@ test("EOS runs have the same steps, outcome and packets as IOS XR (every availab
       const ref = xr.get(id);
       assert.equal(run.outcome, ref.outcome, id);
       assert.deepEqual(run.steps.map((s) => s.id + "@" + s.at), ref.steps.map((s) => s.id + "@" + s.at), id);
-      assert.deepEqual(run.packet, ref.packet, id);
-      assert.deepEqual(run.steps.map((s) => s.packet), ref.steps.map((s) => s.packet), id);
+      // The same headers and values; a layer's display name may carry a vendor name (RSVP-TE label (TE1 LSP 1)).
+      const bare = (stack) => stack.map(({name, ...layer}) => layer);
+      assert.deepEqual(bare(run.packet), bare(ref.packet), id);
+      assert.deepEqual(run.steps.map((s) => bare(s.packet)), ref.steps.map((s) => bare(s.packet)), id);
     }
   }
 });
@@ -108,6 +110,34 @@ test("EOS runs on a lab with long IOS XR interface names use EOS names too", () 
   const run = tech.trace(cfg, index, {source: "ha1", destination: "ha2"});
   assert.equal(run.nodes.web.port, "Ethernet1 · vrf CUST-A");
   for (const t of runTexts(run)) assert.deepEqual(leaks(t), [], t);
+});
+
+// Beyond the presets: every pair of endpoints, with every failure and every option, in every flavor.
+test("EOS walks off the presets (every endpoint pair, failure and option) match IOS XR step for step and never leak an IOS XR word", () => {
+  let n = 0;
+  for (const f of FLAVORS) {
+    const xr = variant("iosxr", f), eos = variant("eos", f), index = xr.validate(xr.sample);
+    const ends = xr.ui.endpoints(xr.sample, index).map(([id]) => id);
+    const fails = [undefined, ...(xr.ui.failable?.choices(xr.sample) ?? []).map(([id]) => id)];
+    const opts = [{}, ...(xr.ui.options ?? []).map((o) => ({[o.key]: !o.default}))];
+    for (const source of ends) for (const destination of ends) {
+      if (source === destination) continue;
+      for (const unavailableSpine of fails) for (const o of opts) {
+        if (unavailableSpine !== undefined && Object.keys(o).length) continue;
+        const flow = {protocol: "TCP", dstPort: 443, source, destination, unavailableSpine, ...o};
+        let ref;
+        try { ref = xr.trace(xr.sample, index, flow); } catch { continue; }
+        const run = eos.trace(eos.sample, index, flow), id = f + " " + JSON.stringify(flow);
+        n++;
+        for (const s of run.steps) assert.ok(s.check?.cmd, id + " " + s.id + " has a command");
+        for (const t of runTexts(run)) assert.deepEqual(leaks(t), [], id + ": " + t);
+        if (run.service?.endsWith("· VPLS")) continue;
+        assert.equal(run.outcome, ref.outcome, id);
+        assert.deepEqual(run.steps.map((s) => s.id + "@" + s.at), ref.steps.map((s) => s.id + "@" + s.at), id);
+      }
+    }
+  }
+  assert.ok(n > 500, n + " walks");
 });
 
 test("EOS use cases, notes, options and labels never use an IOS XR word", () => {

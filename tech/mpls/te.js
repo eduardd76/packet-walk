@@ -90,6 +90,8 @@ const MplsTe = (() => {
 
   function trace(cfg,index,flow) {
     const {protocol="TCP",dstPort=443}=flow, srcPort=flow.srcPort??51000, converged=Boolean(flow.converged);
+    // Arista EOS words and commands (flow.dialect); IOS XR is the default. dx(IOS XR, EOS).
+    const eos=flow.dialect==="eos", dx=(xr,eo)=>eos?eo:xr;
     const {link:cut,router:down}=failureOf(cfg,index,flow);
     const R=(id)=>index.routers.get(id), N=(id)=>R(id).name;
     const failed=(a,b)=>a===down||b===down||Boolean(cut)&&key(a,b)===key(cut[0],cut[1]);
@@ -226,48 +228,54 @@ const MplsTe = (() => {
     add(srcPe.id,"ingress","CE port","Put the packet in VRF "+vrf.name,
       src.name+" ("+src.ip+") sends a packet to "+dstIp+". It arrives from the CE on "+srcPe.name+" "+srcSite.interface+", an interface in VRF "+vrf.name+". The incoming interface alone picks the routing table.",
       [["Interface",srcSite.interface],["VRF",vrf.name+" on "+srcPe.name],["RD",vrf.rd],["Source",src.ip]],
-      ck("show running-config interface "+srcSite.interface,"vrf "+vrf.name+" under the interface: packets from this CE are looked up in VRF "+vrf.name+".",false));
+      ck(dx("show running-config interface ","show running-config interfaces ")+srcSite.interface,"vrf "+vrf.name+" under the interface: packets from this CE are looked up in VRF "+vrf.name+".",false));
     if (srcDown) {
       add(srcPe.id,"stop","PE down",srcPe.name+" is unavailable",srcPe.name+" is down, so nothing from this site enters the provider network. No fast reroute can help: the failure is the ingress PE itself.",
         [["PE",srcPe.name+" · down"]],ck("show isis neighbors","On a neighbour: no adjacency to "+srcPe.name+" any more."),{badge:{text:srcPe.name+" down",tone:"deny"}});
       return stopRun(srcPe.name+" is down");
     }
     const lookupTitle="Look up "+dstIp+" in VRF "+vrf.name;
+    const routeCmd=(v)=>dx("show route vrf ","show ip route vrf ")+v+" "+dstIp;
+    const lfib=(label)=>dx("show mpls forwarding labels ","show mpls lfib route ")+label;
+    const noRoute=()=>dx(ck(routeCmd(vrf.name),"% Network not in table.",false),ck(routeCmd(vrf.name),"No route in VRF "+vrf.name+" covers "+dstIp+"."));
     if (!route) {
       add(srcPe.id,"lookup","VRF lookup",lookupTitle,"VRF "+vrf.name+" on "+srcPe.name+" has no route that covers "+dstIp+(rejected.length?": "+rejected[0].prefix+" exists in VPNv4 with RT "+rejected[0].export.join(", ")+", which "+vrf.name+" does not import.":". Separate VRFs are separate tables."),
-        [["VRF",vrf.name],["Destination",dstIp],["Route","None"]],ck("show route vrf "+vrf.name+" "+dstIp,"% Network not in table.",false));
+        [["VRF",vrf.name],["Destination",dstIp],["Route","None"]],noRoute());
       add(srcPe.id,"stop","No route","Dropped: no route in VRF "+vrf.name,srcPe.name+" drops the packet: VRF "+vrf.name+" has no route for "+dstIp+". The L3VPN flavor explains route targets in detail.",
-        [["VRF",vrf.name],["Result","No route → drop"]],ck("show route vrf "+vrf.name+" "+dstIp,"% Network not in table.",false),{badge:{text:"no route in "+vrf.name,tone:"deny"}});
+        [["VRF",vrf.name],["Result","No route → drop"]],noRoute(),{badge:{text:"no route in "+vrf.name,tone:"deny"}});
       return stopRun("No route in VRF "+vrf.name);
     }
     const colorText=color!==undefined?"Color:"+color+" ":"";
     if (local) {
       add(srcPe.id,"lookup","VRF lookup",lookupTitle,dstIp+" matches "+route.prefix+", learned from the CE on "+route.site.interface+" of this PE. The packet never enters the core, so neither SR-TE nor TI-LFA plays a part.",
-        [["VRF",vrf.name],["Route",route.prefix],["Learned via","CE on "+route.site.interface]],ck("show route vrf "+vrf.name+" "+dstIp,route.prefix+" learned from the CE on "+route.site.interface+"."));
+        [["VRF",vrf.name],["Route",route.prefix],["Learned via","CE on "+route.site.interface]],ck(routeCmd(vrf.name),route.prefix+" learned from the CE on "+route.site.interface+"."));
     } else {
       add(srcPe.id,"lookup","VRF lookup","VPNv4 route "+route.prefix,
         dstIp+" matches "+route.prefix+" in VRF "+vrf.name+": "+route.pe.name+" advertised it in MP-BGP with RT "+route.export.join(", ")+", next hop its loopback "+route.nh+" and VPN label "+route.label+". "+
-        (color!==undefined?"It also carries the color extended community "+color+", attached here on export by "+route.pe.name+" (route-policy set extcommunity color; it can also be set on import at the headend). The color states an intent (here: a path), and automated steering matches it with an SR policy of the same color to the same next hop.":
+        (color!==undefined?"It also carries the color extended community "+color+", attached here on export by "+route.pe.name+" ("+dx("route-policy set extcommunity color","a route map with set extcommunity color")+"; it can also be set on import at the headend). The color states an intent (here: a path), and automated steering matches it with an SR policy of the same color to the same next hop.":
           "It carries no color extended community, so automated steering leaves it alone: its next hop resolves over the IGP shortest path.")+
         (nhDown?" But the next hop "+route.nh+" is unreachable: "+(route.pe.id===down?route.pe.name+" is down":"after convergence no IGP path leads to it")+", so BGP marks the path inaccessible.":""),
         [["VRF",vrf.name],["Route",route.prefix],["Next hop",route.nh+" ("+route.pe.name+")"],["Color",color!==undefined?String(color):"None"],["VPN label",route.label+" (illustrative)"],["Route target",route.export.join(", ")]],
-        ck("show bgp vpnv4 unicast vrf "+vrf.name+" "+route.prefix+" detail","Source RD "+route.rd+", next hop "+route.nh+", Received Label "+route.label+", Extended community: "+colorText+"RT:"+route.export.join(" RT:")+
-          (steered?". The next hop line names the SR policy: color "+color+", endpoint "+route.nh+" (an SR policy binding SID is used to resolve it).":".")));
+        dx(ck("show bgp vpnv4 unicast vrf "+vrf.name+" "+route.prefix+" detail","Source RD "+route.rd+", next hop "+route.nh+", Received Label "+route.label+", Extended community: "+colorText+"RT:"+route.export.join(" RT:")+
+          (steered?". The next hop line names the SR policy: color "+color+", endpoint "+route.nh+" (an SR policy binding SID is used to resolve it).":".")),
+          ck("show bgp vpn-ipv4 "+route.prefix+" detail","Route distinguisher "+route.rd+": next hop "+route.nh+", remote label "+route.label+", Extended Community: "+(color!==undefined?"Color:CO(00):"+color+" ":"")+
+            route.export.map((rt)=>(/^\d+:/.test(rt)?"Route-Target-AS:":"Route-Target-IP:")+rt).join(" ")+
+            (steered?". show ip route vrf "+vrf.name+" "+dstIp+" resolves it through the SR policy (endpoint "+route.nh+", color "+color+").":"."))));
       if (nhDown) {
         add(srcPe.id,"stop","NH down","Dropped: next hop "+route.nh+" unreachable",srcPe.name+" drops the packet: the only path to "+route.prefix+" is via "+route.nh+", which is not reachable. Fast reroute protects links and transit routers, never the destination PE itself; that needs a second PE for the site (multihoming, BGP PIC edge).",
-          [["Next hop",route.nh],["Result","Next hop unreachable → drop"]],ck("show route "+route.nh+"/32","% Network not in table: the next hop "+route.nh+" is not reachable in the IGP."),{badge:{text:"next hop "+route.nh+" down",tone:"deny"}});
+          [["Next hop",route.nh],["Result","Next hop unreachable → drop"]],dx(ck("show route "+route.nh+"/32","% Network not in table: the next hop "+route.nh+" is not reachable in the IGP."),ck("show ip route "+route.nh+"/32","No route: the next hop "+route.nh+" is not reachable in the IGP.")),{badge:{text:"next hop "+route.nh+" down",tone:"deny"}});
         return stopRun("Next hop "+route.nh+" unreachable");
       }
     }
     const finish=(at,extraHop)=>{
       if (!host) {
         add(at,"stop","No host","Unreachable: nothing at "+dstIp,"The route "+route.prefix+" covers "+dstIp+", but no host in the twin has that address.",
-          [["Result","No host → drop"]],ck("show route vrf "+route.vrf.name+" "+dstIp,"The route points at the CE, but no host has that address."),{...extraHop,badge:{text:"no host at "+dstIp,tone:"deny"}});
+          [["Result","No host → drop"]],ck(routeCmd(route.vrf.name),"The route points at the CE, but no host has that address."),{...extraHop,badge:{text:"no host at "+dstIp,tone:"deny"}});
         return stopRun("No host at "+dstIp);
       }
       add(at,"deliver","Deliver","Deliver to "+hostLabel,N(at)+" sends the IP packet out of "+route.site.interface+" (VRF "+route.vrf.name+") to the CE, which delivers it to "+hostLabel+".",
         [["Interface",route.site.interface],["VRF",route.vrf.name],["Host",hostLabel+" · "+dstIp]],
-        ck("show arp vrf "+route.vrf.name,"The CE's address on "+route.site.interface+" is Dynamic ARPA: "+N(at)+" rewrites the Ethernet header to the CE's MAC."),extraHop);
+        ck("show arp vrf "+route.vrf.name,"The CE's address on "+route.site.interface+dx(" is Dynamic ARPA: ",": ")+N(at)+" rewrites the Ethernet header to the CE's MAC."),extraHop);
       return result(host.id!==dstEp.id?{deliverText:"Delivered to "+host.name+" in "+vrf.name+" (not "+dstEp.name+")"}:{});
     };
     if (local) return finish(srcPe.id);
@@ -288,7 +296,9 @@ const MplsTe = (() => {
         (localAdj?"The first segment is "+srcPe.name+"'s own adjacency SID to "+N(first.adj[1])+": a headend never pushes its own adjacency SID, it uses it to choose the outgoing interface. ":"")+
         "A route without a color, or with a color no policy here matches, keeps the IGP path."+(failText&&!converged?failNote:""),
         [["SR policy",policy.name+" · color "+color+" · endpoint "+route.nh],["Segment list",segs.map(segName).join(" | ")],["IGP path instead",pathText(igpPath??[srcPe.id])]],
-        ck("show segment-routing traffic-eng policy color "+color+" endpoint ipv4 "+route.nh,"Admin: up, Operational: up; candidate path (explicit segment list): "+segs.map(segName).join(", ")+". show segment-routing traffic-eng forwarding policy color "+color+" shows the labels pushed and the outgoing interface."),
+        dx(ck("show segment-routing traffic-eng policy color "+color+" endpoint ipv4 "+route.nh,"Admin: up, Operational: up; candidate path (explicit segment list): "+segs.map(segName).join(", ")+". show segment-routing traffic-eng forwarding policy color "+color+" shows the labels pushed and the outgoing interface."),
+          ck("show traffic-engineering segment-routing policy endpoint "+route.nh+" color "+color,"Active; candidate path (explicit), segment list label-stack "+segs.map((s)=>s.label).join(" ")+" (adjacency SIDs ≈); binding SID "+bsid+" (illustrative). "+
+            "It is configured under router traffic-engineering, segment-routing, policy endpoint "+route.nh+" color "+color+".")),
         {badge:{text:"color "+color+" → "+policy.name,tone:"rewrite"}});
     } else {
       const policyWhy=broken?"SR policy "+policy.name+" is down: its segment "+(typeof broken==="string"?N(broken)+" (node SID)":N(broken.adj[0])+"→"+N(broken.adj[1])+" (adjacency SID)")+" needs "+failText+". The headend invalidates the candidate path (at once when its own first-hop link fails, otherwise after IGP convergence) and, by default, the colored route falls back to its IGP path, which TI-LFA protects. ":
@@ -296,15 +306,17 @@ const MplsTe = (() => {
       const spfText=igpPath?"IS-IS SPF gives "+pathText(igpPath)+" (metric "+cost+"). ":"";
       if (!segs) {
         add(srcPe.id,"resolve","Resolve","No transport label for "+route.nh,policyWhy+spfText+route.pe.name+" advertises no prefix-SID for its loopback "+route.nh+", so no router has an SR label for it. An SR policy ending with an adjacency SID into "+route.pe.name+" would still reach it.",
-          [["BGP next hop",route.nh+"/32"],["Transport label","None"]],ck("show isis segment-routing label table","No entry for "+route.nh+"/32: "+route.pe.name+" advertises no prefix-SID."));
+          [["BGP next hop",route.nh+"/32"],["Transport label","None"]],ck(dx("show isis segment-routing label table","show isis segment-routing prefix-segments"),"No entry for "+route.nh+"/32: "+route.pe.name+" advertises no prefix-SID."));
         add(srcPe.id,"stop","No label","Dropped: no labelled path to "+route.pe.name,srcPe.name+" has a VPN route to "+route.prefix+" but no LSP to its next hop "+route.nh+".",
-          [["Next hop",route.nh],["Result","No transport label → drop"]],ck("show cef vrf "+vrf.name+" "+dstIp,"No transport label in labels imposed."),{badge:{text:"no label for "+route.nh,tone:"deny"}});
+          [["Next hop",route.nh],["Result","No transport label → drop"]],dx(ck("show cef vrf "+vrf.name+" "+dstIp,"No transport label in labels imposed."),ck(routeCmd(vrf.name),"No tunnel to "+route.nh+"/32: the route has no labelled next hop.")),{badge:{text:"no label for "+route.nh,tone:"deny"}});
         return stopRun("No transport label for "+route.nh);
       }
       add(srcPe.id,"resolve","Resolve","Resolve next hop "+route.nh,
         policyWhy+spfText+"With SR the label is the SRGB base "+cfg.srgb.base+" + "+route.pe.name+"'s prefix-SID index "+route.pe.sidIndex+" = "+nhSid+", the same on every router."+failNote,
         [["BGP next hop",route.nh+"/32"],["IGP path",igpPath?pathText(igpPath)+" · metric "+cost:"None"],["Transport label",String(nhSid)],["Phase",phase]],
-        ck("show mpls forwarding prefix "+route.nh+"/32","Outgoing Label "+(igpPath?.[1]===route.pe.id?"Pop":nhSid)+" toward "+(igpPath?N(igpPath[1]):"—")+" (SR Pfx, index "+route.pe.sidIndex+")"+(failText?converged?": the entry after convergence.":"; with TI-LFA a backup line marked (!) follows the primary.":".")));
+        dx(ck("show mpls forwarding prefix "+route.nh+"/32","Outgoing Label "+(igpPath?.[1]===route.pe.id?"Pop":nhSid)+" toward "+(igpPath?N(igpPath[1]):"—")+" (SR Pfx, index "+route.pe.sidIndex+")"+(failText?converged?": the entry after convergence.":"; with TI-LFA a backup line marked (!) follows the primary.":".")),
+          ck("show isis segment-routing tunnel","Endpoint "+route.nh+"/32 via "+(igpPath?N(igpPath[1]):"—")+", labels "+(igpPath?.[1]===route.pe.id?"[ ] (implicit-null)":"["+nhSid+"]")+" (index "+route.pe.sidIndex+")"+
+            (failText?converged?": the tunnel after convergence.":"; with TI-LFA, show isis ti-lfa tunnel lists its backup.":"."))));
     }
 
     // ---- Walk the label stack router by router ----
@@ -332,8 +344,10 @@ const MplsTe = (() => {
       (headRes.acts.some((a)=>a.op==="php")?N(headOut)+" is the next hop and owns the first node SID, so it is not pushed (implicit-null). ":"")+
       "In the uniform TTL model every label copies the IP TTL.",
       [["Label stack",wireText(headRes.st)],["Next hop",headOut?N(headOut):"—"],["VPN label",route.label+" → "+route.vrf.name+" on "+route.pe.name]],
-      ck("show cef vrf "+vrf.name+" "+dstIp,steered?"via local-label "+bsid+" (SR policy color "+color+", endpoint "+route.nh+"), labels imposed {"+route.label+"}; show segment-routing traffic-eng forwarding policy color "+color+" shows "+(pushed.length?pushed.join(" "):"no label")+" out of the "+srcPe.name+"–"+(headOut?N(headOut):"—")+" interface. The binding SID "+bsid+" is dynamic and illustrative.":
+      dx(ck("show cef vrf "+vrf.name+" "+dstIp,steered?"via local-label "+bsid+" (SR policy color "+color+", endpoint "+route.nh+"), labels imposed {"+route.label+"}; show segment-routing traffic-eng forwarding policy color "+color+" shows "+(pushed.length?pushed.join(" "):"no label")+" out of the "+srcPe.name+"–"+(headOut?N(headOut):"—")+" interface. The binding SID "+bsid+" is dynamic and illustrative.":
         "via "+route.nh+"/32, next hop "+(headOut?N(headOut):"—")+", labels imposed {"+[...pushed,route.label].join(" ")+"}."),
+        ck(routeCmd(vrf.name),steered?"B I "+route.prefix+" via the SR policy (endpoint "+route.nh+", color "+color+"), label "+route.label+"; show tunnel fib lists the policy's label stack "+(pushed.length?"["+pushed.join(" ")+"]":"[ ]")+" out of the "+srcPe.name+"–"+(headOut?N(headOut):"—")+" interface. The binding SID "+bsid+" is illustrative.":
+          "B I "+route.prefix+" via "+route.nh+"/32, IS-IS SR tunnel, next hop "+(headOut?N(headOut):"—")+", labels ["+[...pushed,route.label].join(" ")+"].")),
       {badge:{text:"push "+[...pushed,route.label].join(" | "),tone:"rewrite"},wire:wire(headRes.st)});
 
     const target=(rp)=>R(rp.target);
@@ -355,19 +369,23 @@ const MplsTe = (() => {
         (rp.segs.length?"The original label stays under the repair list: with a uniform SRGB the label "+t.name+" expects is the same "+rp.e.label+". ":"")+
         (rp.plr===srcPe.id?"Here the PLR is the headend itself, but it repairs as a PLR: the IGP path is unchanged until convergence.":"The headend does nothing; it learns of the failure only when the IGP converges."),
         [["PLR",N(rp.plr)],["Protects",failText],["Primary next hop",N(rp.primary)],["Post-convergence path",pathText(rp.post)],["Repair list",repairText(rp)],["Label stack",wireText(v.res.st)]],
-        ck("show isis fast-reroute "+t.loopback+"/32 detail","Backup path: TI-LFA ("+(cut?"link":"node")+"), via "+N(out)+", Metric: "+post(rp.plr).dist.get(rp.target)+
+        dx(ck("show isis fast-reroute "+t.loopback+"/32 detail","Backup path: TI-LFA ("+(cut?"link":"node")+"), via "+N(out)+", Metric: "+post(rp.plr).dist.get(rp.target)+
           rp.segs.filter((s)=>s.kind==="node"||s.a!==rp.plr).map((s,i)=>s.kind==="node"?"; P node: "+N(s.owner)+", Label: "+(i===0&&phpFirst?"ImpNull":s.label):"; Q node: "+N(s.b)+", Label: "+s.label).join("")+
           "; Prefix label: "+rp.e.label+". show cef "+t.loopback+"/32 detail lists it as the backup path."),
+          ck("show isis ti-lfa path","Toward "+t.name+": "+(cut?"link":"node")+" protection, backup via "+N(out)+", path "+pathText(rp.post)+
+            "; the repair tunnel pushes ["+[...rp.segs.filter((s,i)=>!(i===0&&phpFirst)&&(s.kind==="node"||s.a!==rp.plr)).map((s)=>s.label),rp.e.label].join(" ")+"]. "+
+            "show isis ti-lfa tunnel lists that tunnel as the backup of the primary via "+N(rp.primary)+", and show tunnel fib its labels. The mode is fast-reroute ti-lfa mode "+(cut?"link-protection":"node-protection")+" under router isis, address-family ipv4 unicast.")),
         {hop,badge:{text:("TI-LFA via "+N(out)+(onWire.length>labelsOf(v.arriveSt??[]).length?" +"+onWire[0]:"")).slice(0,32),tone:"rewrite"},wire:wire(v.res.st),readTop:rp.e.id});
     };
     const stopStep=(v,hop)=>{
       const s=v.res.stop, at=v.at, e=s.e;
       const text=s.kind==="no-repair"?[N(at)+" has no path to "+N(e.owner),N(at)+"'s next hop for "+N(e.owner)+" ("+e.label+") is "+N(s.primary)+", and no path to "+N(e.owner)+" avoids "+failText+": TI-LFA has no backup, so the packet is dropped (after convergence too). Only another PE for the site (multihoming) would help.",
-        ck("show isis fast-reroute "+R(e.owner).loopback+"/32 detail","No backup path: the prefix is unprotected."),"no backup path"]:
-        s.kind==="adj-down"?["Adjacency SID over a failed link","The top label "+e.label+" is "+N(e.a)+"'s adjacency SID to "+N(e.b)+", and "+failText+" is down. The twin's adjacency SIDs are unprotected, so the packet is dropped until the headend invalidates the policy (IOS XR also allocates protected adjacency SIDs, which TI-LFA covers; the twin does not model them).",
-          ck("show mpls forwarding labels "+e.label,"SR Adj toward "+N(e.b)+": the interface is down."),"adj "+e.label+" down"]:
-        s.kind==="no-path"?["No path to "+N(e.owner),N(at)+" has no IGP path to "+N(e.owner)+" for label "+e.label+".",ck("show route "+R(e.owner).loopback+"/32","% Network not in table."),"no path to "+N(e.owner)]:
-        ["Forwarding loop","The label stack does not converge on the egress PE: the twin stops here.",ck("show mpls forwarding","A loop in the segment list."),"loop"];
+        dx(ck("show isis fast-reroute "+R(e.owner).loopback+"/32 detail","No backup path: the prefix is unprotected."),ck("show isis ti-lfa path","No backup toward "+N(e.owner)+": the destination is unprotected.")),"no backup path"]:
+        s.kind==="adj-down"?["Adjacency SID over a failed link","The top label "+e.label+" is "+N(e.a)+"'s adjacency SID to "+N(e.b)+", and "+failText+" is down. The twin's adjacency SIDs are unprotected, so the packet is dropped until the headend invalidates the policy ("+
+            dx("IOS XR also allocates protected adjacency SIDs, which TI-LFA covers; the twin does not model them","protected adjacency SIDs, which TI-LFA covers, are not modelled")+").",
+          dx(ck("show mpls forwarding labels "+e.label,"SR Adj toward "+N(e.b)+": the interface is down."),ck("show mpls lfib route "+e.label,"IS-IS SR adjacency segment toward "+N(e.b)+": the interface is down.")),"adj "+e.label+" down"]:
+        s.kind==="no-path"?["No path to "+N(e.owner),N(at)+" has no IGP path to "+N(e.owner)+" for label "+e.label+".",dx(ck("show route "+R(e.owner).loopback+"/32","% Network not in table."),ck("show ip route "+R(e.owner).loopback+"/32","No route.")),"no path to "+N(e.owner)]:
+        ["Forwarding loop","The label stack does not converge on the egress PE: the twin stops here.",dx(ck("show mpls forwarding","A loop in the segment list."),ck("show mpls lfib route","A loop in the segment list.")),"loop"];
       add(at,"stop","Drop",text[0],text[1],[["Router",N(at)],["Result",text[3]+" → drop"]],text[2],{hop,badge:{text:text[3].slice(0,32),tone:"deny"}});
       return stopRun(text[0]);
     };
@@ -381,17 +399,18 @@ const MplsTe = (() => {
       if (r.stop) return stopStep(v,true);
       if (!r.out) {
         // The egress PE: the VPN label (and its own node SID first, if a segment list ends with it).
-        if (at!==route.pe.id) { add(at,"stop","Drop","VPN label on the wrong PE",N(at)+" receives the VPN label "+route.label+", which only "+route.pe.name+" understands.",[["Result","Wrong PE → drop"]],ck("show mpls forwarding labels "+route.label,"Not this router's label."),{hop:true,badge:{text:"wrong PE",tone:"deny"}}); return stopRun("VPN label on the wrong PE"); }
+        if (at!==route.pe.id) { add(at,"stop","Drop","VPN label on the wrong PE",N(at)+" receives the VPN label "+route.label+", which only "+route.pe.name+" understands.",[["Result","Wrong PE → drop"]],ck(lfib(route.label),"Not this router's label."),{hop:true,badge:{text:"wrong PE",tone:"deny"}}); return stopRun("VPN label on the wrong PE"); }
         const own=r.acts.filter((a)=>a.op==="pop-own").map((a)=>a.e.label);
         const vpnTtl=r.st[0].ttl;
         add(at,"vpn-label","VPN label","Read VPN label "+route.label,
           route.pe.name+" receives "+(own.length?"its own node SID "+own.join(", ")+" on top, pops it, then ":"")+"VPN label "+route.label+" and looks it up: it is the label it allocated for "+
           (perVrf?"VRF "+route.vrf.name+" (per-VRF mode), so it pops it and does an IP lookup in that VRF.":route.prefix+" in VRF "+route.vrf.name+" (per-prefix mode), so it pops it and forwards straight to the CE.")+" The IP TTL is set from the label TTL.",
           [["VPN label",route.label+" (illustrative)"],["Allocation",perVrf?"Per VRF":"Per prefix"],["Result",perVrf?"VRF "+route.vrf.name+" → IP lookup":route.prefix+" → CE on "+route.site.interface]],
-          ck("show mpls forwarding labels "+route.label,perVrf?"Outgoing Label Aggregate, Per-VRF Aggr[V]: the label selects the VRF, then an IP lookup.":"Outgoing Label Unlabelled, Prefix or ID "+route.prefix+"[V]: the label points straight at the CE."),
+          dx(ck("show mpls forwarding labels "+route.label,perVrf?"Outgoing Label Aggregate, Per-VRF Aggr[V]: the label selects the VRF, then an IP lookup.":"Outgoing Label Unlabelled, Prefix or ID "+route.prefix+"[V]: the label points straight at the CE."),
+            ck(lfib(route.label),perVrf?"BGP VPN label for VRF "+route.vrf.name+" (one label per VRF): pop, then an IP lookup.":"BGP VPN label for "+route.prefix+" in VRF "+route.vrf.name+": pop and forward straight to the CE.")),
           {hop:true,badge:{text:route.label+" → "+route.vrf.name,tone:"permit"},wire:{labels:[],ipTtl:vpnTtl}});
         if (perVrf) add(at,"egress-lookup","VRF lookup","Look up "+dstIp+" in VRF "+route.vrf.name,dstIp+" matches "+route.prefix+", learned from the CE on "+route.site.interface+".",
-          [["Route",route.prefix],["Next hop","CE on "+route.site.interface]],ck("show route vrf "+route.vrf.name+" "+dstIp,route.prefix+" learned from the CE on "+route.site.interface+"."));
+          [["Route",route.prefix],["Next hop","CE on "+route.site.interface]],ck(routeCmd(route.vrf.name),route.prefix+" learned from the CE on "+route.site.interface+"."));
         return finish(at);
       }
       // A transit router: swap, PHP, or pop its own SIDs.
@@ -407,9 +426,12 @@ const MplsTe = (() => {
         N(at)+" switches on the top label only: it "+r.acts.map(say).join(", then ")+". The labels below stay untouched; "+(R(at).role==="PE"?"a labelled packet needs no VRF lookup here.":"it holds no VRFs and no policy state.")+
         (toEgress?" Only the VPN label is left for "+route.pe.name+".":"")+" The label TTL is decremented; the IP TTL is not.",
         [["Incoming label",String(inTop.label)],["Outgoing stack",wireText(r.st)],["Next hop",N(r.out)]],
-        ck("show mpls forwarding labels "+inTop.label,inTop.kind==="adj"?"Local Label "+inTop.label+", Outgoing Label Pop, Prefix or ID SR Adj (toward "+N(inTop.b)+"): the adjacency SID values are illustrative.":
+        dx(ck("show mpls forwarding labels "+inTop.label,inTop.kind==="adj"?"Local Label "+inTop.label+", Outgoing Label Pop, Prefix or ID SR Adj (toward "+N(inTop.b)+"): the adjacency SID values are illustrative.":
           inTop.owner===at?"Local Label "+inTop.label+": its own prefix-SID, popped, then the next label is switched.":
           "Local Label "+inTop.label+", Outgoing Label "+(last.op==="php"&&r.acts.length===1?"Pop":inTop.label)+", Prefix or ID SR Pfx (idx "+R(inTop.owner).sidIndex+"), next hop "+N(r.out)+".",inTop.kind==="adj"),
+          ck(lfib(inTop.label),inTop.kind==="adj"?"IS-IS SR adjacency segment "+inTop.label+" toward "+N(inTop.b)+": pop and send on that link (adjacency SID values are illustrative).":
+            inTop.owner===at?"In label "+inTop.label+": its own node segment, popped, then the next label is switched.":
+            "IS-IS SR node segment (index "+R(inTop.owner).sidIndex+"): in label "+inTop.label+", "+(last.op==="php"&&r.acts.length===1?"pop":"swap to "+inTop.label)+", next hop "+N(r.out)+".")),
         {hop:true,badge:{text:short.slice(0,32),tone:"rewrite"},wire:wire(r.st),readTop:onlySwap?inTop.id:undefined});
     }
     return stopRun("The walk did not reach "+route.pe.name);
@@ -505,6 +527,37 @@ const MplsTe = (() => {
       "Adjacency SIDs are unprotected in the twin: a policy whose adjacency crosses the failure drops until the headend reacts. Dynamic policies (on-demand next hop, PCE-computed paths), several candidate paths and their preferences, binding SIDs as labels, and explicit-null are not modelled. TC is shown as 0, the TTL follows the uniform model.",
       "Not modelled: Flex-Algo, SRv6, PCE/PCEP, microloop avoidance, SRLG and other TI-LFA tiebreakers, bandwidth and affinity constraints, BFD timers, BGP PIC, LDP and SR/LDP interworking, multicast. "+
       "Commands follow IOS XR (show segment-routing traffic-eng policy, show isis fast-reroute … detail, show cef, show mpls forwarding labels); output differs between releases."],
+    // Arista EOS: the same walks and presets; EOS notes and verify commands.
+    eos:{
+      notes:["In Arista EOS mode SR-TE + TI-LFA shows the same provider core (SR-MPLS with a uniform SRGB, MP-BGP VPN-IPv4) with EOS words and commands. "+
+        "SR policies live under router traffic-engineering, segment-routing: a policy is identified by endpoint and color (on its headend) and holds one explicit candidate path, a segment list given as a label stack: node SIDs (SRGB base + node-segment index, exact) and adjacency SIDs (local to the router that owns the link; dynamic, so the values are illustrative, ≈). "+
+        "Automated steering: a VPN-IPv4 route whose site carries a color (the BGP color extended community the egress PE attaches with a route map) and whose next hop is the endpoint of a policy with that color on the ingress PE resolves through the policy; any other route uses the IS-IS SR tunnel along the shortest path. "+
+        "Each router acts on the top label alone: its own node SID is popped, its own adjacency SID is popped and the packet leaves on that link, another node SID is swapped to the same value toward the IGP next hop or popped when that next hop owns it (PHP). A headend never pushes its own adjacency SID: it picks the interface. No signalling, no per-policy state in the core.",
+        "TI-LFA (fast-reroute ti-lfa mode link-protection or node-protection under router isis, address-family ipv4 unicast): when a link or router fails, the router whose next hop is the failed element (the point of local repair, PLR) switches to a pre-computed backup within about 50 ms, before the IGP converges. The backup follows the PLR's post-convergence path (SPF without the failure). "+
+        "The repair list encodes it with the fewest segments that the other routers' pre-failure tables forward correctly: from each point, the node SID of the farthest node whose pre-failure shortest path (from every router on the way) is that stretch of the path, else the adjacency SID of the next link. The PLR pushes it on top of the original label (with a uniform SRGB the label the repair endpoint expects is the same). "+
+        "show isis ti-lfa path shows the computed backup paths, show isis ti-lfa tunnel the repair tunnels, and show tunnel fib the labels they push. The option After IGP convergence replaces every router's table with the post-failure SPF: no repair labels, and a policy that needs the failed element is invalid, so its routes fall back to the IGP path.",
+        "Simplifications: one failure at a time; IS-IS metrics only, equal-cost ties broken by the first path found (a real router load-shares); TI-LFA is link-protecting for a failed link and node-protecting for a failed router (both enabled everywhere); the destination PE itself cannot be protected (that needs BGP PIC edge and a second PE). "+
+          "Adjacency SIDs are unprotected in the twin: a policy whose adjacency crosses the failure drops until the headend reacts. Dynamic policies (on-demand next hop, PCE-computed paths), several candidate paths and their preferences, binding SIDs as labels, and explicit-null are not modelled. TC is shown as 0, the TTL follows the uniform model. Interface names follow EOS (Ethernet1).",
+        "Not modelled: Flex-Algo, SRv6, PCE/PCEP, microloop avoidance, SRLG and other TI-LFA constraints, bandwidth and affinity constraints, BFD timers, BGP PIC, LDP and SR/LDP interworking, multicast. "+
+          "Commands follow EOS (show traffic-engineering segment-routing policy, show isis ti-lfa path, show isis segment-routing tunnel, show mpls lfib route, show ip route vrf); output wording varies between releases, and commands marked ≈ quote their output from memory."],
+      packs:{
+        "te-steer":{verify:["show traffic-engineering segment-routing policy endpoint {routers.pe2.loopback} color {policies.avoid-p1.color}  ({routers.pe1.name}: {policies.avoid-p1.name} active, its explicit segment list)",
+          "show bgp vpn-ipv4 {sites.b2v.prefix} detail  ({routers.pe1.name}: Extended Community Color:CO(00):{sites.b2v.color})",
+          "show ip route vrf {vrfs.b-pe1.name} {hosts.hb2v.ip}  ({routers.pe1.name}: via the SR policy to {routers.pe2.loopback}, color {sites.b2v.color}; VPN label imposed)",
+          "show tunnel fib  ({routers.pe1.name}: the policy's label stack: {routers.pe2.name}'s SID out of the interface to {routers.p2.name})",
+          "show ip route vrf {vrfs.b-pe1.name} {hosts.hb2.ip}  ({routers.pe1.name}: the route without a color still goes via {routers.p1.name})"]},
+        "te-adj":{verify:["show traffic-engineering segment-routing policy endpoint {routers.pe3.loopback} color {policies.pe3-adj.color}  ({routers.pe1.name}: {routers.p3.name}'s node SID, then an adjacency SID)",
+          "show isis segment-routing adjacency-segments  ({routers.p3.name}: the adjacency SID of the link to {routers.pe3.name}; values ≈)",
+          "show mpls lfib route  ({routers.p3.name}: the adjacency segment: pop toward {routers.pe3.name})"]},
+        "tilfa-link":{verify:["show isis ti-lfa path  ({routers.p1.name}: the backup toward {routers.pe2.name} via {routers.pe1.name}, with the adjacency SID {routers.pe1.name}→{routers.p2.name})",
+          "show running-config section router isis  ({routers.p1.name}: fast-reroute ti-lfa mode link-protection under address-family ipv4 unicast)",
+          "show isis segment-routing adjacency-segments  ({routers.pe1.name}: the adjacency SID toward {routers.p2.name} used by the repair list; values ≈)",
+          "show isis ti-lfa tunnel  ({routers.p1.name}: the repair tunnel, the backup of the primary via {routers.p2.name})"]},
+        "tilfa-node":{verify:["show isis ti-lfa path  ({routers.pe1.name}: the backup toward {routers.pe2.name} via {routers.p2.name}, no extra segment)",
+          "show running-config section router isis  ({routers.pe1.name}: fast-reroute ti-lfa mode node-protection under address-family ipv4 unicast)",
+          "show tunnel fib  ({routers.pe1.name}: the IS-IS SR tunnel to {routers.pe2.loopback}/32, primary via {routers.p1.name}, backup via {routers.p2.name})"]},
+        "tilfa-converged":{verify:["show ip route {routers.pe2.loopback}/32  ({routers.pe1.name}: via {routers.p2.name}, the new metric)",
+          "show isis segment-routing tunnel  ({routers.pe1.name}: the same SR label to {routers.pe2.loopback}/32, toward {routers.p2.name})"]}}},
     links:[["RFC 9256: Segment Routing Policy Architecture","https://www.rfc-editor.org/rfc/rfc9256"],
       ["RFC 9855: Topology Independent Fast Reroute using Segment Routing","https://www.rfc-editor.org/rfc/rfc9855"],
       ["RFC 8660: Segment Routing with the MPLS data plane","https://www.rfc-editor.org/rfc/rfc8660"],
