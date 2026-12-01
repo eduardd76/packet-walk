@@ -16,7 +16,8 @@ const FORBIDDEN = [/\bnve\d?\b/i, /vPC/, /anycast-gateway/, /fabric forwarding/,
 const leaks = (text) => FORBIDDEN.filter((re) => re.test(text)).map(String);
 
 const baselineFile = path.join(__dirname, "nxos-baseline.json");
-test("NX-OS runs are unchanged by the dialect work", { skip: !fs.existsSync(baselineFile) }, () => {
+test("NX-OS runs are unchanged by the dialect work", () => {
+  assert.ok(fs.existsSync(baselineFile), "tech/evpn/nxos-baseline.json is the NX-OS guard; regenerate it only for an intended NX-OS change");
   const base = JSON.parse(fs.readFileSync(baselineFile, "utf8"));
   for (const [id, run] of runs(C.demo, "nxos")) {
     const {dialect, ...rest} = run;
@@ -85,4 +86,13 @@ test("NX-OS and EOS variants share the same use cases, presets and storage", () 
   assert.equal(nx.id, eos.id);
   assert.deepEqual(eos.useCases.packs.map((u) => u.id + ":" + u.presets.map((p) => p.id)), nx.useCases.packs.map((u) => u.id + ":" + u.presets.map((p) => p.id)));
   assert.equal(nx.sample, eos.sample);
+});
+test("EOS verify commands name ports the EOS way once placeholders are filled", () => {
+  const kit = PacketWalk.tech("evpn", "eos").useCases;
+  const lines = kit.packs.flatMap((u) => u.verify.map((v) => kit.resolve(v, C.demo)));
+  for (const l of lines) assert.doesNotMatch(l, /\bEth\d|\bPo\d/, l);
+  assert.ok(lines.some((l) => /Ethernet5/.test(l)));
+});
+test("an unknown dialect is not a reason to drop the saved one: tech() falls back without changing dialects()", () => {
+  assert.equal(PacketWalk.tech("evpn", "EOS").dialect, "nxos");
 });

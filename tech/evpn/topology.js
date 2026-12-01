@@ -56,6 +56,9 @@ const EvpnTopology = (() => {
   }
 
   function addPeers(peers,cfg,extraNotes) {
+    // A vPC/MLAG pair is listed by its shared VTEP, not by its members: never a new leaf.
+    const shared=[];
+    for (const pair of cfg.vpcPairs??[]) if (peers.delete(pair.vip)) shared.push(pair.vip+" is the shared VTEP of pair "+pair.name+", not a new leaf.");
     const leaves=cfg.leaves.map((l)=>({...l}));
     let added=0, updated=0;
     for (const peer of peers.values()) {
@@ -69,7 +72,7 @@ const EvpnTopology = (() => {
     const links=[...cfg.links.map(([a,b])=>[a,b]),...leaves.slice(cfg.leaves.length).flatMap(({id})=>cfg.spines.map((s)=>[id,s.id]))];
     const down=[...peers.values()].filter((p)=>!/^up$/i.test(p.state)).length;
     const notes=["Read "+peers.size+(peers.size===1?" peer":" peers")+": "+added+" new "+(added===1?"leaf":"leaves")+" (linked to every spine)"+
-      (updated?", "+updated+" router "+(updated===1?"MAC":"MACs")+" updated":"")+(down?"; "+down+" not Up":"")+".",...extraNotes];
+      (updated?", "+updated+" router "+(updated===1?"MAC":"MACs")+" updated":"")+(down?"; "+down+" not Up":"")+".",...shared,...extraNotes];
     return {leaves,spines:cfg.spines.map((s)=>({...s})),links,notes};
   }
 

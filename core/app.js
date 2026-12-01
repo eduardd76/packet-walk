@@ -15,7 +15,9 @@ const tech=(()=>{
 })();
 try {
   localStorage.setItem(techKey,tech.id);
-  if (tech.dialect) localStorage.setItem("packetwalk."+tech.id+".dialect",tech.dialect);
+  // Remember a vendor only when it was really chosen (a mistyped ?vendor= must not overwrite the saved one).
+  const asked=new URLSearchParams(location.search).get("vendor");
+  if (tech.dialect&&(asked===null||asked===tech.dialect)) localStorage.setItem("packetwalk."+tech.id+".dialect",tech.dialect);
 } catch { /* ignore */ }
 const ui=tech.ui??{}, UC=tech.useCases;
 const demo=tech.sample, validate=tech.validate;

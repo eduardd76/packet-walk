@@ -192,7 +192,7 @@ const EvpnLab = (() => {
       src.name+" sends "+(arp?"an ARP request (a broadcast)":"a frame")+" on "+src.port+", an access port in VLAN "+srcVni.vlan+". "+
       ingress+" maps VLAN "+srcVni.vlan+" to L2VNI "+srcVni.vni+T.vniMap(srcVni.vlan,srcVni.vni)+". "+
       "There is no endpoint group as in ACI: the VLAN, and so the VNI, is the identity the packet gets."+
-      (src.vpc?" "+src.name+" is dual-attached: "+src.port+" is a "+T.portChannel+" with one link to each "+T.member.split(" ")[1]+" of "+T.pairOf(srcPair.name)+
+      (src.vpc?" "+src.name+" is dual-attached: "+src.port+" is a "+T.portChannel+" with one link to each "+T.memberWord+" of "+T.pairOf(srcPair.name)+
         ". The host’s port-channel hash picks the link, so a flow can enter on either member; the twin shows "+ingress+
         (down&&srcPair.leaves.includes(down)?" (the other member, "+index.leaves.get(down).name+", is down, so every flow uses this one).":", the first member that is up."):""),
       [["Attachment",vpcPort(src,srcVni)],["L2VNI",srcVni.vni+" ("+srcVni.name+")"],["VRF",vrf.name]]
@@ -349,7 +349,7 @@ const EvpnLab = (() => {
     if (peerHop) {
       const pair=pairOf(dstAt), from=index.leaves.get(rxAt).name;
       add(dstAt,"peer-link","Peer-link",T.peerLinkTitle(outLeaf.name),
-        from+" sends the "+(bridged?"frame":"routed frame")+" across the "+T.peerLink+" "+T.port(pair.peerLink??"")+" to "+outLeaf.name+", plain Ethernet in VLAN "+dstVni.vlan+" with no VXLAN header, because "+dst.name+" is single-attached"+(T.orphan==="an orphan"?" (an orphan)":"")+" to "+outLeaf.name+". "+
+        from+" sends the "+(bridged?"frame":"routed frame")+" across the "+T.peerLink+" "+T.port(pair.peerLink??"")+" to "+outLeaf.name+", plain Ethernet in VLAN "+dstVni.vlan+" with no VXLAN header, because "+dst.name+" is single-attached"+T.orphanParen+" to "+outLeaf.name+". "+
         (local?"":T.peerLinkWhy(from,pair))+T.peerLinkEnd,
         [["Peer-link",pair.peerLink?T.port(pair.peerLink):T.peerLink],["From → to",from+" → "+outLeaf.name],["VLAN",dstVni.vlan],["Reason",dst.name+" is "+T.orphan+" on "+outLeaf.name]]);
       steps[steps.length-1].hop=true;

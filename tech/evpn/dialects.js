@@ -9,13 +9,13 @@ const EvpnDialects = (() => {
     return [24,16,8,0].map((shift)=>Math.floor(p.network/2**shift)%256).join(".")+"/"+p.length;
   };
   // EOS names: Eth1/5 → Ethernet5, Po10 → Port-Channel10 (sub-interfaces keep their suffix). Router MACs in colon form.
-  const eosPort=(p)=>typeof p!=="string"?p:p.replace(/^Eth(?:ernet)?1\/(\d+)/i,"Ethernet$1").replace(/^Po(\d+)/i,"Port-Channel$1");
+  const eosPort=(p)=>typeof p!=="string"?p:p.replace(/^Eth(?:ernet)?1\/(\d+)/i,"Ethernet$1").replace(/^Po(?:rt-?channel)?(\d+)/i,"Port-Channel$1");
   const colon=(mac)=>String(mac).replace(/\./g,"").replace(/(..)(?!$)/g,"$1:").toLowerCase();
-  const Util={subnet};
+  const Util={subnet,eosPort};
 
   // ---- Words: every vendor-specific phrase the model's step text uses. NX-OS values are today's text. ----
   const NX={
-    pair:"vPC", member:"vPC member", members:"vPC members", pairOf:(n)=>"vPC pair "+n, peerLink:"vPC peer-link",
+    pair:"vPC", member:"vPC member", memberWord:"member", orphanParen:" (an orphan)", members:"vPC members", pairOf:(n)=>"vPC pair "+n, peerLink:"vPC peer-link",
     peerLinkPort:(p)=>"vPC Peer-Link "+p, portChannel:"vPC port-channel", vtepWord:"VIP",
     vniMap:(vlan,vni)=>" (vn-segment "+vni+")", hashedTo:(pair,names)=>"vPC "+pair.domain+", "+names,
     gatewayMacSrc:"the global fabric forwarding anycast-gateway-mac",
@@ -47,7 +47,7 @@ const EvpnDialects = (() => {
     supFact:"Suppression", underlay:"underlay IGP",
   };
   const EOS={
-    pair:"MLAG", member:"MLAG peer", members:"MLAG peers", pairOf:(n)=>"MLAG pair "+n, peerLink:"MLAG peer-link",
+    pair:"MLAG", member:"MLAG peer", memberWord:"peer", orphanParen:"", members:"MLAG peers", pairOf:(n)=>"MLAG pair "+n, peerLink:"MLAG peer-link",
     peerLinkPort:(p)=>"MLAG peer-link "+eosPort(p), portChannel:"MLAG port-channel", vtepWord:"shared VTEP",
     vniMap:(vlan,vni)=>" (vxlan vlan "+vlan+" vni "+vni+" on Vxlan1)", hashedTo:(pair,names)=>"MLAG domain "+pair.domain+", "+names,
     gatewayMacSrc:"the ip virtual-router mac-address",

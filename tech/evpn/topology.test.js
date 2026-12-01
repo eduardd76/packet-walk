@@ -64,3 +64,11 @@ test("EOS show vxlan vtep also reads the 4.2x format (Learned Via, MAC Address L
   const r = Topo.parseVxlanVtep(text, base);
   assert.deepEqual(r.leaves.slice(base.leaves.length).map((l) => l.vtep), ["10.0.0.8"]);
 });
+test("an MLAG or vPC pair's shared VTEP in the output is not added as a leaf", () => {
+  const eos = "VTEP           Learned Via         MAC Address Learning       Tunnel Type(s)\n10.0.0.2       control plane       control plane              unicast, flood\n10.0.0.34      control plane       control plane              unicast, flood\n";
+  const r = Topo.parseVxlanVtep(eos, Config.demo);
+  assert.equal(r.leaves.length, Config.demo.leaves.length);
+  assert.match(r.notes.join(" "), /10\.0\.0\.34 is the shared VTEP of pair Leaf-3\/4/);
+  const nx = "nve1      10.0.0.34        Up    CP        01:15:09 5254.0003.0003";
+  assert.equal(Topo.parseNvePeers(nx, Config.demo).leaves.length, Config.demo.leaves.length);
+});

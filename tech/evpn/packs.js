@@ -177,7 +177,13 @@ const EvpnPacks = (() => {
       return {...u,title:o.title??u.title,summary:o.summary??u.summary,verify:o.verify??u.verify,
         presets:u.presets.map((p)=>({...p,label:o.labels?.[p.id]??p.label}))};
     });
-    return Core.useCaseKit({schema:eosSchema,typeLabels:{...typeLabels,vpcPairs:"MLAG pair"},packs:eosPacks,available,resolveFlow,outsideAddress,entitiesFor});
+    // Verify lines name ports the EOS way (Eth1/5 → Ethernet5), like the walk itself.
+    const Dialects=typeof EvpnDialects!=="undefined"?EvpnDialects:require("./dialects.js");
+    const base=Core.useCaseKit({schema:eosSchema,typeLabels:{...typeLabels,vpcPairs:"MLAG pair"},packs:eosPacks,available,resolveFlow,outsideAddress,entitiesFor});
+    const resolve=(template,cfg)=>base.resolve(template.replace(/\{(\w+\.\w+\.(?:port|peerLink))\}/g,(m,path)=>{
+      const v=base.resolve(m,cfg); return v===m?m:Dialects.util.eosPort(v);
+    }),cfg);
+    return {...base,resolve};
   };
   const kits={nxos:kit("nxos"),eos:kit("eos")};
   return {...kits.nxos,forDialect:(d)=>kits[d]??kits.nxos};
