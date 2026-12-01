@@ -13,7 +13,7 @@ const clone = (cfg) => JSON.parse(JSON.stringify(cfg));
 const step = (run, id) => run.steps.find((s) => s.id === id);
 const fact = (s, key) => s?.facts.find(([k]) => k === key)?.[1];
 const kit = P.forDialect("junos");
-const REASON = "Junos uses EVPN multihoming (ESI-LAG) instead of MC-LAG in EVPN-VXLAN fabrics: see the ESI card.";
+const REASON = "Junos EVPN-VXLAN fabrics do not share one VTEP between two leaves (vPC/MLAG style); they dual-home hosts with EVPN multihoming (ESI-LAG), which Juniper recommends over MC-LAG. See the ESI card.";
 const presets = kit.packs.flatMap((u) => u.presets.map((p) => [u.id + "/" + p.id, p, u]));
 const available = presets.filter(([, p]) => kit.available(p, demo));
 const run = (p, dialect, cfg = demo) => M.trace(cfg, C.validate(cfg), {...P.resolveFlow(p, cfg), dialect});
@@ -34,17 +34,63 @@ test("the EVPN pack offers Juniper Junos, vendor Juniper", () => {
   assert.equal(t.trace(demo, index, {source: "web1", destination: "web2"}).dialect, "junos");
 });
 
-test("every available Junos preset has the same steps, outcome and packets as NX-OS, and a command on every step", () => {
+// Junos ignores the lab's shared-VTEP pair: Leaf-3 and Leaf-4 are ordinary leaves on their own lo0.0 addresses.
+const SHARED = demo.vpcPairs[0].vip, OWN = new Set(demo.leaves.map((l) => l.vtep));
+const outerAddrs = (r) => r.steps.flatMap((s) => (s.packet ?? []).filter((l) => l.id === "outer-ip").flatMap((l) => l.fields.map(([, v]) => String(v).split(" ")[0])));
+test("every available Junos preset has the same steps and outcome as NX-OS and a command on every step; packets match unless the pair is involved", () => {
   assert.ok(available.length >= 20);
+  let touched = 0;
   for (const [id, p] of available) {
     const jn = run(p, "junos"), nx = run(p, "nxos");
     assert.equal(jn.dialect, "junos");
     assert.equal(jn.outcome, nx.outcome, id);
     assert.deepEqual(jn.steps.map((s) => s.id + "@" + s.at), nx.steps.map((s) => s.id + "@" + s.at), id);
-    assert.deepEqual(jn.steps.map((s) => s.packet), nx.steps.map((s) => s.packet), id);
-    assert.deepEqual(jn.packet, nx.packet, id);
     for (const s of jn.steps) assert.ok(s.check?.cmd && s.check.why && s.check.on, id + " " + s.id + " has a command");
+    if (JSON.stringify(nx).includes(SHARED)) {
+      touched++;
+      assert.ok(!JSON.stringify(jn).includes(SHARED), id + " never mentions the shared VTEP");
+      for (const a of outerAddrs(jn)) assert.ok(OWN.has(a) || /^2\d\d\./.test(a), id + ": outer address " + a + " is a leaf's own lo0.0 (or a group)");
+    } else {
+      assert.deepEqual(jn.steps.map((s) => s.packet), nx.steps.map((s) => s.packet), id);
+      assert.deepEqual(jn.packet, nx.packet, id);
+    }
   }
+  assert.ok(touched >= 3);
+});
+test("Junos: a Leaf-4 source uses its own lo0.0, and flood lists name Leaf-3 and Leaf-4 separately", () => {
+  const esi = M.trace(demo, index, {source: "web5", destination: "web6", protocol: "TCP", dstPort: 443, dialect: "junos"});
+  assert.equal(fact(step(esi, "encap"), "Outer source"), "10.0.0.4");
+  const flood = M.trace(demo, index, {source: "web1", destination: "web2", traffic: "arp", learned: false, dialect: "junos"});
+  assert.equal(fact(step(flood, "lookup"), "Fabric copies"), "10.0.0.2, 10.0.0.3, 10.0.0.4");
+  assert.ok(!flood.links.some((l) => l[2]?.kind === "peer"));
+  // A dual-attached lab host is single-homed on its leaf in Junos mode.
+  const dual = M.trace(demo, index, {source: "web1", destination: "web4", protocol: "TCP", dstPort: 443, dialect: "junos"});
+  assert.equal(dual.outcome, "deliver");
+  assert.equal(step(dual, "deliver").at, "leaf3");
+  assert.ok(!JSON.stringify(dual).includes(SHARED));
+});
+test("Junos: MACs in colon form in prose and facts; ESI MACs on an esi. interface; DF per ESI; multicast VNI flagged", () => {
+  const dotted = /\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b/i;
+  for (const [id, p] of available) for (const s of run(p, "junos").steps)
+    for (const t of [s.title, s.detail, ...s.facts.flat().map(String)]) assert.doesNotMatch(t, dotted, id + " " + s.id + ": " + t);
+  const routed = M.trace(demo, index, {source: "web1", destination: "app1", protocol: "TCP", dstPort: 8080, dialect: "junos"});
+  assert.match(step(routed, "gateway").detail, /20:20:00:00:00:aa/);
+  const esi = M.trace(demo, index, {source: "web5", destination: "web6", protocol: "TCP", dstPort: 443, dialect: "junos"});
+  assert.equal(fact(step(esi, "lookup"), "Points to"), "esi.17xx (ESI 00:00:00:00:00:00:00:00:01:01 → VTEPs 10.0.0.1, 10.0.0.2)");
+  const df = M.trace(demo, index, {source: "web5", destination: "web6", traffic: "arp", learned: false, dialect: "junos"});
+  assert.match(step(df, "df").check.why, /In default-switch \(VLAN-aware bundle\) Junos elects one DF per ESI, using the lowest VLAN on the segment, so the same leaf is DF for every VLAN of ES-1; the twin computes it from VLAN 10\./);
+  assert.doesNotMatch(step(df, "df").detail, /share the BUM load across VLANs/);
+  const mc = M.trace(demo, index, {source: "app2", destination: "app1", traffic: "arp", dialect: "junos"});
+  assert.match(step(mc, "lookup").detail, /VNI 10020 uses multicast group 239\.1\.1\.20 \(the lab’s group, kept for comparison; QFX EVPN-VXLAN fabrics use ingress replication\)/);
+  const sup = M.trace(demo, index, {source: "web1", destination: "web2", traffic: "arp", dialect: "junos"});
+  assert.equal(step(sup, "lookup").check.cmd, "show evpn database mac-address 00:50:00:00:10:12 extensive");
+  assert.match(step(sup, "lookup").check.why, /show ethernet-switching evpn arp-table/);
+  const br = M.trace(demo, index, {source: "web1", destination: "web2", protocol: "TCP", dstPort: 443, dialect: "junos"});
+  assert.match(step(br, "encap").check.why, /Type-3 \(IMET\) route/);
+});
+test("NX-OS keeps the per-VLAN DF wording", () => {
+  const df = M.trace(demo, index, {source: "web5", destination: "web6", traffic: "arp", learned: false, dialect: "nxos"});
+  assert.match(step(df, "df").detail, /share the BUM load across VLANs/);
 });
 
 test("no Junos run says an NX-OS or Arista word (demo and a lab without the pair)", () => {
@@ -149,6 +195,16 @@ test("the Junos importer adds remote VTEPs as leaves linked to every spine", () 
   assert.deepEqual(r.spines, base.spines);
   assert.match(r.notes[0], /3 peers: 2 new leaves/);
   C.validate({...base, ...r});
+});
+test("the Junos importer reads the L2-RTT layout of recent releases", () => {
+  const text = `Logical System Name       Id  SVTEP-IP         IFL   L3-Idx    SVTEP-Mode    ELP-SVTEP-IP
+<default>                 0   10.0.0.1         lo0.0    0
+ RVTEP-IP  L2-RTT  IFL-Idx  Interface  NH-Id  RVTEP-Mode  ELP-IP  Flags
+ 10.0.0.2   default-switch   1743   vtep.32769   1734   RNVE
+ 10.0.0.7   default-switch   1744   vtep.32770   1735   RNVE
+`;
+  const r = Topo.parseRemoteVteps(text, base);
+  assert.deepEqual(r.leaves.map((l) => l.vtep), ["10.0.0.1", "10.0.0.2", "10.0.0.7"]);
 });
 test("the Junos importer reads the older layout without an Interface column, and adds the local SVTEP", () => {
   const old = `Logical System Name       Id  SVTEP-IP         IFL   L3-Idx

@@ -56,7 +56,7 @@ const EvpnTopology = (() => {
   }
 
   // text: Junos "show ethernet-switching vxlan-tunnel-end-point remote" output. Rows under the RVTEP-IP header are
-  // "<remote VTEP> <IFL-Idx> [vtep.<n>] <NH-Id> …"; the VNID / MC-Group-IP lines under each start with a number, not an
+  // "<remote VTEP> [<L2-RTT>, recent releases] <IFL-Idx> [vtep.<n>] <NH-Id> …"; the VNID / MC-Group-IP lines under each start with a number, not an
   // address. The local source VTEP (SVTEP-IP on lo0.0) is the leaf the command ran on, so it is added too. No router
   // MACs: new leaves get the next one in the lab's pattern.
   function parseRemoteVteps(text,cfg) {
@@ -68,7 +68,7 @@ const EvpnTopology = (() => {
     for (const line of text.split(/\r?\n/)) {
       const src=/^\s*\S+\s+\d+\s+(\d{1,3}(?:\.\d{1,3}){3})\s+lo0\.\d+\b/.exec(line);
       if (src&&net.ipNumber(src[1])!==null) { local=src[1]; continue; }
-      const m=/^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+\d+\s+(?:vtep\.\d+\s+)?\d+\b/.exec(line);
+      const m=/^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+(?:[A-Za-z][\w.-]*\s+)?\d+\s+(?:vtep\.\d+\s+)?\d+\b/.exec(line);
       if (m&&net.ipNumber(m[1])!==null) peers.set(m[1],{ip:m[1],state:"up"});
     }
     if (!peers.size) throw new Error("No RVTEP-IP rows found. Paste lines like \" 10.0.0.2   586   vtep.32769   1752   RNVE\" from show ethernet-switching vxlan-tunnel-end-point remote.");

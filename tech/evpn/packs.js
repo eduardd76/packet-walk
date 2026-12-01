@@ -200,7 +200,7 @@ const EvpnPacks = (() => {
   };
   // ---- Juniper Junos: the same use cases, Junos words and verify commands. Junos EVPN-VXLAN fabrics dual-home hosts
   // with ESI-LAG, not with two leaves sharing one VTEP, so the vPC/MLAG use case is unavailable (Call 1). ----
-  const JUNOS_REASON="Junos uses EVPN multihoming (ESI-LAG) instead of MC-LAG in EVPN-VXLAN fabrics: see the ESI card.";
+  const JUNOS_REASON="Junos EVPN-VXLAN fabrics do not share one VTEP between two leaves (vPC/MLAG style); they dual-home hosts with EVPN multihoming (ESI-LAG), which Juniper recommends over MC-LAG. See the ESI card.";
   const junosSchemaLabels={endpoints:{port:"Interface (Eth1/5 or Po20; shown as xe-0/0/5, ae20)",vpc:"Dual-attached to the lab’s shared-VTEP pair (not used on Junos)"},
     vnis:{gateway:"Anycast IRB address / prefix (irb.<VLAN>)"},
     leaves:{vtep:"VTEP address (lo0.0)"},
