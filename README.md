@@ -321,6 +321,29 @@ Pick **MPLS ▾ → RSVP-TE + FRR** (or open `?tech=mpls&flavor=rsvp`). Same lab
 
 Not modelled: CSPF constraints (bandwidth, affinity, SRLG), admission and preemption, LDP over RSVP, one-to-one backup (detours), auto-mesh and path protection; the flavor's **Model scope** panel lists the rest.
 
+## Campus
+
+Pick **Campus** in the header (or open `?tech=campus`): one enterprise network on Cisco IOS XE (Catalyst), walked as one of two flavors from the tab's menu, **Switching (VLAN · STP · HSRP)** (the default) and **Routing (OSPF · BGP)**. Each flavor brings its own part of the lab and draws the part it walks.
+
+### Switching
+
+Pick **Campus ▾ → Switching (VLAN · STP · HSRP)** (or open `?tech=campus&flavor=switching`). The sample is one access/distribution block: Dist-1 and Dist-2 (L3, SVIs), Acc-1 and Acc-2 (L2), each access switch uplinked to both distribution switches over 10G 802.1Q trunks (Te1/1/1 to Dist-1, Te1/1/2 to Dist-2, STP cost 2, native VLAN 999) and a Dist-1–Dist-2 trunk (Te1/0/24). VLAN 10 USERS (10.1.10.0/24), VLAN 20 VOICE-PRINT (10.1.20.0/24) and VLAN 30 LAB (10.1.30.0/24); Acc-2's uplinks allow only 10,20. Rapid PVST+: VLAN 10 root Dist-1 (24576, Dist-2 28672), VLAN 20 root Dist-2 (24576, Dist-1 28672), VLAN 30 left at 32768 (lowest MAC, Dist-1, wins). HSRP v2, one group per VLAN (VIP .1, VMAC 0000.0c9f.f00a/…f014/…f01e): Dist-1 is active everywhere (priority 110, preempt), Dist-2 standby (100); group 20 uses timers 1 3. Hosts: PC-1 (Acc-1 Gi1/0/5, VLAN 10), PC-2 (Acc-2 Gi1/0/6, VLAN 10), Printer-1 (Acc-2 Gi1/0/10, VLAN 20), PC-3 (Acc-2 Gi1/0/12, VLAN 30). **Unavailable switch or trunk** fails a distribution switch or a trunk; **Legacy 802.1D timers** shows the old convergence times.
+
+| Source → destination | Input | Expected result in the sample |
+| --- | --- | --- |
+| PC-1 → PC-2 | TCP/443 | VLAN 10 along its tree: Acc-1 root port Te1/1/1 (Te1/1/2 Altn BLK), tagged VLAN 10 on the trunk, Dist-1 (root, 24586) → Te1/0/2 → Acc-2 (its Te1/1/2 also Altn BLK); untagged out Gi1/0/6; delivered |
+| PC-2 → PC-1 | TCP/443 | The same tree the other way: Acc-2 → Dist-1 → Acc-1; delivered |
+| PC-3 → PC-1 | TCP/443 | VLAN 30 is not allowed on Acc-2's trunks (allowed 10,20): Acc-2 is the root of its own VLAN 30 tree, PC-3's ARP request for 10.1.30.1 is flooded nowhere; unreachable at Acc-2 (`show interfaces trunk`) |
+| PC-1 → PC-2 | TCP/443, trunk Acc-1–Dist-1 down | Acc-1's alternate Te1/1/2 becomes the root port (cost 4) and forwards at once, < 1 s; path Acc-1 → Dist-2 → Dist-1 → Acc-2; delivered |
+| PC-1 → PC-2 | TCP/443, trunk Acc-1–Dist-1 down, legacy 802.1D | The same path after ≈ 30 s (listening 15 s + learning 15 s) |
+| PC-1 → PC-2 | TCP/443, Dist-1 down | VLAN 10's root moves to Dist-2 (28682); both access switches' alternates become root ports; path Acc-1 → Dist-2 → Acc-2; delivered (802.1D: ≈ 30 s) |
+| PC-1 → Printer-1 | TCP/443 | To VMAC 0000.0c9f.f00a; Dist-1 is HSRP active for group 10 (110 vs 100) and routes: 10.1.20.0/24 connected on Vlan20, ARP 10.1.20.50, source MAC = Dist-1's SVI MAC, TTL 64 → 63, VLAN 20; Dist-1 is not VLAN 20's root, so the frame goes Dist-1 → Dist-2 → Acc-2; delivered |
+| Printer-1 → PC-1 | TCP/443 | STP root ≠ HSRP active: Acc-2's VLAN 20 root port leads to Dist-2, which is only standby for group 20 and bridges the frame across the interlink to Dist-1; Dist-1 routes into VLAN 10 (its root) → Acc-1; delivered |
+| PC-1 → Printer-1 | TCP/443, Dist-1 down | Dist-2 becomes HSRP active for group 10 after the hold time (≈ 10 s, hello 3 s) and routes straight down VLAN 20 to Acc-2; delivered |
+| Printer-1 → PC-1 | TCP/443, Dist-1 down | Dist-2 active for group 20 after ≈ 3 s (timers 1 3), routes into VLAN 10 (now its root) → Acc-1; delivered |
+
+Every step shows an IOS XE command (`show vlan brief`, `show spanning-tree vlan 10`, `show spanning-tree root`, `show spanning-tree interface … detail`, `show interfaces trunk`, `show mac address-table address …`, `show standby brief`, `show standby vlan 10`, `show ip route connected`, `show ip arp …`) and the packet x-ray adds and removes the 802.1Q tag on trunks and rewrites the MACs and TTL at the routed hop. MAC tables and ARP caches are assumed learned. Not modelled: MST, VTP, EtherChannel, GLBP/VRRP, UDLD, loop guard, BPDU guard (see the flavor's **Model scope** panel).
+
 ## Files and scope
 
 | Path | Responsibility |
@@ -338,6 +361,7 @@ Not modelled: CSPF constraints (bandwidth, affinity, SRLG), admission and preemp
 | `tech/sdwan/` | The Cisco SD-WAN pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
 | `tech/sda/` | The Cisco SD-Access pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
 | `tech/mpls/` | The MPLS pack: `config.js`, `model.js`, `packs.js`, `pack.js`, the flavor registry `flavors.js`, the flavors (`te.js` SR-TE + TI-LFA, `rsvp.js` RSVP-TE + FRR, `l2vpn.js` L2VPN), and their tests |
+| `tech/campus/` | The Campus pack: the flavor registry `flavors.js`, `config.js` (the merged sample), `model.js`, `packs.js`, `pack.js`, the flavors (`switching.js` VLAN · STP · HSRP), and their tests |
 | `tech/e2e/` | The end-to-end walk: the combined config, the stitching of the ACI and SD-WAN traces, use cases, and tests |
 
 The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing, bridging, and the contract behaviour described above. The editor reads the simulator's JSON format. The app has no APIC connector and makes no changes to lab switches. Compare a modelled flow with your own APIC and leaf evidence when testing real traffic.
@@ -348,7 +372,7 @@ The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing
 node --test
 ```
 
-Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` and `esi.test.js` encode the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/sda/trace.test.js` and `packs.test.js` the SD-Access table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table, and `tech/mpls/te.test.js`, `rsvp.test.js` and `l2vpn.test.js` its SR-TE, RSVP-TE and L2VPN tables, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
+Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/evpn/trace.test.js` and `esi.test.js` encode the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/sda/trace.test.js` and `packs.test.js` the SD-Access table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table, and `tech/mpls/te.test.js`, `rsvp.test.js` and `l2vpn.test.js` its SR-TE, RSVP-TE and L2VPN tables, `tech/campus/switching.test.js` the Campus Switching table, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
 
 ## License
 
