@@ -750,6 +750,8 @@ const CampusRouting = (() => {
     mapperIntro:"Give the hosts, router IDs, link costs and BGP attributes the values of your lab; IDs stay as they are, so every trace keeps working.",
     editorIntro:"The routing part of the lab: routers, rlinks (OSPF area and cost), networks, rhosts, rtargets, statics, extRouters/extLinks (ISPs and partners), bgpAs, bgpPeers and bgpRoutes.",
     aoscx};
+  // Read-only, for other campus flavors (Multicast's RPF uses the unicast RIB): compute(cfg,index.routing,{down}) and lpm(best,ip).
+  flavor.lib={compute,lpm:(best,ip)=>[...best.values()].filter((r)=>inPrefix(parsePrefix(r.prefix),ipNumber(ip))).sort((a,b)=>parsePrefix(b.prefix).length-parsePrefix(a.prefix).length)[0]??null};
   Flavors.add(flavor);
   return flavor;
 })();

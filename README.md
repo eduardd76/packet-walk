@@ -390,7 +390,7 @@ Not modelled: CSPF constraints (bandwidth, affinity, SRLG), admission and preemp
 
 ## Campus
 
-Pick **Campus** in the header (or open `?tech=campus`): one enterprise network on Cisco IOS XE (Catalyst), or on HPE Aruba AOS-CX when **HPE Aruba** is the vendor, walked as one of three flavors from the tab's menu, **Switching (VLAN · STP · HSRP)** (the default), **Routing (OSPF · BGP)** and **Wireless (9800 · CAPWAP)** (Cisco only). Each flavor brings its own part of the lab and draws the part it walks.
+Pick **Campus** in the header (or open `?tech=campus`): one enterprise network on Cisco IOS XE (Catalyst), or on HPE Aruba AOS-CX when **HPE Aruba** is the vendor, walked as one of the flavors in the tab's menu (**Switching (VLAN · STP · HSRP)** is the default; each flavor has its section below). Each flavor brings its own part of the lab and draws the part it walks.
 
 ### Switching
 
@@ -457,6 +457,32 @@ Pick **Campus ▾ → Wireless (9800 · CAPWAP)** (or open `?tech=campus&flavor=
 | Laptop-3 → Printer-1 | TCP/443 | L2 Authentication: no PTK, only EAPOL passes AP-1; the data frame is dropped on the AP and no CAPWAP packet is ever sent |
 
 Every step shows a Catalyst 9800 or AP command (`show wireless client mac-address … detail`, `show wireless tag policy detailed`, `show wireless tag site detailed`, `show wireless profile policy detailed`, `show wireless profile flex detailed`, `show ip access-lists`, `show ap summary`, `show ap name … config general`, `show wireless mobility summary`, `show wireless client summary`, AP `show capwap client rcb`) or a switch command (`show ip cef`, `show interfaces … trunk`); output marked ≈ is quoted from memory. The x-ray shows the 802.11 header (ToDS/FromDS and the three addresses with their roles), CCMP (over the air only), LLC/SNAP, the CAPWAP tunnel (outer IP, UDP 5247, CAPWAP T=1) and the mobility tunnel (UDP 16667, T=0) appearing and disappearing, and Ethernet/802.1Q after the conversion. In the diagram the client's radio link is dotted cyan, the CAPWAP and mobility tunnels are violet dash-dot lines above the floor; the packet still follows the physical path. Not modelled: SD-Access fabric wireless (later), mesh and workgroup bridges, FlexConnect central switching per WLAN and Flex ACLs, CAPWAP join and DTLS, 802.1X/RADIUS, DHCP, multicast, QoS, 802.11r/k/v, RF, HA. Under **HPE Aruba** the flavor is listed but its traces are unavailable: Aruba wireless is a different architecture and is not modelled.
+
+
+### Multicast
+
+Pick **Campus ▾ → Multicast (PIM · IGMP)** (or open `?tech=campus&flavor=multicast`). The Routing flavor's routers run PIM sparse mode with a static RP on Core-2 (Loopback0 10.255.0.4, `ip pim rp-address 10.255.0.4 MCAST-ASM` for 239.1.0.0/16) and `ip pim ssm default` (232/8); RPF uses the Routing flavor's unicast table. Sources sit on DC-1 Vlan100: Video-1 10.2.10.20 (TTL 32) → 239.1.1.1, Ticker 10.2.10.21 (TTL 1) → 239.1.1.2, Trainer 10.2.10.22 (TTL 8) → 239.1.1.3, Feed-1 10.2.10.23 → 232.1.1.1 (SSM) and Lab-Cam 10.2.10.24 → 239.2.2.2 (outside the RP's range). Receivers hang off the Switching flavor's access switches: PC-A 10.1.10.10 (Acc-1 Gi1/0/7, VLAN 10, IGMPv2), PC-C 10.1.10.13 (Acc-1 Gi1/0/8, IGMPv2) and PC-B 10.1.20.10 (Acc-2 Gi1/0/9, VLAN 20, IGMPv3); PIM runs on both distribution SVIs of VLANs 10 and 20 (their own addresses, not the HSRP virtual IP): `ip pim dr-priority 200` makes Dist-1 the DR on Vlan10 and Dist-2 on Vlan20, and Dist-1 (the lowest address) is the IGMP querier on both, so querier ≠ DR on Vlan20; only the DR joins and forwards onto its VLAN. Dist-2 has `ip multicast ttl-threshold 16` on Vlan20 (only a TTL above 16 is forwarded). One run carries every copy: the main receiver's branch ends at the destination, the other copies branch off the router (or switch) that made them.
+
+| Source → group | Input | Expected result in the sample |
+| --- | --- | --- |
+| Video-1 → 239.1.1.1 | Multicast data | Steady state after the SPT switchover: DC-1 (S,G) flags FT, OIL Te1/1/1 only; Core-1 RPF Te1/0/4, OIL ×2 (Te1/0/1, Te1/0/2); Dist-1 and Dist-2 RPF(S) = Core-1 (O IA 10.2.10.0/24 [110/21]); Acc-1 snooping → Gi1/0/7 and Gi1/0/8; PC-A, PC-C and PC-B get TTL 29 (32 → 31 → 30 → 29), destination MAC 0100.5e01.0101 |
+| Video-1 → 239.1.1.1 | First packet | DC-1 registers to the RP (outer 10.0.0.30 → 10.255.0.4, the inner packet untouched); Core-2 decapsulates and forwards down (*,G), OIL ×2 (RPF(RP) on the dists = Te1/1/2, Core-2); Core-2 joins (S,G) toward DC-1 (DC-1 OIL Te1/1/2), the native packet reaches it on Te1/0/4, Register-Stop; then each last-hop router joins (S,G) via Core-1 (DC-1 OIL Te1/1/1 and Te1/1/2), prunes (S,G,rpt) toward Core-2 (its (S,G) ends PT, OIL Null), and Core-2 prunes (S,G) toward DC-1: DC-1's OIL keeps Te1/1/1 |
+| Video-1 → 239.1.1.1 | spt-threshold infinity | The data stays on the shared tree: DC-1 → Core-2 (the RP joined the source) → both dists, (*,G) flags SC (no J), RPF on the RP (Te1/1/2) |
+| Ticker → 239.1.1.2 | Multicast data | TTL 1 from the source: dropped on DC-1, nothing leaves (`show ip mfib`) |
+| Trainer → 239.1.1.3 | Multicast data | TTL 8: PC-A gets it with TTL 5; Dist-2 does not forward out Vlan20 (TTL 5 not above the threshold 16, `show ip multicast interface Vlan20`); delivered to PC-A only |
+| Video-1 → 239.1.1.1 | IGMP snooping off | Acc-1 floods the frame to every port of VLAN 10 (Gi1/0/5 PC-1, Gi1/0/7, Gi1/0/8, and the trunk to Dist-2 if spanning tree forwards it) |
+| PC-B → 239.1.1.1 | IGMP join | IGMPv3 report to 224.0.0.22; Acc-2 snooping learns Gi1/0/9 and passes it to its mrouter port Te1/1/2; Dist-1 (querier) and Dist-2 (DR, priority 200) both hear it; only Dist-2 creates (*,G) RP 10.255.0.4 and sends a PIM join out of its RPF interface Te1/1/2 to 224.0.0.13, upstream neighbour 10.0.0.14; Core-2 is the RP: the join stops there |
+| PC-B → 232.1.1.1 | IGMP join | SSM: IGMPv3 INCLUDE {10.2.10.23}; Dist-2 joins (10.2.10.23, 232.1.1.1) to 10.0.0.10 (Core-1), Core-1 to 10.0.0.26 (DC-1); no RP |
+| Feed-1 → 232.1.1.1 | Multicast data | DC-1 → Core-1 (OIL ×1) → Dist-2 → PC-B; no Register; PC-A gets nothing (its IGMPv2 report created no state) |
+| PC-A → 232.1.1.1 | IGMP join | IGMPv2 in the SSM range: ignored on Dist-1 (no `ip igmp ssm-map`), no state, no join |
+| PC-B → 239.1.1.1 | IGMP join, no PIM on Dist-2–Core-2 | Dist-2's RPF interface toward the RP (Te1/1/2) has no PIM neighbour: RPF neighbour none, the join is never sent (`show ip rpf 10.255.0.4`, `show ip pim neighbor Te1/1/2`) |
+| Video-1 → 239.1.1.1 | Multicast data, no PIM on Dist-2–Core-2 | Dist-2 never joined: Core-1's OIL has only Te1/0/1; PC-A and PC-C delivered, PC-B gets nothing |
+| PC-B → 239.1.1.1 | IGMP join, no PIM on Dist-2–Core-2, static mroute | `ip mroute 10.255.0.4 255.255.255.255 10.0.0.10` on Dist-2: RPF toward the RP via Core-1 (Te1/1/1); join to 10.0.0.10, Core-1 joins on to Core-2 (10.0.0.22); delivered |
+| Lab-Cam → 239.2.2.2 | Multicast data | No RP for 239.2.2.2 (outside 239.1.0.0/16): dropped on DC-1, nothing to register to; no dense-mode fallback |
+| PC-A → 239.2.2.2 | IGMP join | Dist-1 holds (*, 239.2.2.2) with RP 0.0.0.0 and sends no join |
+| PC-B → 239.1.1.1 | IGMP join, Dist-2 maps the RP to 10.255.0.3 | Dist-2 joins toward 10.255.0.3 via Core-1 (10.0.0.10); Core-1's RP for the group is 10.255.0.4, so it drops the join: `%PIM-6-INVALID_RP_JOIN` |
+
+Every step shows an IOS XE command (`show ip mroute`, `show ip mfib`, `show ip rpf`, `show ip pim neighbor`, `show ip pim interface`, `show ip pim rp mapping`, `show ip pim tunnel`, `show ip igmp groups`, `show ip igmp snooping groups`, `show ip multicast interface`, `show logging | include INVALID_RP_JOIN`). The x-ray keeps the group MAC as destination, rewrites the source MAC and decrements the TTL at each router (snooping changes nothing), shows the Register's outer IP and PIM header over the untouched inner packet, and the IGMP reports and PIM Join/Prunes as their own packets (TTL 1, 224.0.0.22 / 224.0.0.13). Under **HPE Aruba** the flavor is listed but its traces are unavailable for now. Not modelled: Anycast RP and MSDP, Auto-RP and BSR, dense mode, Bidir-PIM, DR election and assert, IGMP querier election and timers, IPv6, mVPN.
 
 ## Firewall
 
