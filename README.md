@@ -394,6 +394,26 @@ The sample is ASA-1: inside (Gi0/1, 10.1.1.1/24, security-level 100), dmz (Gi0/2
 
 Phase numbers, flags and counters in the commands vary by release and are marked approximate. The pack's **Model scope** panel lists what is not modelled (contexts, transparent mode, failover, VPN crypto, Snort rules, object-groups, NAT64, and more).
 
+### Palo Alto PAN-OS
+
+Pick vendor **Palo Alto** in the header (or open `?tech=firewall&vendor=panos`). The same lab (interfaces, routes, hosts) runs as PA-1, read from the `panos` section of the firewall JSON: ethernet1/2 in zone trust, ethernet1/3 in dmz, ethernet1/1 in untrust. The walk follows the PAN-OS packet flow: ingress (interface → zone), session lookup, forwarding lookup (the route to the original destination gives the pre-NAT zone), NAT policy lookup (on the original packet; for destination NAT the route to the translated address gives the post-NAT zone), security policy (**pre-NAT addresses, post-NAT zone**; then intrazone-default allow, interzone-default deny), session setup, App-ID (the policy again with the application; `application-default` = the application's default ports), NAT applied on egress, egress, deliver. A reply matches the session's s2c flow (fast path, reverse NAT). Commands: `test nat-policy-match`, `test security-policy-match`, `show session all filter`, `show session id`, `show routing route`, `show counter global filter delta yes packet-filter yes` after a `debug dataplane packet-diag set filter`; session IDs and DIPP ports are illustrative (≈).
+
+NAT rules: `vpn-no-nat` (trust → untrust to VPN-NET, no translation), `web1-dnat` (untrust → untrust to WEB1-PUBLIC 203.0.113.10, destination translation WEB1-PRIVATE 172.16.1.10), `trust-dipp` (trust → untrust, dynamic IP and port on ethernet1/1). Security rules: `trust-to-internet` (trust → untrust, TRUST-NET, web-browsing and ssl, application-default) and `inbound-web1` (untrust → dmz, destination WEB1-PUBLIC, ssl, application-default). Options **Security rule on the post-NAT address** and **Security rule to the pre-NAT zone** rewrite `inbound-web1` (`panos.mistakes`).
+
+| Source → destination | Input | Expected result in the sample |
+| --- | --- | --- |
+| PC-1 → Internet host | TCP/443 | Route → ethernet1/1 (untrust); NAT `trust-dipp`; security `trust-to-internet`; App-ID ssl allowed; source → 203.0.113.1 at egress (port ≈); delivered |
+| PC-1 → Internet host | TCP/443, outside unavailable | No route: dropped at the forwarding lookup |
+| Internet host → Web-1 | TCP/443 | Sent to 203.0.113.10; NAT `web1-dnat` matched untrust → untrust; post-NAT zone dmz; security `inbound-web1` (untrust → dmz, destination 203.0.113.10); destination → 172.16.1.10 at egress; delivered |
+| Internet host → Web-1 | TCP/80 | tcp/80 is not a default port of ssl: interzone-default deny |
+| Internet host → Web-1 | TCP/443, rule on the post-NAT address | `inbound-web1` names 172.16.1.10; the policy matches 203.0.113.10: interzone-default deny, explained |
+| Internet host → Web-1 | TCP/443, rule to the pre-NAT zone | `inbound-web1` names untrust → untrust; the post-NAT zone is dmz: interzone-default deny, explained |
+| PC-1 → VPN partner | TCP/443 | NAT `vpn-no-nat` (rule 1) wins over `trust-dipp`; source stays 10.1.1.10; delivered |
+| PC-1 → Internet host | TCP/443, application ssh | First lookup `trust-to-internet` (the port could be ssl); App-ID names ssh: interzone-default deny at App-ID |
+| Web-1 → Internet host | TCP 443 → 51000, reply | Session hit (s2c), fast path, no policy; source reversed to 203.0.113.10; delivered |
+| Internet host → PC-1 | TCP 443 → 51000, reply | Sent to 203.0.113.1:51000; session hit; destination reversed to 10.1.1.10; delivered |
+| Internet host → PC-1 | TCP 443 → 51000, asymmetric | No session and not a SYN: dropped (`flow_tcp_non_syn_drop`) before any policy |
+
 ## Files and scope
 
 | Path | Responsibility |
@@ -412,7 +432,7 @@ Phase numbers, flags and counters in the commands vary by release and are marked
 | `tech/sda/` | The Cisco SD-Access pack: `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
 | `tech/mpls/` | The MPLS pack: `config.js`, `model.js`, `packs.js`, `pack.js`, the flavor registry `flavors.js`, the flavors (`te.js` SR-TE + TI-LFA, `rsvp.js` RSVP-TE + FRR, `l2vpn.js` L2VPN), and their tests |
 | `tech/campus/` | The Campus pack: the flavor registry `flavors.js`, `config.js` (the merged sample), `model.js`, `packs.js`, `pack.js`, the flavors (`switching.js` VLAN · STP · HSRP), and their tests |
-| `tech/firewall/` | The Firewall pack (Cisco ASA / FTD order of operations): `config.js`, `model.js`, `packs.js`, `pack.js`, and their tests |
+| `tech/firewall/` | The Firewall pack (Cisco ASA / FTD order of operations, and Palo Alto PAN-OS in `panos.js`): `config.js`, `model.js`, `panos.js`, `packs.js`, `pack.js`, and their tests (`dialect.test.js` pins the ASA output to `asa-baseline.json`) |
 | `tech/e2e/` | The end-to-end walk: the combined config, the stitching of the ACI and SD-WAN traces, use cases, and tests |
 
 The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing, bridging, and the contract behaviour described above. The editor reads the simulator's JSON format. The app has no APIC connector and makes no changes to lab switches. Compare a modelled flow with your own APIC and leaf evidence when testing real traffic.
@@ -423,7 +443,7 @@ The ACI pack models a leaf-spine pod with known IPv4 endpoints: same-VRF routing
 node --test
 ```
 
-Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/campus/switching.test.js` the Campus Switching table, `tech/evpn/trace.test.js` and `esi.test.js` encode the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/sda/trace.test.js` and `packs.test.js` the SD-Access table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table, and `tech/mpls/te.test.js`, `rsvp.test.js` and `l2vpn.test.js` its SR-TE, RSVP-TE and L2VPN tables, `tech/firewall/trace.test.js` and `config.test.js` the Firewall table, `tech/mpls/dialect.test.js` pins the IOS XR output to a baseline and checks the EOS dialect, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
+Node's built-in test runner, no install. `tech/aci/trace.test.js` encodes the "Try a few traces" table above, `tech/aci/packs.test.js` checks every use case, its mapping form, and that every step has a switch command, and `tech/campus/switching.test.js` the Campus Switching table, `tech/evpn/trace.test.js` and `esi.test.js` encode the EVPN table, `tech/sdwan/trace.test.js` and `packs.test.js` encode the SD-WAN table, `tech/sda/trace.test.js` and `packs.test.js` the SD-Access table, `tech/mpls/trace.test.js` and `packs.test.js` encode the MPLS table, and `tech/mpls/te.test.js`, `rsvp.test.js` and `l2vpn.test.js` its SR-TE, RSVP-TE and L2VPN tables, `tech/firewall/trace.test.js` and `config.test.js` the Firewall table, `tech/firewall/panos.test.js` its PAN-OS table, `tech/mpls/dialect.test.js` pins the IOS XR output to a baseline and checks the EOS dialect, and `core/contract.test.js` checks that every pack's traces can be drawn. CI runs the same command on every push.
 
 ## License
 

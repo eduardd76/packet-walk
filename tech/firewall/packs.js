@@ -97,7 +97,10 @@ const FirewallPacks = (() => {
       ...cfg.objects.map(({id})=>({type:"objects",id})),...cfg.routes.map(({id})=>({type:"routes",id}))];
   }
 
-  return Core.useCaseKit({schema,typeLabels,packs,available,unavailableReason,resolveFlow,entitiesFor});
+  const kit=Core.useCaseKit({schema,typeLabels,packs,available,unavailableReason,resolveFlow,entitiesFor});
+  // One kit per vendor dialect: PAN-OS has its own use cases (tech/firewall/panos.js).
+  const panos=()=>(typeof PanosLab!=="undefined"?PanosLab:require("./panos.js")).useCases;
+  return {...kit,forDialect:(d)=>d==="panos"?panos():kit};
 })();
 
 if (typeof module!=="undefined") module.exports=FirewallPacks;

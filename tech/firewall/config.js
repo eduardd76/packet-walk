@@ -44,7 +44,29 @@ const FirewallConfig = (() => {
     accessGroups:[{acl:"outside_in",interface:"outside"}],
     // What the "Apply the mistaken ACL" option binds instead: access-group outside_in_mapped in interface outside.
     mistakenAcl:{acl:"outside_in_mapped",interface:"outside"},
-    sameSecurityPermit:false
+    sameSecurityPermit:false,
+    // The same network on a Palo Alto PAN-OS firewall (the PAN-OS dialect; Cisco ASA mode ignores it). interfaces maps each
+    // interface ID above to its PAN-OS name; zones group interfaces; rules name zones and address objects (or any).
+    panos:{
+      name:"PA-1", platform:"PAN-OS",
+      interfaces:{inside:"ethernet1/2",dmz:"ethernet1/3",outside:"ethernet1/1"},
+      zones:[{id:"trust",interfaces:["inside"]},{id:"dmz",interfaces:["dmz"]},{id:"untrust",interfaces:["outside"]}],
+      addresses:[
+        {id:"WEB1-PRIVATE",value:"172.16.1.10"},{id:"WEB1-PUBLIC",value:"203.0.113.10"},
+        {id:"TRUST-NET",value:"10.1.1.0/24"},{id:"VPN-NET",value:"192.168.50.0/24"}],
+      // NAT policy, first match wins, on the original packet: from = ingress zone, to = the zone the route to the original
+      // destination leaves by (for destination NAT that is still untrust, the pre-NAT zone).
+      nat:[
+        {id:"vpn-no-nat",from:["trust"],to:"untrust",source:["TRUST-NET"],destination:["VPN-NET"]},
+        {id:"web1-dnat",from:["untrust"],to:"untrust",source:["any"],destination:["WEB1-PUBLIC"],destinationTranslation:"WEB1-PRIVATE"},
+        {id:"trust-dipp",from:["trust"],to:"untrust",source:["TRUST-NET"],destination:["any"],sourceTranslation:{type:"dynamic-ip-and-port",interface:"outside"}}],
+      // Security policy, first match wins: pre-NAT addresses, post-NAT zones. Then intrazone-default (allow), interzone-default (deny).
+      security:[
+        {id:"trust-to-internet",from:["trust"],to:["untrust"],source:["TRUST-NET"],destination:["any"],application:["web-browsing","ssl"],service:"application-default",action:"allow"},
+        {id:"inbound-web1",from:["untrust"],to:["dmz"],source:["any"],destination:["WEB1-PUBLIC"],application:["ssl"],service:"application-default",action:"allow"}],
+      // What the "rule on the post-NAT address" and "destination zone untrust" options change in a rule.
+      mistakes:{postNatIp:{rule:"inbound-web1",destination:["WEB1-PRIVATE"]},preNatZone:{rule:"inbound-web1",to:["untrust"]}}
+    }
   };
 
   function validate(cfg) {

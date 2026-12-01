@@ -14,3 +14,35 @@ test("Cisco ASA runs and texts are unchanged by the dialect work", () => {
   assert.deepEqual(Object.keys(now.runs), Object.keys(base.runs), "the same presets");
   for (const id of Object.keys(base.runs)) assert.deepEqual(now.runs[id], base.runs[id], id);
 });
+
+// Words that only the ASA uses. Interface IDs (inside, outside) are lab IDs; ASA syntax around them is not allowed.
+const FORBIDDEN = [/packet-tracer/, /access-group/, /access-list/, /security-level/, /xlate/i, /show conn/, /show nat/, /\bASA\b/, /\bFTD\b/, /\bLina\b/, /nat \(inside/, /nameif/, /show asp/];
+const PacketWalk = require("../../core/registry.js");
+require("./pack.js");
+test("PAN-OS text has no ASA word (runs, facts, commands, use cases, notes)", () => {
+  const tech = PacketWalk.tech("firewall", "panos"), cfg = tech.sample, index = tech.validate(cfg), ui = tech.ui;
+  assert.equal(tech.dialect, "panos");
+  assert.deepEqual(PacketWalk.vendorsOf("firewall"), ["Cisco", "Palo Alto"]);
+  const texts = [tech.title, ui.tagline, ui.mapperIntro, ui.editorIntro, ...ui.notes, ...ui.links.flat(), ...ui.options.flatMap((o) => [o.label, o.title]),
+    JSON.stringify(ui.summary(cfg, index)), JSON.stringify(ui.endpoints(cfg, index)), JSON.stringify(ui.failable.choices(cfg))];
+  for (const u of tech.useCases.packs) {
+    texts.push(u.title, u.summary, u.group, ...u.verify, ...u.presets.map((p) => p.label));
+    for (const p of u.presets) {
+      const run = tech.trace(cfg, index, tech.useCases.resolveFlow(p, cfg));
+      texts.push(JSON.stringify(run.steps), JSON.stringify(run.nodes), JSON.stringify(run.legs ?? []), run.host, run.stopText ?? "", JSON.stringify(ui.flowFacts(run)));
+    }
+  }
+  for (const text of texts) {
+    const hit = FORBIDDEN.filter((re) => re.test(text));
+    assert.deepEqual(hit.map(String), [], "ASA word in PAN-OS text: " + String(text).slice(0, 200));
+  }
+});
+
+test("every PAN-OS preset runs and every step has a PAN-OS command on PA-1", () => {
+  const tech = PacketWalk.tech("firewall", "panos"), cfg = tech.sample, index = tech.validate(cfg);
+  for (const u of tech.useCases.packs) for (const p of u.presets) {
+    assert.ok(tech.useCases.available(p, cfg), u.id + "/" + p.id + " is available on the sample");
+    const run = tech.trace(cfg, index, tech.useCases.resolveFlow(p, cfg));
+    for (const s of run.steps) assert.ok(s.check && s.check.on === "PA-1" && s.check.cmd && s.check.why, u.id + "/" + p.id + " " + s.id + " has a command");
+  }
+});

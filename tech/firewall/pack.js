@@ -1,14 +1,18 @@
 "use strict";
-// Firewall technology pack (Cisco ASA / FTD order of operations): registers the model with the Packet Walk core.
+// Firewall technology pack (Cisco ASA / FTD order of operations, and Palo Alto PAN-OS packet flow): registers the model with the Packet Walk core.
 (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const Config = typeof FirewallConfig!=="undefined" ? FirewallConfig : require("./config.js");
   const Lab = typeof FirewallLab!=="undefined" ? FirewallLab : require("./model.js");
   const Packs = typeof FirewallPacks!=="undefined" ? FirewallPacks : require("./packs.js");
+  const Panos = typeof PanosLab!=="undefined" ? PanosLab : require("./panos.js");
 
-  Core.registerTech({
+  // Vendor dialects: one lab (interfaces, routes, hosts); Cisco ASA reads its NAT rules and ACLs, PAN-OS its panos section.
+  const dialects=[["asa","Cisco ASA / FTD","Cisco"],["panos","Palo Alto PAN-OS","Palo Alto"]];
+  const asa={
     id:"firewall",
-    vendor:"Cisco",
+    dialect:"asa",
+    dialects,
     name:"Firewall",
     title:"Cisco ASA / FTD order of operations",
     sample:Config.demo,
@@ -48,5 +52,8 @@
         ["Cisco Secure Firewall ASA command references (packet-tracer, show nat, show conn)","https://www.cisco.com/c/en/us/support/security/adaptive-security-appliance-asa-software/products-command-reference-list.html"],
         ["RFC 3022: Traditional NAT (NAPT/PAT)","https://www.rfc-editor.org/rfc/rfc3022"]],
     },
-  });
+  };
+  const panos={...asa,dialect:"panos",title:"Palo Alto PAN-OS packet flow",validate:Panos.validate,trace:Panos.trace,useCases:Packs.forDialect("panos"),ui:Panos.ui};
+  const variants={asa,panos};
+  Core.registerTech({...asa,forDialect:(d)=>variants[d]??asa});
 })();
