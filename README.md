@@ -350,6 +350,28 @@ Pick **Campus ▾ → Switching (VLAN · STP · HSRP)** (or open `?tech=campus&f
 
 Every step shows an IOS XE command (`show vlan brief`, `show spanning-tree vlan 10`, `show spanning-tree root`, `show spanning-tree interface … detail`, `show interfaces trunk`, `show mac address-table address …`, `show standby brief`, `show standby vlan 10`, `show ip route connected`, `show ip arp …`) and the packet x-ray adds and removes the 802.1Q tag on trunks and rewrites the MACs and TTL at the routed hop. MAC tables and ARP caches are assumed learned. Not modelled: MST, VTP, EtherChannel, GLBP/VRRP, UDLD, loop guard, BPDU guard (see the flavor's **Model scope** panel).
 
+### Routing
+
+Pick **Campus ▾ → Routing (OSPF · BGP)** (or open `?tech=campus&flavor=routing`). Dist-1 (PC-A, Vlan10 10.1.10.0/24) and Dist-2 (PC-B, Vlan20 10.1.20.0/24) are in OSPF area 1; Core-1 and Core-2 are ABRs (areas 0 and 1); DC-1 (App server 10.2.10.10, DB server 10.2.20.10), Edge-1 and Edge-2 are in area 0. Costs: every distribution–core link 10, the direct Dist-1–Dist-2 link 30, Core-1–Core-2 10, Core-1–DC-1 10, Core-2–DC-1 15, Core-1–Edge-1 10, Core-2–Edge-2 20, Edge-1–Edge-2 20. Dist-1 has a static 10.2.0.0/16 via Core-2, Dist-2 a static 10.2.20.0/24 via Core-2. Both edges have a static route to the partner's 172.20.0.0/16 and redistribute it: Edge-1 as E2 metric 20, Edge-2 as E1 metric 5. Edge-1 originates the default route (`default-information originate always`, E2 metric 1). BGP AS 65000: Edge-1 peers with ISP-A (AS 64501), Edge-2 with ISP-B (AS 64502) and ISP-A, and the edges run iBGP between their loopbacks with next-hop-self. ISP-B's 203.0.113.0/24 gets local preference 200 on Edge-2; ISP-A sends 198.51.100.0/24 with MED 50 to Edge-1 and MED 10 to Edge-2. The option **No next-hop-self on iBGP** removes next-hop-self on both edges.
+
+| Source → destination | Input | Expected result in the sample |
+| --- | --- | --- |
+| PC-A → PC-B | TCP/443 | Dist-1: O 10.1.20.0/24 [110/21], ECMP via Core-1 and Core-2 (the direct link costs 31); CEF hashes the flow, the twin follows Core-1; Core-1 O [110/11]; Dist-2 delivers on Vlan20 (TTL 64 → 61) |
+| PC-B → App server | TCP/443 | Dist-2: O IA 10.2.10.0/24 [110/21] via Core-1 (Type-3 metric 11; Core-2's 16 gives 26); Core-1 O [110/11]; DC-1 delivers |
+| PC-A → Partner app | TCP/443 | Dist-1: O E1 172.20.0.0/16 [110/35] via Core-2 (5 + 30 to Edge-2) beats O E2 [110/20] via Edge-1: E1 always beats E2; Core-2 O E1 [110/25]; Edge-2 S [1/0] (its static beats the E2 by AD); handed to Partner |
+| PC-A → DB server | TCP/443 | Dist-1: O IA 10.2.20.0/24 [110/21] via Core-1 beats S 10.2.0.0/16 [1/0]: longest match first; DC-1 delivers |
+| PC-B → DB server | TCP/443 | Dist-2: S 10.2.20.0/24 [1/0] via Core-2; the O IA [110/21] via Core-1 is not installed (AD 110 > 1); Core-2 O [110/16]; DC-1 delivers |
+| PC-A → Web B | TCP/443 | Dist-1 and Core-1 follow O*E2 0.0.0.0/0 [110/1] to Edge-1; Edge-1: B 203.0.113.0/24 [200/0] via 10.255.0.7, local preference 200 beats ISP-A's shorter AS path; recursive via Edge-2 (O 10.255.0.7/32); Edge-2: B [20/0], local preference again; handed to ISP-B |
+| PC-A → CDN edge | TCP/443 | Edge-1: the iBGP path (MED 10) beats its own eBGP path (MED 50): same neighbouring AS 64501, and MED comes before eBGP over iBGP; Edge-2: ISP-B's path loses on AS-path length; handed to ISP-A |
+| PC-A → SaaS | TCP/443 | Edge-1: all attributes tie, eBGP over iBGP: B 198.18.10.0/24 [20/0]; handed to ISP-A |
+| PC-A → Web B | No next-hop-self | Edge-2's path keeps next hop 192.0.2.5, which Edge-1 cannot reach: inaccessible. The only usable path is ISP-A's: the local-preference policy silently fails; handed to ISP-A |
+| PC-A → Status page | No next-hop-self | 198.18.20.0/24 comes only from ISP-B; its iBGP path is inaccessible and Edge-1 has no default: dropped on Edge-1 |
+| PC-A → Status page | TCP/443 | With next-hop-self: Edge-1 B [200/0] via Edge-2; handed to ISP-B |
+| PC-A → App server | Core-1–DC-1 down | Core-1's Type-3 rises to 26, so Dist-1 uses O IA [110/26] via Core-2; DC-1 delivers |
+| PC-A → Web B | Edge-1–Edge-2 down | The iBGP session stays up over the cores; Edge-1 resolves 10.255.0.7 via Core-1, but Core-1 runs no BGP and its default points back to Edge-1: routing loop, unreachable |
+
+Every router shows its RIB entry (code, AD/metric) and what it beat; BGP routers add the best-path step that decided, and recursive next hops get a resolve step. The x-ray rewrites the Ethernet header at every hop (one MAC per router) and decrements the TTL. Not modelled: EIGRP, IS-IS, stub and NSSA areas, summarisation, route maps beyond local preference, MED and weight, BGP multipath and route reflectors, PBR, uRPF, VRFs (see the flavor's **Model scope** panel).
+
 ## Firewall
 
 Pick **Firewall** in the header (or open `?tech=firewall`). The walk follows one Cisco ASA 9.x (routed, single context; FTD runs the same Lina data path) in the order `packet-tracer` reports it: connection lookup, UN-NAT, route lookup, ACCESS-LIST, NAT, inspection, NAT rpf-check, FLOW-CREATION, next hop. Every step shows the `packet-tracer input … detailed` command for the flow, the matching phase output, and the related `show nat detail`, `show xlate`, `show conn`, `show access-list`, `show route` or `show asp drop`.
