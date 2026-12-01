@@ -168,11 +168,28 @@ const MplsL2vpn = (() => {
     const steps=[{id:"stop",label:"No L2 AC",title:"Not an L2VPN host",at:pe.id,
       detail:"The L2VPN walk starts from a host on an attachment circuit (l2hosts). "+name(flow.source)+" or "+name(flow.destination)+" is not one: add l2hosts, xconnects or bridgeDomains to the lab, or pick the L3VPN + SR flavor.",
       facts:[["Source",name(flow.source)],["Destination",name(flow.destination)]],
-      check:{on:pe.name,cmd:"show l2vpn xconnect",why:"Lists every xconnect and its ACs; show l2vpn bridge-domain lists the bridge domains.",approx:true}}];
+      check:flow.dialect==="eos"?{on:pe.name,cmd:"show patch panel",why:"Lists every patch: its interface connector and its LDP pseudowire.",approx:true}:
+        {on:pe.name,cmd:"show l2vpn xconnect",why:"Lists every xconnect and its ACs; show l2vpn bridge-domain lists the bridge domains.",approx:true}}];
     const packet=Xray.walk(steps,[{id:"data",name:"Frame",group:"Customer frame",fields:[["note","not an L2VPN host"]]}],()=>null);
     return {nodes,links,steps,outcome:"unsupported",local:true,protocol:flow.protocol,dstPort:flow.dstPort,srcPort:flow.srcPort,
       source:{name:name(flow.source)},destination:{name:name(flow.destination)},host:name(flow.destination),service:"—",pwText:"—",transport:"—",packet,
       stopText:"Not an L2VPN host"};
+  }
+
+  // Arista EOS builds multipoint L2 services with EVPN, not LDP-signalled VPLS: a bridge-domain host gets one stop step.
+  const VPLS_REASON="The twin does not walk LDP-signalled VPLS on EOS: Arista builds multipoint L2 services over MPLS with EVPN (MAC-VRF).";
+  function notOnEos(cfg,index,flow,at) {
+    const name=(id)=>index.l2hosts.get(id).name, pe=at.pe;
+    const {nodes,links}=sceneFor(cfg,pe.id,pe.id,[],undefined,null,null,name(flow.source),name(flow.destination));
+    const steps=[{id:"stop",label:"No VPLS",title:"No LDP-signalled VPLS on EOS",at:pe.id,
+      detail:VPLS_REASON+" "+at.svc.name+" is an LDP-signalled VPLS bridge domain (a VFI with a full mesh of pseudowires), which the twin walks with Cisco as the vendor; on Arista the same multipoint service is a MAC-VRF (VLAN-based EVPN instance) with BGP EVPN routes over the MPLS core. "+
+        "The patch panel (LDP pseudowires) covers point-to-point services only: pick a VPWS host here.",
+      facts:[["Service",at.svc.name+" · VPLS"],["On EOS","EVPN (MAC-VRF), not LDP VPLS"]],
+      check:{on:pe.name,cmd:"show patch panel",why:"Lists the patches (point-to-point: an interface and an LDP pseudowire); there is no VPLS bridge domain to show.",approx:true}}];
+    const packet=Xray.walk(steps,[{id:"data",name:"Frame",group:"Customer frame",fields:[["note","bridge-domain host (VPLS)"]]}],()=>null);
+    return {nodes,links,steps,outcome:"unsupported",local:true,protocol:flow.protocol,dstPort:flow.dstPort,srcPort:flow.srcPort,
+      source:{name:name(flow.source)},destination:{name:name(flow.destination)},host:name(flow.destination),service:at.svc.name+" · VPLS",pwText:"—",transport:"—",packet,
+      stopText:"No LDP-signalled VPLS on EOS"};
   }
 
   // ---- The walk ----
@@ -182,6 +199,9 @@ const MplsL2vpn = (() => {
     const src=index.l2hosts?.get(flow.source), dst=index.l2hosts?.get(flow.destination);
     if (!src||!dst) return notModelled(cfg,index,flow);
     const sa=attachOf(index,src), da=attachOf(index,dst), svc=sa.svc, xc=sa.kind==="xc";
+    // Arista EOS words and commands (flow.dialect); IOS XR is the default. dx(IOS XR, EOS). EOS has no LDP-signalled VPLS.
+    const eos=flow.dialect==="eos", dx=(xr,eo)=>eos?eo:xr;
+    if (eos&&(sa.kind==="bd"||da.kind==="bd")) return notOnEos(cfg,index,flow,sa.kind==="bd"?sa:da);
     const srcPe=sa.pe, sameSvc=sa.svc===da.svc, srcDown=srcPe.id===down;
     const srgb=cfg.srgb.base;
     const name=(id)=>index.routers.get(id).name, loop=(id)=>index.routers.get(id).loopback;
@@ -205,8 +225,8 @@ const MplsL2vpn = (() => {
     const inStep=(...a)=>add(srcPe.id,...a);
     const dstMac=broadcast?BCAST:dst.mac;
     const cw=Boolean(svc.controlWord);
-    const svcText=(xc?"xconnect ":"bridge domain ")+svc.name;
-    const out={source:src,destination:dst,host:dst.name,service:(xc?"Xconnect ":"VPLS ")+svc.name+" · pw-id "+svc.pwId,transport:"—",pwText:"—"};
+    const svcText=(xc?dx("xconnect ","patch "):"bridge domain ")+svc.name;
+    const out={source:src,destination:dst,host:dst.name,service:(xc?dx("Xconnect ","Patch "):"VPLS ")+svc.name+dx(" · pw-id "," · pseudowire-id ")+svc.pwId,transport:"—",pwText:"—"};
     let outcome="deliver";
     const result=(extra)=>{
       const packet=packetsFor(steps,{src,dst,protocol,srcPort,dstPort,broadcast,srcAc:sa.ac,dstAc:sameSvc?da.ac:null,cw,imposed,hops});
@@ -222,18 +242,22 @@ const MplsL2vpn = (() => {
     const vlan=sa.ac.vlan;
     inStep("ingress","AC","Frame in on "+sa.ac.interface,
       src.name+" sends an Ethernet frame from "+src.mac+" to "+dstMac+(broadcast?" (broadcast: an ARP request for "+(dst.ip??dst.name)+")":"")+". It arrives on "+srcPe.name+" "+sa.ac.interface+". "+
-      (vlan!==undefined?"The subinterface is l2transport with encapsulation dot1q "+vlan+" and rewrite ingress tag pop 1 symmetric: it takes frames tagged "+vlan+" and pops the tag, so the pseudowire carries an untagged frame and the far side may use another VLAN. ":
-        "The whole port is l2transport (port mode): every frame, tagged or not, is carried as it is. ")+
+      (vlan!==undefined?dx("The subinterface is l2transport with encapsulation dot1q "+vlan+" and rewrite ingress tag pop 1 symmetric: it takes frames tagged ","The subinterface is an L2 subinterface (encapsulation vlan, client dot1q "+vlan+"): it takes frames tagged ")+vlan+
+          dx(" and pops the tag"," and removes the tag")+", so the pseudowire carries an untagged frame and the far side may use another VLAN. ":
+        dx("The whole port is l2transport (port mode): ","The whole port is the patch's connector (port mode): ")+"every frame, tagged or not, is carried as it is. ")+
       (xc?"The AC is bound to "+svcText+": no MAC learning, no MAC lookup and no IP lookup; "+srcPe.name+" never reads the customer's addresses.":
         "The AC is in "+svcText+": "+srcPe.name+" learns "+src.mac+" on this AC (data-plane MAC learning: no protocol carries MAC addresses in VPLS)."),
-      [["Interface",sa.ac.interface],["Encapsulation",vlan!==undefined?"dot1q "+vlan+" · tag popped":"Port mode"],["Service",(xc?"Xconnect ":"Bridge domain ")+svc.name],["Source MAC",src.mac]],
-      {cmd:"show running-config interface "+sa.ac.interface,why:(vlan!==undefined?"interface "+sa.ac.interface+" l2transport, encapsulation dot1q "+vlan+", rewrite ingress tag pop 1 symmetric":"interface "+sa.ac.interface+" l2transport (the whole port)")+
-        (xc?"; under l2vpn xconnect group … p2p "+svc.name+" it is the AC of the xconnect.":"; under l2vpn bridge group "+(svc.group??svc.name)+" bridge-domain "+svc.name+" it is an AC of the bridge domain."),approx:false});
+      [["Interface",sa.ac.interface],["Encapsulation",vlan!==undefined?"dot1q "+vlan+" · tag popped":"Port mode"],["Service",(xc?dx("Xconnect ","Patch "):"Bridge domain ")+svc.name],["Source MAC",src.mac]],
+      dx({cmd:"show running-config interface "+sa.ac.interface,why:(vlan!==undefined?"interface "+sa.ac.interface+" l2transport, encapsulation dot1q "+vlan+", rewrite ingress tag pop 1 symmetric":"interface "+sa.ac.interface+" l2transport (the whole port)")+
+        (xc?"; under l2vpn xconnect group … p2p "+svc.name+" it is the AC of the xconnect.":"; under l2vpn bridge group "+(svc.group??svc.name)+" bridge-domain "+svc.name+" it is an AC of the bridge domain."),approx:false},
+        {cmd:"show running-config section patch panel",why:"patch "+svc.name+": connector 1 interface "+sa.ac.interface+(vlan!==undefined?" (an L2 subinterface: encapsulation vlan, client dot1q "+vlan+")":" (the whole port)")+
+          ", connector 2 pseudowire ldp "+svc.name+"; the pseudowire itself (neighbor, pseudowire-id, mtu, control-word) is defined under mpls ldp, pseudowires."}));
     if (srcDown) return stop(srcPe.id,"PE down",srcPe.name+" is unavailable",srcPe.name+" is down: nothing from "+sa.ac.interface+" enters the provider network, and its PWs go down with their targeted LDP sessions.",
       [["PE",srcPe.name+" · down"]],srcPe.name+" down",{cmd:"show mpls ldp neighbor",why:"On another PE: no targeted session to "+srcPe.loopback+" any more."},srcPe.name+" is down");
     if (!sameSvc) return stop(srcPe.id,"Other svc",dst.name+" is not in "+svc.name,
-      dst.name+" is in "+(da.kind==="xc"?"xconnect ":"bridge domain ")+da.svc.name+", "+src.name+" in "+svcText+". Each L2 service is its own broadcast domain: frames never cross from one to another (that takes a router or a bridge between them).",
-      [["Source service",svc.name],["Destination service",da.svc.name]],"not in "+svc.name,{cmd:xc?"show l2vpn xconnect":"show l2vpn bridge-domain bd-name "+svc.name+" detail",why:dst.name+"'s AC is not listed under "+svc.name+"."},dst.name+" is in another L2 service");
+      dst.name+" is in "+(da.kind==="xc"?dx("xconnect ","patch "):"bridge domain ")+da.svc.name+", "+src.name+" in "+svcText+". Each L2 service is its own broadcast domain: frames never cross from one to another (that takes a router or a bridge between them).",
+      [["Source service",svc.name],["Destination service",da.svc.name]],"not in "+svc.name,
+      dx({cmd:xc?"show l2vpn xconnect":"show l2vpn bridge-domain bd-name "+svc.name+" detail",why:dst.name+"'s AC is not listed under "+svc.name+"."},{cmd:"show patch panel",why:dst.name+"'s interface is not a connector of patch "+svc.name+"."}),dst.name+" is in another L2 service");
 
     // ---- Push and cross the core (shared by VPWS and VPLS) ----
     const pathText=()=>path.map(name).join(" → ");
@@ -244,11 +268,12 @@ const MplsL2vpn = (() => {
       const top=k>1?"the SR transport label "+st.label+" on top (SRGB "+srgb+" + "+remotePe.name+"'s prefix-SID index "+remotePe.sidIndex+")":"no transport label: "+remotePe.name+" is the next hop and asked for implicit-null";
       inStep("impose","Push","Push "+(k>1?"PW and transport labels":"the PW label")+(cw?" + CW":""),
         srcPe.name+" adds "+(cw?"a 4-byte control word (first nibble 0000, so a P router that looks past the labels for an ECMP hash never mistakes the frame for an IPv4 or IPv6 packet; sequencing is off), then ":"")+
-        "the PW label "+pwLbl+" (bottom of stack, S=1: "+pwWhat+"), then "+top+". "+(cw?"":svc.name+" runs without a control word (the IOS XR default for Ethernet PWs unless a pw-class sets it). ")+
+        "the PW label "+pwLbl+" (bottom of stack, S=1: "+pwWhat+"), then "+top+". "+(cw?"":svc.name+" runs without a control word"+dx(" (the IOS XR default for Ethernet PWs unless a pw-class sets it). "," (control-word is not set under its LDP pseudowire). "))+
         "The customer's whole Ethernet frame, MAC addresses included, is the payload: no P router reads it. IS-IS SPF gives "+pathText()+" (metric "+st.cost+")"+(st.ecmp?"; another path has the same metric and a real router would load-share (the twin draws the first)":"")+
         (down&&!path.includes(down)?", avoiding "+name(down)+", which is down":"")+".",
         [["Label stack",imposed.join(" | ")+" (top first)"],["Control word",cw?"Yes":"No"],["IGP path",pathText()+" · metric "+st.cost],["Next hop",name(path[1])]],
-        {cmd:"show cef "+remotePe.loopback+"/32",why:"via "+name(path[1])+", labels imposed {"+(k>1?st.label:"ImplNull")+"}: the transport to "+remotePe.loopback+". The PW label "+pwLbl+" goes under it (show l2vpn forwarding … detail location 0/0/CPU0 lists it as the PW's imposed label)."},
+        dx({cmd:"show cef "+remotePe.loopback+"/32",why:"via "+name(path[1])+", labels imposed {"+(k>1?st.label:"ImplNull")+"}: the transport to "+remotePe.loopback+". The PW label "+pwLbl+" goes under it (show l2vpn forwarding … detail location 0/0/CPU0 lists it as the PW's imposed label)."},
+          {cmd:"show isis segment-routing tunnel",why:"Endpoint "+remotePe.loopback+"/32 via "+name(path[1])+", labels "+(k>1?"["+st.label+"]":"[ ] (implicit-null)")+": the transport to "+remotePe.loopback+". The pseudowire label "+pwLbl+" goes under it (show patch panel "+svc.name+" detail lists it as the remote label)."}),
         {badge:{text:"push "+imposed.join(" | ")+(cw?" + CW":""),tone:"rewrite"}});
       let swaps=0;
       for (let i=1;i<k;i++) {
@@ -259,15 +284,17 @@ const MplsL2vpn = (() => {
           (pen?remotePe.name+" advertised implicit-null, so "+name(at)+" pops the transport label and sends the frame with only the PW label "+pwLbl+" (Penultimate Hop Popping). The PW label stays.":
             "SR: the outgoing label equals the incoming one, because every router uses the same SRGB.")+" The label TTL is decremented.",
           [["Incoming label",String(st.label)],["Outgoing label",pen?"Pop":String(st.label)],["Next hop",next]],
-          {cmd:"show mpls forwarding labels "+st.label,why:"Local Label "+st.label+", Outgoing Label "+(pen?"Pop":st.label)+", next hop "+next+". IOS XE: show mpls forwarding-table labels "+st.label+"; Junos: show route table mpls.0 label "+st.label+"."},
+          dx({cmd:"show mpls forwarding labels "+st.label,why:"Local Label "+st.label+", Outgoing Label "+(pen?"Pop":st.label)+", next hop "+next+". IOS XE: show mpls forwarding-table labels "+st.label+"; Junos: show route table mpls.0 label "+st.label+"."},
+            {cmd:"show mpls lfib route "+st.label,why:"In label "+st.label+": "+(pen?"pop":"swap to "+st.label)+", next hop "+next+" (IS-IS SR node segment)."}),
           {hop:true,badge:{text:pen?"pop (PHP)":"swap "+st.label+" (same SID)",tone:"rewrite"}});
       }
     };
     const deliver=(at,ac)=>{
       add(at,"deliver","Deliver","Deliver to "+dst.name,
-        name(at)+" sends the frame out of "+ac.interface+(ac.vlan!==undefined?", pushing tag "+ac.vlan+" (rewrite ingress tag pop 1 symmetric pushes the AC's own VLAN on the way out)":" unchanged (port mode)")+". "+
+        name(at)+" sends the frame out of "+ac.interface+(ac.vlan!==undefined?", pushing tag "+ac.vlan+dx(" (rewrite ingress tag pop 1 symmetric pushes the AC's own VLAN on the way out)"," (the subinterface pushes its own VLAN on the way out)"):" unchanged (port mode)")+". "+
         dst.name+" ("+dst.mac+") receives the frame "+src.name+" sent, unchanged: across the core nobody read anything inside it.",
         [["Interface",ac.interface],["Encapsulation",ac.vlan!==undefined?"dot1q "+ac.vlan+" · tag pushed":"Port mode"],["Host",dst.name+" · "+dst.mac]],
+        eos?{cmd:"show patch panel "+svc.name+" detail",why:"Connector "+ac.interface+" up in patch "+svc.name+": what comes off the pseudowire goes out here."}:
         xc?{cmd:"show l2vpn xconnect interface "+ac.interface+" detail",why:"The AC "+ac.interface+" is up and bound to "+svc.name+": what comes off the PW goes out here."}:
           {cmd:"show l2vpn bridge-domain bd-name "+svc.name+" detail",why:"List of ACs: "+ac.interface+", state up, in "+svc.name+"."});
       return result({});
@@ -281,31 +308,37 @@ const MplsL2vpn = (() => {
       out.pwText=farPe.loopback+" pw-id "+svc.pwId+(s.up?" · labels "+local+" in, "+remote+" out":" · down ("+s.short+")");
       const signal="Targeted LDP between the loopbacks signals it with a FEC 128 label mapping (PW ID "+svc.pwId+", PW type Ethernet, interface MTU, control word bit). Each PE allocates the label it wants to receive: "+
         srcPe.name+" advertised "+local+" for frames coming back, "+farPe.name+" advertised "+remote+(s.up?", the label "+srcPe.name+" pushes":"")+". The RD and route targets play no part: an LDP-signalled PW is configured on both ends by its neighbor address and PW ID."+
-        (cw?" The control word is set by a pw-class (encapsulation mpls / control-word) on both PEs; the IOS XR default for Ethernet PWs is no control word.":"");
-      add(srcPe.id,"xconnect","Xconnect",s.up?"AC → PW "+svc.pwId+" to "+farPe.name:"PW "+svc.pwId+" to "+farPe.name+" is down",
-        "Xconnect "+svc.name+" (p2p) binds "+sa.ac.interface+" to one pseudowire: neighbor "+farPe.loopback+" pw-id "+svc.pwId+". Whatever arrives on the AC goes to the PW, whatever its destination MAC. "+signal+
-        (s.up?"":s.code==="mtu"?" But the MTUs differ: "+srcPe.name+" signals "+mtuA+" and "+farPe.name+" signals "+mtuB+". A PE must not use a label mapping whose interface MTU differs from its own (RFC 4447), so neither side installs the other's label and the PW stays down. Make the AC MTUs match: IOS XR signals the AC's interface MTU minus its L2 header (14 bytes, plus 4 per dot1q tag), so a port with mtu 1514 signals 1500.":
+        (cw?dx(" The control word is set by a pw-class (encapsulation mpls / control-word) on both PEs; the IOS XR default for Ethernet PWs is no control word."," The control word is set with control-word under the LDP pseudowire on both PEs."):"");
+      add(srcPe.id,"xconnect",dx("Xconnect","Patch"),s.up?"AC → PW "+svc.pwId+" to "+farPe.name:"PW "+svc.pwId+" to "+farPe.name+" is down",
+        dx("Xconnect "+svc.name+" (p2p) binds "+sa.ac.interface+" to one pseudowire: neighbor "+farPe.loopback+" pw-id "+svc.pwId+". ",
+          "Patch "+svc.name+" binds "+sa.ac.interface+" (connector 1) to one LDP pseudowire (connector 2): neighbor "+farPe.loopback+", pseudowire-id "+svc.pwId+". ")+"Whatever arrives on the AC goes to the PW, whatever its destination MAC. "+signal+
+        (s.up?"":s.code==="mtu"?" But the MTUs differ: "+srcPe.name+" signals "+mtuA+" and "+farPe.name+" signals "+mtuB+". A PE must not use a label mapping whose interface MTU differs from its own (RFC 4447), so neither side installs the other's label and the PW stays down. "+
+          dx("Make the AC MTUs match: IOS XR signals the AC's interface MTU minus its L2 header (14 bytes, plus 4 per dot1q tag), so a port with mtu 1514 signals 1500.","Make the MTUs match: set the same mtu under the LDP pseudowire on both PEs."):
           " But "+s.why+": the PW stays down."),
         [["PW",farPe.loopback+" pw-id "+svc.pwId+" · "+(s.up?"up":"down")],["Local label",s.up?local+" ("+farPe.name+" pushes it toward "+srcPe.name+")":local+" (advertised; unused while the PW is down)"],
           ["Remote label",s.up?remote+" ("+srcPe.name+" pushes it)":s.code==="mtu"?remote+" (not used: MTU mismatch)":"None"],["MTU",mtuA+" / "+mtuB],["Control word",cw?"Enabled":"Disabled"],["Signalling","Targeted LDP · FEC 128"]],
-        {cmd:"show l2vpn xconnect neighbor "+farPe.loopback+" pw-id "+svc.pwId+" detail",why:"PW: neighbor "+farPe.loopback+", PW ID "+svc.pwId+", "+xrState(s)+(s.code==="lsp"?", LSP : Down":"")+
+        dx({cmd:"show l2vpn xconnect neighbor "+farPe.loopback+" pw-id "+svc.pwId+" detail",why:"PW: neighbor "+farPe.loopback+", PW ID "+svc.pwId+", "+xrState(s)+(s.code==="lsp"?", LSP : Down":"")+
           (s.code==="mtu"?"; the detail view shows the PW down; the signalled MTUs differ ("+mtuA+" vs "+mtuB+")":"")+"; MPLS Local / Remote: label "+local+" / "+(s.code==="neighbor"?"unknown":remote)+", MTU "+mtuA+" / "+(s.code==="neighbor"?"unknown":mtuB)+
           ", control word "+(cw?"enabled / enabled":"disabled / disabled")+", PW type Ethernet. show mpls ldp neighbor "+farPe.loopback+" shows the targeted session."},
+          {cmd:"show patch panel "+svc.name+" detail",why:"Connector 1 "+sa.ac.interface+" up; connector 2 LDP pseudowire "+svc.name+": neighbor "+farPe.loopback+", pseudowire-id "+svc.pwId+", status "+(s.up?"up":"down ("+s.short+")")+
+            "; local label "+local+", remote label "+(s.code==="neighbor"?"none":remote)+"; MTU "+mtuA+" local, "+(s.code==="neighbor"?"none":mtuB)+" remote; control word "+(cw?"on":"off")+", Ethernet. show mpls ldp neighbor "+farPe.loopback+" shows the targeted session."}),
         {badge:{text:s.up?"PW "+svc.pwId+" up":"PW down: "+s.short,tone:s.up?"permit":"deny"}});
       if (!s.up) return stop(srcPe.id,"PW down","Dropped: PW "+svc.pwId+" is down",
-        "With the PW down, "+srcPe.name+" drops every frame from "+sa.ac.interface+": it never pushes a label. "+(s.code==="mtu"?"The label mapping from "+farPe.name+" carried MTU "+mtuB+", which "+srcPe.name+" did not accept; the AC is up but the xconnect is down.":
+        "With the PW down, "+srcPe.name+" drops every frame from "+sa.ac.interface+": it never pushes a label. "+(s.code==="mtu"?"The label mapping from "+farPe.name+" carried MTU "+mtuB+", which "+srcPe.name+" did not accept; the AC is up but the "+dx("xconnect","patch")+" is down.":
           s.code==="lsp"?"The PW has a label but no LSP to ride: give "+farPe.name+"'s loopback a prefix-SID (the twin carries PWs over SR only).":"Without the targeted LDP session there is no label mapping at all."),
         [["PW","Down · "+s.short],["Result","Frame dropped at the AC"]],"PW down: "+s.short,
-        {cmd:"show l2vpn xconnect",why:svc.name+": ST DN (the AC is UP, the PW is DN). show l2vpn xconnect … detail shows the PW state; here the cause is: "+s.short+"."},"PW down: "+s.short);
+        dx({cmd:"show l2vpn xconnect",why:svc.name+": ST DN (the AC is UP, the PW is DN). show l2vpn xconnect … detail shows the PW state; here the cause is: "+s.short+"."},
+          {cmd:"show patch panel",why:svc.name+": down (the interface connector is up, the pseudowire is down). show patch panel "+svc.name+" detail shows the pseudowire state; here the cause is: "+s.short+"."}),"PW down: "+s.short);
       if (da.ac!==far) return stop(srcPe.id,"Same AC",dst.name+" is on this side of "+svc.name,
-        dst.name+" is behind "+sa.ac.interface+" too. A p2p xconnect sends everything from the AC to the PW; two hosts on the same side reach each other through their own switch, not through the PE.",
-        [["Service",svc.name]],"same side of "+svc.name,{cmd:"show l2vpn xconnect",why:"One AC and one PW per p2p xconnect."},"Same side of the xconnect","unsupported");
+        dst.name+" is behind "+sa.ac.interface+" too. "+dx("A p2p xconnect","A patch")+" sends everything from the AC to the PW; two hosts on the same side reach each other through their own switch, not through the PE.",
+        [["Service",svc.name]],"same side of "+svc.name,dx({cmd:"show l2vpn xconnect",why:"One AC and one PW per p2p xconnect."},{cmd:"show patch panel",why:"One interface and one pseudowire per patch."}),dx("Same side of the xconnect","Same side of the patch"),"unsupported");
       crossCore(remote,"the label "+farPe.name+" allocated for "+svc.name);
       add(far.pe,"pw-label","PW label","Pop PW label "+remote,
-        farPe.name+" receives the PW label "+remote+(k>1?" alone (the transport label was popped by "+name(path[k-1])+")":"")+". It allocated "+remote+" for xconnect "+svc.name+", so the label points straight at "+far.interface+": it pops the label"+(cw?", strips the control word":"")+
+        farPe.name+" receives the PW label "+remote+(k>1?" alone (the transport label was popped by "+name(path[k-1])+")":"")+". It allocated "+remote+" for "+svcText+", so the label points straight at "+far.interface+": it pops the label"+(cw?", strips the control word":"")+
         " and forwards the frame with no MAC lookup.",
         [["PW label",remote+" (illustrative)"],["Allocated for",svc.name+" · PW from "+srcPe.name],["Result","→ AC "+far.interface]],
-        {cmd:"show mpls forwarding labels "+remote,why:"Local Label "+remote+", Outgoing Label Pop, Prefix or ID PW("+srcPe.loopback+":"+svc.pwId+"), outgoing interface "+far.interface+"."},
+        dx({cmd:"show mpls forwarding labels "+remote,why:"Local Label "+remote+", Outgoing Label Pop, Prefix or ID PW("+srcPe.loopback+":"+svc.pwId+"), outgoing interface "+far.interface+"."},
+          {cmd:"show mpls lfib route "+remote,why:"Pseudowire label "+remote+" (from "+srcPe.loopback+", pseudowire-id "+svc.pwId+"): pop, out of "+far.interface+" (patch "+svc.name+")."}),
         {hop:true,badge:{text:remote+" → "+far.interface,tone:"permit"}});
       return deliver(far.pe,far);
     }
@@ -494,6 +527,31 @@ const MplsL2vpn = (() => {
       "In the sample, PE3 has no prefix-SID, so the PWs to it have no LSP and stay down; give it one (routers, prefix-SID index) and the flood reaches every remote PE. "+
       "Not modelled: BGP auto-discovery and BGP-signalled VPLS, H-VPLS and spoke PWs, EVPN-VPWS and EVPN-MPLS, MAC withdraw (LDP address withdraw), MAC aging and limits, STP and storm control, control word negotiation (one setting per service), local switching, PW redundancy and preferred paths, VLAN-mode PWs (type 4) and other rewrite options, and FAT or entropy labels. "+
       "Commands follow IOS XR (show l2vpn xconnect, show l2vpn bridge-domain, show l2vpn forwarding, show mpls ldp neighbor); output may differ between releases."],
+    // Arista EOS: LDP-signalled VPWS (the patch panel with an LDP pseudowire) but no LDP-signalled VPLS (Arista uses EVPN).
+    eos:{
+      unavailable:(preset,cfg)=>[preset.flow.source,preset.flow.destination].some((id)=>cfg.l2hosts?.find((h)=>h.id===id)?.attach?.bd!==undefined)?VPLS_REASON:undefined,
+      notes:["In Arista EOS mode the L2VPN flavor shows LDP-signalled pseudowires (RFC 4447, RFC 4448) with EOS words and commands. A patch under patch panel joins two connectors: an interface (connector 1 interface Ethernet4.100) and an LDP pseudowire (connector 2 pseudowire ldp NAME), "+
+        "and the pseudowire is defined under mpls ldp, pseudowires (pseudowire NAME: neighbor, pseudowire-id, mtu, control-word). "+
+        "Targeted LDP between the PE loopbacks signals each pseudowire with a FEC 128 label mapping (pseudowire ID, type Ethernet, MTU, control word bit); each PE allocates the label it wants to receive, so the two directions use different labels. Route distinguishers and route targets play no part. "+
+        "An AC with a VLAN is an L2 subinterface (encapsulation vlan, client dot1q): the tag is removed on the way in and the egress side pushes its own, so the two sides may use different VLANs. An AC without a VLAN is a whole port (port mode): everything is carried transparently. "+
+        "The ingress PE pushes the optional control word, the pseudowire label (S=1) and the SR transport label of the remote PE (SRGB base + its node-segment index); P routers swap only the transport label, the penultimate hop pops it (PHP), and the egress PE pops the pseudowire label and sends the frame out of its connector. "+
+        "A pseudowire is down when the targeted LDP session is down, when the two sides signal different MTUs (the label mapping is not used), or when there is no LSP to the remote loopback (no prefix-SID).",
+        "VPLS: The twin does not walk LDP-signalled VPLS on EOS: Arista builds multipoint L2 services over MPLS with EVPN (MAC-VRF). That is a MAC-VRF (VLAN-based EVPN instances over the MPLS core), so the VPLS use cases are shown as unavailable here, and a host on a VPLS bridge domain gets an explanation instead of a walk. The VPWS walks are unchanged.",
+        "Simplifications: pseudowire transport is SR only in the twin: a pseudowire to a PE without a prefix-SID stays down whatever LDP runs. Every PE in an L2VPN service is assumed to run LDP for targeted sessions. Pseudowire and transport TTLs and the pseudowire label values are illustrative (≈ in the packet x-ray); SR labels, the S bit, push, swap and pop are exact. "+
+        "Interface names follow EOS (Ethernet5, Ethernet4.100); the lab file keeps the names it was written with. Not modelled: EVPN-VPWS and EVPN-MPLS, pseudowire redundancy and preferred paths, VLAN-mode pseudowires (type 4), control word negotiation (one setting per service), FAT or entropy labels. "+
+        "Commands follow EOS (show patch panel, show patch panel detail, show mpls ldp neighbor, show mpls lfib route); output wording varies between releases, and commands marked ≈ quote their output from memory."],
+      packs:{
+        vpws:{summary:"E1 at PE1 and E2 at PE2 share patch XC-100: an interface and an LDP pseudowire to the other PE (pseudowire-id 100), signalled by targeted LDP. PE1 removes E1's VLAN tag, adds a control word, the pseudowire label PE2 asked for and PE2's SR label; P1 swaps, P2 pops, PE2 pops the pseudowire label and sends the frame out with its own VLAN. No MAC or IP lookup anywhere. The reply uses the label PE1 asked for.",
+          verify:["show patch panel {xconnects.xc100.name} detail  ({routers.pe1.name}: up; the LDP pseudowire to {routers.pe2.loopback}, pseudowire-id {xconnects.xc100.pwId}: local and remote label, MTU {xconnects.xc100.mtu}, control word on)",
+            "show mpls ldp neighbor {routers.pe2.loopback}  ({routers.pe1.name}: the targeted session that signals the pseudowire)",
+            "show isis segment-routing tunnel  ({routers.pe1.name}: the SR label of {routers.pe2.loopback}; the pseudowire label goes under it)",
+            "show mpls lfib route  ({routers.pe2.name}: the pseudowire label: pop, out of the patch's interface)"]},
+        mtu:{verify:["show patch panel {xconnects.xc200.name} detail  ({routers.pe1.name}: the pseudowire is down; the signalled MTUs differ: local {xconnects.xc200.mtu}, remote the MTU {routers.pe2.name} signals)",
+            "show patch panel  ({routers.pe1.name}: {xconnects.xc200.name} down: the interface is up, the pseudowire is not)",
+            "show mpls ldp neighbor {routers.pe2.loopback}  (the targeted session is up: the pseudowire is down for the MTU alone)"]},
+        "vpls-known":{title:"VPLS: known MAC (not on EOS)",verify:["show patch panel  (The twin does not walk LDP-signalled VPLS on EOS: Arista builds multipoint L2 services over MPLS with EVPN (MAC-VRF).)"]},
+        "vpls-flood":{title:"VPLS: unknown MAC flooded (not on EOS)",verify:["show patch panel  (The twin does not walk LDP-signalled VPLS on EOS: Arista builds multipoint L2 services over MPLS with EVPN (MAC-VRF).)"]},
+        "split-horizon":{title:"Split horizon (not on EOS)",verify:["show patch panel  (The twin does not walk LDP-signalled VPLS on EOS: Arista builds multipoint L2 services over MPLS with EVPN (MAC-VRF).)"]}}},
     links:[["RFC 4447: Pseudowire setup and maintenance using LDP","https://www.rfc-editor.org/rfc/rfc4447"],
       ["RFC 4448: Encapsulation methods for Ethernet over MPLS","https://www.rfc-editor.org/rfc/rfc4448"],
       ["RFC 4762: VPLS using LDP signaling","https://www.rfc-editor.org/rfc/rfc4762"],

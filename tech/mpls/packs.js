@@ -92,17 +92,63 @@ const MplsPacks = (() => {
     return [...Object.entries(ids).flatMap(([type,set])=>[...set].map((id)=>({type,id}))),...cfg.routers.map(({id})=>({type:"routers",id}))];
   }
 
+  // Arista EOS: the same use cases and presets, with EOS verify commands (and titles or labels where IOS XR words were).
+  const eos={
+    l3vpn:{verify:["show bgp vpn-ipv4 {sites.a2.prefix} detail  ({routers.pe1.name}: route distinguisher {vrfs.a-pe2.rd}, next hop {routers.pe2.loopback}, the remote label = the VPN label)",
+      "show ip route vrf {vrfs.a-pe1.name} {hosts.ha2.ip}  ({routers.pe1.name}: B I via {routers.pe2.loopback}: the SR label of {routers.pe2.loopback}, then the VPN label)",
+      "show mpls lfib route  ({routers.p1.name}: the same SR label in and out; on {routers.p2.name}: pop)",
+      "show isis segment-routing prefix-segments  (any router: index {routers.pe2.sidIndex} for {routers.pe2.loopback}/32; the label is the SRGB base + the index)",
+      "show mpls lfib route  ({routers.pe2.name}: the VPN label points at {sites.a2.prefix} in {vrfs.a-pe2.name}, out of {sites.a2.interface})"]},
+    ldp:{verify:["show mpls ldp bindings {routers.pe2.loopback}/32  ({routers.pe1.name}: one local binding, and a remote binding per neighbour; each router's values differ)",
+      "show mpls lfib route  ({routers.p1.name}: the LDP entry for {routers.pe2.loopback}/32: in label ≠ out label)",
+      "show mpls ldp neighbor  ({routers.p2.name}: no session with {routers.p3.name})",
+      "show mpls ldp bindings {routers.pe3.loopback}/32  ({routers.p2.name}: no remote binding from {routers.p3.name}, so no outgoing label)"]},
+    "explicit-null":{verify:["show mpls lfib route  ({routers.p2.name}: pop for {routers.pe2.loopback}/32 by default, a swap to explicit-null (0) with explicit-null)",
+      "show running-config interfaces Loopback0  ({routers.pe2.name}: node-segment ipv4 index {routers.pe2.sidIndex}, with explicit-null where the release supports it ≈)",
+      "show isis database detail {routers.pe2.name}  (the prefix-SID of {routers.pe2.loopback}/32 with the E flag set)"]},
+    rd:{verify:["show bgp vpn-ipv4  ({routers.pe1.name}: {sites.b2.prefix} twice, under RD {vrfs.a-pe2.rd} and RD {vrfs.b-pe2.rd})",
+      "show mpls lfib route  ({routers.pe2.name}: one VPN label for VRF {vrfs.b-pe2.name}: pop, then an IP lookup)",
+      "show ip route vrf {vrfs.a-pe1.name} {hosts.hc2.ip}  ({routers.pe1.name}: no route)"]},
+    rt:{verify:["show running-config section router bgp  ({routers.pe1.name}: under vrf {vrfs.c-pe1.name} the route-target import vpn-ipv4 does not match what {routers.pe2.name} exports)",
+      "show bgp vpn-ipv4 {sites.c2.prefix} detail  ({routers.pe2.name}: Extended Community: Route-Target-AS: the export route target)",
+      "show bgp vpn-ipv4 {sites.c2.prefix} detail  ({routers.pe1.name}: not imported into {vrfs.c-pe1.name})",
+      "show ip route vrf {vrfs.c-pe2.name} {hosts.hc1.ip}  ({routers.pe2.name}: B I via {routers.pe1.loopback}: the other direction is fine)"]},
+    "no-sid":{verify:["show isis segment-routing prefix-segments  ({routers.pe1.name}: no entry for {routers.pe3.loopback}/32)",
+      "show isis database detail {routers.pe3.name}  (no prefix-SID for {routers.pe3.loopback}/32)",
+      "show isis segment-routing tunnel  ({routers.pe1.name}: no tunnel to {routers.pe3.loopback}/32)"]},
+    reroute:{verify:["show ip route {routers.pe2.loopback}/32  ({routers.pe1.name}: I L2 via {routers.p2.name} once {routers.p1.name} is down)",
+      "show isis segment-routing tunnel  ({routers.pe1.name}: the same SR label to {routers.pe2.loopback}/32, now via {routers.p2.name})",
+      "show bgp vpn-ipv4 {sites.a2.prefix} detail  ({routers.pe1.name}: with {routers.pe2.name} down the path is withdrawn, or its next hop unresolved)"]},
+  };
+
   // L3VPN + SR is the default flavor; every other flavor brings its own use cases (and may bring schema, preset rules).
+  // A dialect kit (EOS) takes the flavor's eos texts: {packs: {useCaseId: {title?, summary?, verify?, labels?}}, unavailable?(preset, cfg) → reason}.
   for (const p of packs) p.flavor="l3vpn";
   const base=Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,entitiesFor});
   const kits=new Map([["l3vpn",base]]);
-  function forFlavor(id) {
-    if (kits.has(id)) return kits.get(id);
+  function eosKit(id,kit,texts) {
+    const Dialects=typeof MplsDialects!=="undefined"?MplsDialects:require("./dialects.js");
+    const why=texts.unavailable??(()=>undefined);
+    const eosPacks=kit.packs.map((u)=>{
+      const o=texts.packs?.[u.id]??{};
+      return {...u,title:o.title??u.title,summary:o.summary??u.summary,verify:o.verify??u.verify,presets:u.presets.map((p)=>({...p,label:o.labels?.[p.id]??p.label}))};
+    });
+    const available=(preset,cfg)=>!why(preset,cfg)&&kit.available(preset,cfg);
+    const eosKit=Core.useCaseKit({schema:kit.schema,typeLabels:kit.typeLabels,packs:eosPacks,available,resolveFlow:kit.resolveFlow,
+      entitiesFor:kit.entitiesFor,unavailableReason:(preset,cfg)=>why(preset,cfg)});
+    // Verify lines name interfaces and tunnels the EOS way (Gi0/0/0/1 → Ethernet1), like the walk itself.
+    return {...eosKit,resolve:(template,cfg)=>eosKit.resolve(template,Dialects.eosConfig(cfg))};
+  }
+  function forFlavor(id,dialect) {
+    const key=(dialect==="eos"?"eos:":"")+id;
+    if (kits.has(key)) return kits.get(key);
     const Flavors=typeof MplsFlavors!=="undefined"?MplsFlavors:require("./flavors.js"), f=Flavors.get(id);
-    if (!f) return base;
-    const kit=Core.useCaseKit({schema:{...schema,...(f.schema??{})},typeLabels:{...typeLabels,...(f.typeLabels??{})},
+    let kit;
+    if (dialect==="eos") kit=eosKit(id,forFlavor(id),f?f.eos??{}:{packs:eos});
+    else if (!f) return base;
+    else kit=Core.useCaseKit({schema:{...schema,...(f.schema??{})},typeLabels:{...typeLabels,...(f.typeLabels??{})},
       packs:(f.packs??[]).map((p)=>({...p,flavor:id})),available:f.available??available,resolveFlow:f.resolveFlow??resolveFlow,entitiesFor:f.entitiesFor??entitiesFor});
-    kits.set(id,kit);
+    kits.set(key,kit);
     return kit;
   }
   return {...base,forFlavor};
