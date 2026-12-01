@@ -274,5 +274,60 @@ describe("Junos SR-TE + TI-LFA", () => {
     assert.ok(lines.some((l) => /^show spring-traffic-engineering lsp/.test(l)));
   });
 });
-describe("Junos RSVP-TE + FRR", () => { test.todo("goldens, parity and leak tests"); });
+describe("Junos RSVP-TE + FRR", () => {
+  test("every available preset walks like IOS XR (outcome, steps, packets)", () => sameAsXr("rsvp"));
+  test("every step has a Junos command, and no Junos text uses another vendor's word", () => noLeaks("rsvp"));
+  test("te1: the LSP PE1-to-PE2 is in inet.3 (RSVP/7) and BGP resolves over it with no knob", () => {
+    const r = jn("rsvp", {source: "ha1", destination: "ha2"});
+    const auto = step(r, "autoroute");
+    assert.equal(auto.label, "inet.3");
+    assert.equal(auto.check.cmd, "show mpls lsp ingress name PE1-to-PE2 extensive");
+    assert.match(auto.check.why, /RSVP LSP PE1-to-PE2 installed in inet\.3 \(RSVP\/7\); BGP resolves 10\.0\.0\.4 over it/);
+    assert.match(auto.detail, /no knob/);
+    assert.equal(step(r, "swap-1").check.cmd, "show rsvp session transit detail");
+    assert.match(step(r, "swap-1").check.why, /PE1-to-PE2/);
+    assert.equal(r.tunnel, "PE1-to-PE2 · LSP 1");
+  });
+  test("autoroute: false reads as no-install-to-address and walks like IOS XR", () => {
+    const cfg = clone(C.demo);
+    for (const t of cfg.tunnels) t.autoroute = false;
+    const flow = {source: "ha1", destination: "ha2"}, j = jn("rsvp", flow, cfg), x = xr("rsvp", flow, cfg);
+    assert.equal(j.outcome, x.outcome);
+    assert.deepEqual(j.steps.map((s) => s.id + "@" + s.at), x.steps.map((s) => s.id + "@" + s.at));
+    assert.match(step(j, "resolve").detail, /no-install-to-address/);
+    for (const t of runTexts(j)) assert.deepEqual(leaks(t), [], t);
+  });
+  test("frr-link: link-protection on the LSP and the PLR interface, the automatic Bypass->P2, show mpls lsp bypass; never fast-reroute in a walk", () => {
+    const r = jn("rsvp", {source: "ha1", destination: "ha2", unavailableSpine: "link:p1-p2"});
+    const frr = step(r, "frr");
+    assert.equal(frr.check.cmd, "show mpls lsp bypass");
+    assert.match(frr.check.why, /link-protection/);
+    assert.match(frr.check.why, /protocols rsvp interface/);
+    assert.match(all(r), /Bypass->P2 ≈/);
+    assert.doesNotMatch(all(r), /\bfast-reroute\b/);
+    // PE1-to-PE2 asks for node-link-protection and falls back to the NHOP bypass; PE1-to-PE3 asks for link-protection.
+    assert.match(frr.check.why, /node-link-protection/);
+    const te2 = jn("rsvp", {source: "ha1", destination: "ha3", unavailableSpine: "link:p1-p2"});
+    assert.match(step(te2, "frr").check.why, /protection with link-protection/);
+  });
+  test("frr-node: node-link-protection and the NNHOP bypass", () => {
+    const r = jn("rsvp", {source: "ha1", destination: "ha2", unavailableSpine: "p1"});
+    assert.match(step(r, "frr").check.why, /node-link-protection/);
+    assert.match(all(r), /Bypass->P1->P2 ≈/);
+    assert.doesNotMatch(all(r), /\bfast-reroute\b/);
+  });
+  test("re-optimization names adaptive (shared explicit, make-before-break)", () => {
+    const r = jn("rsvp", {source: "ha1", destination: "ha2", unavailableSpine: "link:p1-p2", converged: true});
+    assert.match(step(r, "autoroute").detail, /adaptive/);
+  });
+  test("the notes say fast-reroute is one-to-one detours, a different mechanism the twin does not walk", () => {
+    const notes = variant("junos", "rsvp").ui.notes.join(" ");
+    assert.match(notes, /fast-reroute[^.]*one-to-one/);
+    assert.match(notes, /no-install-to-address/);
+    assert.match(notes, /node-link-protection/);
+    assert.match(notes, /adaptive/);
+    const kit = variant("junos", "rsvp").useCases;
+    assert.equal(kit.packs.find((u) => u.id === "rsvp-explicit").presets.find((p) => p.id === "te1").label, "A1 → A2 (PE1-to-PE2)");
+  });
+});
 describe("Junos L2VPN", () => { test.todo("goldens, parity and leak tests"); });
