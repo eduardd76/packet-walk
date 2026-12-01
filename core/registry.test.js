@@ -21,3 +21,31 @@ test("a pack without dialects is returned as is, whatever dialect is asked for",
   assert.deepEqual(PacketWalk.dialects(plain.id), []);
   assert.deepEqual(PacketWalk.dialects("dialect-fixture"), [["a","Vendor A"],["b","Vendor B"]]);
 });
+
+// Vendor first: a pack names its vendor (or one per dialect); the header lists vendors, then that vendor's technologies.
+const viaVendor = {id:"vendor-fixture",name:"Two vendors",sample:{},validate:()=>({}),trace:()=>({}),useCases:{packs:[]},
+  dialects:[["x1","Acme X1","Acme"],["z9","Zeta Z9","Zeta"]]};
+viaVendor.forDialect = (d) => ({...viaVendor, dialect:d});
+PacketWalk.registerTech(viaVendor);
+PacketWalk.registerTech({id:"acme-only",name:"Acme only",vendor:"Acme",sample:{},validate:()=>({}),trace:()=>({}),useCases:{packs:[]}});
+
+test("vendorsOf reads the dialects' vendors, else the pack's vendor", () => {
+  assert.deepEqual(PacketWalk.vendorsOf("vendor-fixture"), ["Acme","Zeta"]);
+  assert.deepEqual(PacketWalk.vendorsOf("acme-only"), ["Acme"]);
+});
+test("techsFor lists only the technologies a vendor has", () => {
+  assert.deepEqual(PacketWalk.techsFor("Zeta").map((t) => t.id), ["vendor-fixture"]);
+  assert.ok(PacketWalk.techsFor("Acme").some((t) => t.id === "acme-only"));
+});
+test("dialectFor picks the dialect of a vendor; vendorOfDialect maps a dialect back", () => {
+  assert.equal(PacketWalk.dialectFor("vendor-fixture","Zeta"), "z9");
+  assert.equal(PacketWalk.dialectFor("vendor-fixture","Nobody"), undefined);
+  assert.equal(PacketWalk.vendorOfDialect("z9"), "Zeta");
+  assert.equal(PacketWalk.vendorOfDialect("zeta"), "Zeta", "a vendor name, any case, maps to itself");
+  assert.equal(PacketWalk.vendorOfDialect("junos"), undefined);
+});
+test("vendors() lists every vendor once, in registration order", () => {
+  const v = PacketWalk.vendors();
+  assert.ok(v.indexOf("Acme") < v.indexOf("Zeta"));
+  assert.equal(new Set(v).size, v.length);
+});

@@ -190,6 +190,22 @@ const PacketWalk = (() => {
       return pack.forDialect(pack.dialects.some(([d])=>d===dialect) ? dialect : pack.dialects[0][0]);
     },
     dialects: (id) => techs.get(id)?.dialects ?? [],
+    // Vendors: a dialect may name its vendor ([id, label, vendor]); a pack without dialects may name one (vendor).
+    // The header picks a vendor first, then one of that vendor's technologies.
+    vendorsOf: (id) => {
+      const pack = techs.get(id);
+      return pack?.dialects?.some((d)=>d[2]) ? [...new Set(pack.dialects.map((d)=>d[2]).filter(Boolean))] : pack?.vendor ? [pack.vendor] : [];
+    },
+    vendors: () => [...new Set([...techs.keys()].flatMap((id)=>PacketWalk.vendorsOf(id)))],
+    techsFor: (vendor) => [...techs.values()].filter((t)=>PacketWalk.vendorsOf(t.id).includes(vendor)),
+    dialectFor: (id, vendor) => techs.get(id)?.dialects?.find((d)=>d[2]===vendor)?.[0],
+    // A ?vendor= value: a dialect ID (eos) or a vendor name in any case (arista) → the vendor name.
+    vendorOfDialect: (value) => {
+      if (!value) return undefined;
+      const v = String(value).toLowerCase(), all = [...techs.values()];
+      return all.flatMap((t)=>t.dialects??[]).find((d)=>d[0]===v&&d[2])?.[2] ??
+        all.flatMap((t)=>PacketWalk.vendorsOf(t.id)).find((name)=>name.toLowerCase()===v);
+    },
     techs: () => [...techs.values()],
     layout: {clos, fabric},
     topology,

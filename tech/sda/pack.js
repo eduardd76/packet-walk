@@ -8,6 +8,7 @@
 
   Core.registerTech({
     id:"sda",
+    vendor:"Cisco",
     name:"Cisco SD-Access",
     title:"Cisco SD-Access Fabric",
     sample:Config.demo,

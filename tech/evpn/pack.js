@@ -14,7 +14,7 @@
   const make=(dialect)=>({
     id:"evpn",
     dialect,
-    dialects:[["nxos","Cisco NX-OS"],["eos","Arista EOS"]],
+    dialects:[["nxos","Cisco NX-OS","Cisco"],["eos","Arista EOS","Arista"]],
     name:"VXLAN EVPN",
     title:"VXLAN EVPN Fabric",
     sample:Config.demo,

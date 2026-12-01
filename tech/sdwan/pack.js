@@ -8,6 +8,7 @@
 
   Core.registerTech({
     id:"sdwan",
+    vendor:"Cisco",
     name:"Cisco SD-WAN",
     title:"Cisco SD-WAN Overlay",
     sample:Config.demo,

@@ -8,6 +8,7 @@
 
   Core.registerTech({
     id:"mpls",
+    vendor:"Cisco",
     name:"MPLS L3VPN + SR",
     title:"MPLS L3VPN Provider Core",
     sample:Config.demo,

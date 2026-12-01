@@ -67,6 +67,7 @@ const PacketWalk = require("../../core/registry.js");
 require("./pack.js");
 test("the EVPN pack offers Cisco NX-OS and Arista EOS, NX-OS first", () => {
   assert.deepEqual(PacketWalk.dialects("evpn").map(([d]) => d), ["nxos", "eos"]);
+  assert.deepEqual(PacketWalk.vendorsOf("evpn"), ["Cisco", "Arista"]);
   assert.equal(PacketWalk.tech("evpn").dialect, "nxos");
   assert.equal(PacketWalk.tech("evpn", "eos").trace(C.demo, C.validate(C.demo), {source:"web1", destination:"web2"}).dialect, "eos");
 });

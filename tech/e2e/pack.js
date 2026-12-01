@@ -10,6 +10,7 @@
 
   Core.registerTech({
     id:"e2e",
+    vendor:"Cisco",
     name:"End to end",
     title:"Data centre to branch",
     sample:Config.demo,

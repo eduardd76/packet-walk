@@ -13,6 +13,10 @@ for (const dir of fs.readdirSync(techDir)) {
   if (fs.existsSync(file)) require(file);
 }
 
+test("every technology pack names its vendor (the header lists vendors first)", () => {
+  for (const t of PacketWalk.techs()) assert.ok(PacketWalk.vendorsOf(t.id).length, t.id + " needs vendor (or a vendor per dialect)");
+});
+
 test("at least one technology pack is registered", () => {
   assert.ok(PacketWalk.techs().length >= 1);
 });

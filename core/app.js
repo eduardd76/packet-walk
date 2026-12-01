@@ -3,21 +3,27 @@
 const $ = (id) => document.getElementById(id);
 // The active technology pack: ?tech=<id> in the URL, else the last one used, else the first registered.
 const techKey="packetwalk.tech";
-// A pack with dialects (vendors) is loaded as the variant for ?vendor=<id>, else the last one used for it.
-const tech=(()=>{
-  const params=new URLSearchParams(location.search);
-  let id=params.get("tech");
-  try { id??=localStorage.getItem(techKey); } catch { /* per-viewer convenience only */ }
+// Vendor first: ?vendor=<vendor or dialect> (else the last one used) picks the vendor, and the header lists only that
+// vendor's technologies. A link to a technology the vendor lacks switches to the technology's own vendor; a vendor
+// asked for without a technology opens that vendor's first one. A pack with dialects loads its variant for the vendor.
+const vendorKey="packetwalk.vendor";
+const {tech,vendor}=(()=>{
+  const params=new URLSearchParams(location.search), read=(key)=>{ try { return localStorage.getItem(key); } catch { return null; } };
+  const askedTech=PacketWalk.tech(params.get("tech"))?params.get("tech"):null;
+  const askedVendor=PacketWalk.vendorOfDialect(params.get("vendor"));
+  let id=askedTech??read(techKey);
   if (!PacketWalk.tech(id)) id=PacketWalk.techs()[0].id;
-  let dialect=params.get("vendor");
-  try { dialect??=localStorage.getItem("packetwalk."+id+".dialect"); } catch { /* per-viewer convenience only */ }
-  return PacketWalk.tech(id,dialect);
+  let vendor=askedVendor??PacketWalk.vendorOfDialect(read(vendorKey));
+  const here=PacketWalk.vendorsOf(id);
+  if (here.length&&!here.includes(vendor)) {
+    if (askedVendor&&!askedTech&&PacketWalk.techsFor(askedVendor).length) id=PacketWalk.techsFor(askedVendor)[0].id;
+    else vendor=here[0];
+  }
+  return {tech:PacketWalk.tech(id,PacketWalk.dialectFor(id,vendor)),vendor:vendor??PacketWalk.vendorsOf(id)[0]};
 })();
 try {
   localStorage.setItem(techKey,tech.id);
-  // Remember a vendor only when it was really chosen (a mistyped ?vendor= must not overwrite the saved one).
-  const asked=new URLSearchParams(location.search).get("vendor");
-  if (tech.dialect&&(asked===null||asked===tech.dialect)) localStorage.setItem("packetwalk."+tech.id+".dialect",tech.dialect);
+  if (vendor) localStorage.setItem(vendorKey,vendor);
 } catch { /* ignore */ }
 const ui=tech.ui??{}, UC=tech.useCases;
 const demo=tech.sample, validate=tech.validate;
@@ -801,7 +807,7 @@ function draw(now) {
 // ---- Static, per-technology page content ----
 function renderTechChrome() {
   document.title="Packet Walk · "+tech.name;
-  $("tech-name").textContent=tech.name;
+  $("tech-name").textContent=tech.name+(tech.dialect?" · "+PacketWalk.dialects(tech.id).find(([d])=>d===tech.dialect)[1]:"");
   $("title").replaceChildren(ui.title??tech.title??tech.name,Object.assign(document.createElement("span"),{textContent:"."}));
   $("title").title=ui.tagline??"";
   $("editor-intro").textContent=ui.editorIntro??"Import a JSON file or edit it below. Valid configurations are saved in this browser.";
@@ -825,25 +831,24 @@ function renderTechChrome() {
   });
   $("notes").replaceChildren(...notes,...(ui.links?.length?[links]:[]));
   $("model-notes").hidden=!notes.length;
-  // Technology picker, shown only when more than one pack is loaded.
-  const all=PacketWalk.techs();
-  $("tech-picker").hidden=all.length<2;
-  fillSelect("tech",all.map(({id,name})=>[id,name]),tech.id);
-  // The same choice as tabs (links, so each technology has its own URL); phones keep the select.
-  $("tech-tabs").replaceChildren(...all.map(({id,name})=>{
-    const a=Object.assign(document.createElement("a"),{href:"?tech="+encodeURIComponent(id),textContent:name});
-    if (id===tech.id) a.setAttribute("aria-current","page");
+  // Vendor, then that vendor's technologies: tabs (links, so each choice has its own URL); phones keep the selects.
+  // A vendor link keeps the current technology when the vendor has it; a new choice reloads the page.
+  const vendors=PacketWalk.vendors(), all=vendor?PacketWalk.techsFor(vendor):PacketWalk.techs();
+  const href=(v,id)=>"?"+(v?"vendor="+encodeURIComponent(v.toLowerCase()):"")+(id?(v?"&":"")+"tech="+encodeURIComponent(id):"");
+  const keep=(v)=>PacketWalk.vendorsOf(tech.id).includes(v)?tech.id:null;
+  $("tech-picker").hidden=all.length<2&&vendors.length<2;
+  $("vendor-group").hidden=vendors.length<2;
+  const tabs=(nav,items,current)=>$(nav).replaceChildren(...items.map(([link,text,on])=>{
+    const a=Object.assign(document.createElement("a"),{href:link,textContent:text});
+    if (on) a.setAttribute("aria-current","page");
     return a;
   }));
-  $("tech").onchange=()=>{ location.search="?tech="+encodeURIComponent($("tech").value); };
-  // Vendor picker, shown only for a technology with more than one dialect. A new vendor reloads the page,
-  // like a new technology; the lab and the use case stay (same storage keys).
-  const dialects=PacketWalk.dialects(tech.id);
-  $("vendor-label").hidden=$("vendor").hidden=dialects.length<2;
-  if (dialects.length>1) {
-    fillSelect("vendor",dialects,tech.dialect);
-    $("vendor").onchange=()=>{ location.search="?tech="+encodeURIComponent(tech.id)+"&vendor="+encodeURIComponent($("vendor").value); };
-  }
+  tabs("vendor-tabs",vendors.map((v)=>[href(v,keep(v)),v,v===vendor]));
+  tabs("tech-tabs",all.map(({id,name})=>[href(vendor,id),name,id===tech.id]));
+  fillSelect("vendor",vendors.map((v)=>[v,v]),vendor);
+  fillSelect("tech",all.map(({id,name})=>[id,name]),tech.id);
+  $("vendor").onchange=()=>{ location.search=href($("vendor").value,keep($("vendor").value)); };
+  $("tech").onchange=()=>{ location.search=href(vendor,$("tech").value); };
 }
 renderTechChrome();
 

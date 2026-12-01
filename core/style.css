@@ -319,7 +319,7 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 .top .tech-tabs a[aria-current=page]{background:var(--tech);color:#14102a;box-shadow:0 0 14px #b5a8fb55}
 .tech-tabs a:active{transform:scale(.97)}
 .tech-picker select{display:none}
-.tech-picker select.vendor{display:block;color:var(--tech);border-color:var(--tech-line);background:#120f22;font-weight:600}.tech-picker .vendor-label{margin-left:6px}
+.vendor-group{display:flex;align-items:center;gap:8px;margin-right:6px}.vendor-group[hidden]{display:none}
 /* Many technologies: the active tab already names the technology, so the breadcrumb and label go first; then tighter tabs; then the select. */
 @media(max-width:1280px){.brand>span{display:none}.tech-picker .tp-label{display:none}}
 @media(max-width:1200px){.top .tech-tabs a{padding:6px 9px;font-size:12px}}
@@ -381,4 +381,7 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 /* Legs (step.leg): each strip cell's rule takes its leg's colour, faint until the packet has passed it. */
 .stages button[data-leg]{border-top-color:color-mix(in srgb,var(--leg) 40%,#38474d)}.stages button[data-leg].done{border-top-color:var(--leg);color:#c4d6dc}.stages button[data-leg][aria-current=step]{border-top-color:var(--mint)}
 /* Phones: with a vendor picker the header needs two rows — brand and links, then the pickers. */
-@media(max-width:600px){.top:has(#vendor:not([hidden])){flex-wrap:wrap;row-gap:8px}.top:has(#vendor:not([hidden])) .tech-picker{order:3;width:100%;margin-left:0}.top:has(#vendor:not([hidden])) .tech-picker select{flex:1;min-width:0}.top:has(#vendor:not([hidden])) .top-links{margin-left:auto}}
+@media(max-width:600px){.top:has(#vendor-group:not([hidden])){flex-wrap:wrap;row-gap:8px}.top:has(#vendor-group:not([hidden])) .tech-picker{order:3;width:100%;margin-left:0}.top:has(#vendor-group:not([hidden])) .tech-picker select{flex:1;min-width:0}.top:has(#vendor-group:not([hidden])) .vendor-group{flex:0 1 40%;margin-right:0}.top:has(#vendor-group:not([hidden])) .top-links{margin-left:auto}}
+/* With vendor and technology tabs the header is full: the breadcrumb goes first, and the brand never wraps. */
+.brand strong{white-space:nowrap}
+@media(max-width:1560px){.top:has(#vendor-group:not([hidden])) .brand>span{display:none}}

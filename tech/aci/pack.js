@@ -10,6 +10,7 @@
 
   Core.registerTech({
     id:"aci",
+    vendor:"Cisco",
     name:"Cisco ACI",
     title:"Cisco ACI Fabric",
     sample:Config.demo,
