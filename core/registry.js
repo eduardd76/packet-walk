@@ -228,7 +228,9 @@ const PacketWalk = (() => {
       if (!value) return undefined;
       const v = String(value).toLowerCase().replace(/\s+/g,""), all = [...techs.values()];
       return all.flatMap((t)=>t.dialects??[]).find((d)=>d[0]===v&&d[2])?.[2] ??
-        all.flatMap((t)=>PacketWalk.vendorsOf(t.id)).find((name)=>name.toLowerCase().replace(/\s+/g,"")===v);
+        all.flatMap((t)=>PacketWalk.vendorsOf(t.id)).find((name)=>name.toLowerCase().replace(/\s+/g,"")===v) ??
+        // One word of a multi-word vendor name (aruba → HPE Aruba).
+        all.flatMap((t)=>PacketWalk.vendorsOf(t.id)).find((name)=>/\s/.test(name)&&name.toLowerCase().split(/\s+/).includes(v));
     },
     techs: () => [...techs.values()],
     layout: {clos, fabric},
