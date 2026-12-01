@@ -273,10 +273,11 @@ Pick **MPLS ▾ → SR-TE + TI-LFA** (or open `?tech=mpls&flavor=te`). Same lab,
 | B1 → B2 | TCP/443 | No color: IGP path PE1 → P1 → P2 → PE2; push 16004 \| 24007; delivered |
 | A1 → A3 | TCP/443 | Color 200 → TO-PE3; push 16006 \| 24101 \| 24006; P1 swaps 16006; P2 pops 16006 (PHP); P3 pops its adjacency SID 24101 and sends on its link to PE3; PE3 (no prefix-SID) reads 24006; delivered |
 | A1 → A2 | TCP/443, link P1–P2 failed | PE1 pushes 16004 \| 24006 toward P1 as before. PLR P1: post-convergence path P1 → PE1 → P2 → PE2; repair list 16001 (PE1, popped at once by P1: PHP) and adjacency PE1→P2 24101; on the wire 24101 \| 16004 \| 24006; PE1 pops 24101 and sends on the PE1–P2 link; P2 pops 16004; delivered |
-| A1 → A2 | TCP/443, P1 failed | PLR PE1: post-convergence path PE1 → P2 → PE2; repair list = PE1's own adjacency to P2 (picks the interface, not pushed); 16004 \| 24006 leave on the PE1–P2 link; P2 pops; delivered |
+| A1 → A2 | TCP/443, P1 failed | PLR PE1: post-convergence path PE1 → P2 → PE2; P2 is a direct neighbour in Q-space (node-protecting LFA): no repair labels; 16004 \| 24006 leave on the PE1–P2 link; P2 pops; delivered |
 | A1 → A2 | TCP/443, link P1–P2 failed, converged | New shortest path PE1 → P2 → PE2 (metric 40); push 16004 \| 24006; no repair labels; delivered |
 | A1 → A2 | TCP/443, P1 failed, converged | The same path and labels; delivered |
 | A1 → A2 | TCP/443, link P2–PE2 failed | No path to PE2 avoids the link: no TI-LFA backup, dropped at P2 (after convergence: next hop unreachable at PE1) |
+| B1 → B2-voice | TCP/443, link PE1–P2 failed | PE1 sees its own first-hop link fail and invalidates AVOID-P1 at once: the colored route falls back to the IGP path PE1 → P1 → P2 → PE2 (push 16004 \| 24007); delivered |
 | B1 → B2-voice | TCP/443, link PE1–P2 failed, converged | AVOID-P1 needs the failed adjacency, so it is invalid; the colored route falls back to the IGP path through P1; delivered |
 
 The repair list follows the PLR's post-convergence path with the fewest segments that the other routers' pre-failure tables forward correctly: the node SID of the farthest node whose pre-failure shortest path is that stretch of the path, else the adjacency SID of the next link. Not modelled: Flex-Algo, SRv6, PCE, microloop avoidance, SRLG, bandwidth constraints (see the flavor's **Model scope** panel).
