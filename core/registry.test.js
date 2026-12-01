@@ -64,6 +64,20 @@ test("tech(id, dialect, flavor) returns the flavor variant, falling back to the 
   assert.equal(PacketWalk.tech("acme-only", undefined, "f2").id, "acme-only");
 });
 
+// Flavor labels per dialect: a pack with dialects and flavors may name a flavor differently for each vendor.
+const both = {id:"dialect-flavor-fixture",name:"Both",sample:{},validate:()=>({}),trace:()=>({}),useCases:{packs:[]},
+  dialects:[["c1","Cee One","Cee"],["d1","Dee One","Dee"]]};
+const bothVariant = (d) => ({...both, dialect:d, flavors:[["s","Switching ("+(d === "d1" ? "VRRP" : "HSRP")+")"],["r","Routing"]], forFlavor:(f) => ({...both, dialect:d, flavor:f})});
+PacketWalk.registerTech({...bothVariant("c1"), forDialect:bothVariant});
+test("flavors(id, dialect) reads the labels of that dialect's variant; without a dialect, the registered pack's", () => {
+  assert.deepEqual(PacketWalk.flavors("dialect-flavor-fixture", "d1"), [["s","Switching (VRRP)"],["r","Routing"]]);
+  assert.deepEqual(PacketWalk.flavors("dialect-flavor-fixture", "c1"), [["s","Switching (HSRP)"],["r","Routing"]]);
+  assert.deepEqual(PacketWalk.flavors("dialect-flavor-fixture"), [["s","Switching (HSRP)"],["r","Routing"]]);
+  assert.deepEqual(PacketWalk.flavors("dialect-flavor-fixture", "zz"), [["s","Switching (HSRP)"],["r","Routing"]], "an unknown dialect: the registered labels");
+  assert.deepEqual(PacketWalk.flavors("flavor-fixture", "d1"), [["f1","First"],["f2","Second"]], "a pack without dialects ignores the dialect");
+  assert.deepEqual(PacketWalk.flavors("nothing-here", "d1"), []);
+});
+
 test("a vendor name matches without spaces (?vendor=paloalto)", () => {
   PacketWalk.registerTech({id:"space-fixture",name:"S",vendor:"Palo Fixture",sample:{},validate:()=>({}),trace:()=>({}),useCases:{packs:[]}});
   assert.equal(PacketWalk.vendorOfDialect("palofixture"), "Palo Fixture");

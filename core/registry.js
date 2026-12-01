@@ -212,7 +212,12 @@ const PacketWalk = (() => {
       if (!v?.flavors?.length) return v;
       return v.forFlavor(v.flavors.some(([f])=>f===flavor) ? flavor : v.flavors[0][0]);
     },
-    flavors: (id) => techs.get(id)?.flavors ?? [],
+    // A flavor's label may differ per dialect (Campus: HSRP on Cisco, VRRP on HPE Aruba): with a dialect, the flavors
+    // come from that dialect's variant; without one (or one the pack lacks), from the pack as registered.
+    flavors: (id, dialect) => {
+      const pack = techs.get(id);
+      return (dialect && pack?.dialects?.some(([d])=>d===dialect) ? pack.forDialect(dialect) : pack)?.flavors ?? [];
+    },
     dialects: (id) => techs.get(id)?.dialects ?? [],
     // Vendors: a dialect may name its vendor ([id, label, vendor]); a pack without dialects may name one (vendor).
     // The header picks a vendor first, then one of that vendor's technologies.
