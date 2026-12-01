@@ -30,15 +30,20 @@ const snapshot = (dialect) => Object.fromEntries(FLAVORS.flatMap((f) => {
   return [...runsOf(tech, false), ["ui/" + f, uiOf(tech)]];
 }).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))]));
 
-const baselineFile = path.join(__dirname, "iosxr-baseline.json");
-if (process.env.MPLS_BASELINE === "write") fs.writeFileSync(baselineFile, JSON.stringify(snapshot("iosxr"), null, 1) + "\n");
-
-test("IOS XR output (every preset of every flavor, and the use-case texts) is unchanged by the dialect work", () => {
-  assert.ok(fs.existsSync(baselineFile), "tech/mpls/iosxr-baseline.json is the IOS XR guard; regenerate it (MPLS_BASELINE=write) only for an intended IOS XR change");
-  const base = JSON.parse(fs.readFileSync(baselineFile, "utf8")), now = snapshot("iosxr");
+// One pinned snapshot per dialect: <dialect>-baseline.json (MPLS_BASELINE=write rewrites IOS XR, EOS_BASELINE=write EOS).
+const baselineFile = (dialect) => path.join(__dirname, dialect + "-baseline.json");
+const pinned = [["iosxr", "IOS XR", "MPLS_BASELINE"], ["eos", "EOS", "EOS_BASELINE"]];
+for (const [dialect, , env] of pinned) if (process.env[env] === "write") fs.writeFileSync(baselineFile(dialect), JSON.stringify(snapshot(dialect), null, 1) + "\n");
+const sameAsBaseline = (dialect, env) => {
+  const file = baselineFile(dialect);
+  assert.ok(fs.existsSync(file), "tech/mpls/" + dialect + "-baseline.json is the " + dialect + " guard; regenerate it (" + env + "=write) only for an intended change");
+  const base = JSON.parse(fs.readFileSync(file, "utf8")), now = snapshot(dialect);
   assert.deepEqual(Object.keys(now), Object.keys(base));
   for (const k of Object.keys(base)) assert.deepEqual(now[k], base[k], k);
-});
+};
+
+test("IOS XR output (every preset of every flavor, and the use-case texts) is unchanged by the dialect work", () => sameAsBaseline("iosxr", "MPLS_BASELINE"));
+test("EOS output (every preset of every flavor, and the use-case texts) is unchanged by the Junos work", () => sameAsBaseline("eos", "EOS_BASELINE"));
 
 test("the MPLS pack offers Cisco IOS XR and Arista EOS, IOS XR first, and every flavor in both", () => {
   assert.deepEqual(PacketWalk.dialects("mpls").map(([d]) => d), ["iosxr", "eos"]);
