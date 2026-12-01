@@ -16,6 +16,8 @@ const kit = P.forDialect("aoscx");
 const presets = kit.packs.flatMap((u) => u.presets.map((p) => [u.id + "/" + p.id, p, u]));
 const available = presets.filter(([, p]) => kit.available(p, demo));
 const run = (p, dialect, cfg = demo) => M.trace(cfg, C.validate(cfg), {...P.resolveFlow(p, cfg), dialect});
+// NX-OS packets as this vendor prints them: the same headers, MACs in colon form.
+const colonPackets = (stack) => stack && stack.map((l) => ({...l, fields: l.fields.map(([k, v]) => [k, PacketWalk.net.colonMacs(v)])}));
 const from0 = () => step(M.trace(demo, index, {source: "web4", destination: "web1", protocol: "TCP", dstPort: 443, dialect: "aoscx"}), "ingress");
 const flow = (f) => M.trace(demo, index, {protocol: "TCP", dstPort: 443, ...f, dialect: "aoscx"});
 
@@ -40,15 +42,15 @@ test("the EVPN pack offers HPE Aruba AOS-CX, vendor HPE Aruba, last in the list"
   assert.equal(t.trace(demo, index, {source: "web1", destination: "web2"}).dialect, "aoscx");
 });
 
-test("every preset is available and equals NX-OS step for step and packet for packet, with a command on every step", () => {
+test("every preset is available and equals NX-OS step for step and packet for packet (MACs in colon form), with a command on every step", () => {
   assert.equal(available.length, presets.length);
   for (const [id, p] of available) {
     const cx = run(p, "aoscx"), nx = run(p, "nxos");
     assert.equal(cx.dialect, "aoscx");
     assert.equal(cx.outcome, nx.outcome, id);
     assert.deepEqual(cx.steps.map((s) => s.id + "@" + s.at), nx.steps.map((s) => s.id + "@" + s.at), id);
-    assert.deepEqual(cx.steps.map((s) => s.packet), nx.steps.map((s) => s.packet), id);
-    assert.deepEqual(cx.packet, nx.packet, id);
+    assert.deepEqual(cx.steps.map((s) => s.packet), nx.steps.map((s) => colonPackets(s.packet)), id);
+    assert.deepEqual(cx.packet, colonPackets(nx.packet), id);
     for (const s of cx.steps) assert.ok(s.check?.cmd && s.check.why && s.check.on, id + " " + s.id + " has a command");
   }
 });

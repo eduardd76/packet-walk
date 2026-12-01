@@ -424,9 +424,9 @@ const CampusRouting = (() => {
     if (!I) throw new Error("This lab has no routing part (routers, rlinks, …).");
     const {protocol="TCP",dstPort=443}=flow, srcPort=flow.srcPort??51000, down=flow.unavailableSpine, noNhs=Boolean(flow.noNextHopSelf);
     const net=compute(cfg,I,{down,noNhs}), R=(id)=>I.R.get(id);
-    // AOS-CX: the same walk in AOS-CX words and commands; areas dotted, MACs in colon form (packets keep the lab's values).
+    // AOS-CX: the same walk in AOS-CX words and commands; areas dotted, MACs in colon form (CampusLab.trace also puts the x-ray in colon form).
     const cx=flow.dialect==="aoscx", dx=(xe,aoscx)=>cx?aoscx:xe;
-    const M=(mac)=>cx&&mac?String(mac).replace(/\./g,"").replace(/(..)(?=.)/g,"$1:"):mac, area=(a)=>cx?ipString(a):String(a);
+    const M=(mac)=>cx?Core.net.colonMac(mac):mac, area=(a)=>cx?ipString(a):String(a);
     const rt=(X,r)=>routeText(net,X,r,cx), short=(r)=>cx?cxShort(r):r.proto==="connected"?"C "+r.prefix:r.code+" "+r.prefix+" ["+r.ad+"/"+r.metric+"]";
     const src=I.hosts.get(flow.source), dstHost=I.hosts.get(flow.destination), target=I.targets.get(flow.destination);
     const dst=dstHost??target, dstIp=dst.ip, srcNet=src&&I.nets.get(src.network);

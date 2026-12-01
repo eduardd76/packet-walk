@@ -29,7 +29,7 @@ test("inside → Internet: no VIP, route via port3, policy 1 accepts with policy
   for (const id of ["dnat", "route", "policy", "setup"]) assert.deepEqual(ip(step(run, id)), {src: "10.1.1.10", dst: "198.51.100.20"}, id + " sees the real source");
   assert.deepEqual(ip(step(run, "snat")), {src: "203.0.113.1", dst: "198.51.100.20"}, "policy NAT: the outgoing interface address");
   assert.ok(step(run, "snat").packet.find((l) => l.id === "l4").approx.includes("ports"), "the NAT port is illustrative");
-  assert.equal(step(run, "egress").packet[0].fields[0][1], "5000.0001.0000");
+  assert.equal(step(run, "egress").packet[0].fields[0][1], "50:00:00:01:00:00", "MACs in colon form");
   assert.equal(step(run, "ingress").check.on, "FG-1");
   assert.match(step(run, "ingress").check.cmd, /^diagnose debug flow filter addr 10\.1\.1\.10/);
   assert.match(step(run, "ingress").check.why, /received a packet\(proto=6, 10\.1\.1\.10:51000->198\.51\.100\.20:443\).* from port1/);

@@ -11,6 +11,7 @@
 //   (tunnel-te1 from PE1 to PE2 → PE1-to-PE2; PE1-to-PE2-2 for a second one between the same two routers).
 //   The lab file keeps whatever names were typed; only what a walk shows changes.
 const MplsDialects = (() => {
+  const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const list=[["iosxr","Cisco IOS XR","Cisco"],["eos","Arista EOS","Arista"],["junos","Juniper Junos","Juniper"]];
   // dx(IOS XR, EOS, Junos): the text of the walk's dialect; a Junos text not written yet shows as a marker the tests catch.
   const picker=(dialect)=>dialect==="eos"?(xr,eo)=>eo:dialect==="junos"?(xr,eo,jn)=>jn===undefined?"[junos?]":jn:(xr)=>xr;
@@ -52,7 +53,8 @@ const MplsDialects = (() => {
     .replace(/\bRTs? (\d+:\d+(?:, \d+:\d+)*)(?: ≠ (\d+:\d+))?/g,(m,l,r)=>target(l)+(r?" ≠ target:"+r:""))
     .replace(/\bimports only (\d+:\d+(?:, \d+:\d+)*)/g,(m,l)=>"imports only "+target(l))
     .replace(/\b[Bb]ridge domain\b/g,(m)=>m[0]==="B"?"VPLS instance":"VPLS instance");
-  // A Junos run with those words in every step's prose, facts and badges (the check text is Junos already).
+  // A Junos run with those words in every step's prose, facts and badges (the check text is Junos already),
+  // and MACs in Junos colon form everywhere, the x-ray included.
   function junosRun(run) {
     for (const s of run.steps) {
       for (const k of ["label","title","detail"]) s[k]=junosWords(s[k]);
@@ -61,7 +63,7 @@ const MplsDialects = (() => {
       if (s.check) s.check={...s.check,why:junosWords(s.check.why)};
     }
     for (const k of ["stopText","deliverText"]) if (run[k]) run[k]=junosWords(run[k]);
-    return run;
+    return Core.net.colonRun(run);
   }
   // An LSP is named after its routers: PE1-to-PE2, then PE1-to-PE2-2, -3 … for later tunnels between the same two.
   function junosLsp(t,cfg) {

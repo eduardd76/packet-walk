@@ -156,6 +156,25 @@ const PacketWalk = (() => {
       for (let n=base+256;n<2**32;n+=1) if (n%256>0&&n%256<255&&!used.has(n)) return net.ipString(n);
       return fallback;
     },
+    // Junos, AOS-CX, PAN-OS and FortiOS print MACs in colon form: 0050.5600.0101 → 00:50:56:00:01:01 (other values unchanged).
+    colonMac: (mac) => net.isMac(mac)?mac.replace(/\./g,"").match(/../g).join(":").toLowerCase():mac,
+    // Every dotted MAC in a text; exactly three groups, so a longer dotted value (an ESI) is left alone.
+    colonMacs: (text) => typeof text==="string"?text.replace(/(?<![0-9a-f]\.)\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b(?!\.[0-9a-f])/gi,net.colonMac):text,
+    // A run in colon form: step prose, facts and commands, the x-ray values (layer IDs and keys stay) and the outcome texts.
+    // Layers and facts are copied, never edited in place, so values shared with other runs are untouched.
+    colonRun(run) {
+      const c=net.colonMacs, stack=(p)=>p&&p.map((l)=>({...l,fields:l.fields.map(([k,v])=>[k,c(v)])}));
+      for (const k of ["deliverText","stopText","host"]) if (typeof run[k]==="string") run[k]=c(run[k]);
+      if (run.packet) run.packet=stack(run.packet);
+      for (const s of run.steps??[]) {
+        for (const k of ["label","title","detail","result"]) if (typeof s[k]==="string") s[k]=c(s[k]);
+        if (typeof s.badge?.text==="string") s.badge={...s.badge,text:c(s.badge.text)};
+        if (s.facts) s.facts=s.facts.map((f)=>f.map(c));
+        if (s.check) s.check={...s.check,cmd:c(s.check.cmd),why:c(s.check.why)};
+        if (s.packet) s.packet=stack(s.packet);
+      }
+      return run;
+    },
     macNumber: (mac) => net.isMac(mac)?parseInt(mac.replace(/\./g,""),16):null,
     macString: (n) => n.toString(16).padStart(12,"0").replace(/(.{4})(?=.)/g,"$1."),
     // The next MAC after the highest one in use (48-bit values fit a JS number exactly).

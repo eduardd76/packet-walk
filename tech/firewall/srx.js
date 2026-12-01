@@ -25,7 +25,7 @@ const SrxLab = (() => {
   const shift=(ip,from,to)=>ipString(to.network+(ipNumber(ip)-from.network));
   const SCORE={interface:3,zone:2,routingInstance:1};
   // Junos prints MACs in colon form: 5000.0001.0002 → 50:00:00:01:00:02.
-  const jmac=(m)=>m&&/^[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}$/i.test(m)?m.replace(/\./g,"").match(/../g).join(":").toLowerCase():m;
+  const jmac=Core.net.colonMac;
   const ctxKind=(c)=>Object.keys(c??{}).find((k)=>k in SCORE);
   const ctxText=(c,S)=>c.interface!==undefined?"interface "+S.interfaces[c.interface]:c.zone!==undefined?"zone "+c.zone:"routing-instance "+c.routingInstance;
 

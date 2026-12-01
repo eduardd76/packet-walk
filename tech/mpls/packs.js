@@ -164,7 +164,7 @@ const MplsPacks = (() => {
   for (const p of packs) p.flavor="l3vpn";
   const base=Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,entitiesFor});
   const kits=new Map([["l3vpn",base]]);
-  function dialectKit(id,kit,texts,mapCfg) {
+  function dialectKit(id,kit,texts,mapCfg,macs=(t)=>t) {
     const why=texts.unavailable??(()=>undefined);
     const dPacks=kit.packs.map((u)=>{
       const o=texts.packs?.[u.id]??{};
@@ -173,8 +173,9 @@ const MplsPacks = (() => {
     const available=(preset,cfg)=>!why(preset,cfg)&&kit.available(preset,cfg);
     const dKit=Core.useCaseKit({schema:kit.schema,typeLabels:kit.typeLabels,packs:dPacks,available,resolveFlow:kit.resolveFlow,
       entitiesFor:kit.entitiesFor,unavailableReason:(preset,cfg)=>why(preset,cfg)});
-    // Verify lines name interfaces and tunnels the dialect's way (Gi0/0/0/1 → Ethernet1 or ge-0/0/1.0), like the walk itself.
-    return {...dKit,resolve:(template,cfg)=>dKit.resolve(template,mapCfg(cfg))};
+    // Verify lines name interfaces and tunnels the dialect's way (Gi0/0/0/1 → Ethernet1 or ge-0/0/1.0), like the walk itself,
+    // and MACs the Junos way (colon form; EOS keeps the dotted form).
+    return {...dKit,resolve:(template,cfg)=>macs(dKit.resolve(template,mapCfg(cfg)))};
   }
   function forFlavor(id,dialect) {
     const other=dialect==="eos"||dialect==="junos", key=(other?dialect+":":"")+id;
@@ -183,7 +184,7 @@ const MplsPacks = (() => {
     const Dialects=typeof MplsDialects!=="undefined"?MplsDialects:require("./dialects.js");
     let kit;
     if (dialect==="eos") kit=dialectKit(id,forFlavor(id),f?f.eos??{}:{packs:eos},Dialects.eosConfig);
-    else if (dialect==="junos") kit=dialectKit(id,forFlavor(id),f?f.junos??{}:{packs:junos},Dialects.junosConfig);
+    else if (dialect==="junos") kit=dialectKit(id,forFlavor(id),f?f.junos??{}:{packs:junos},Dialects.junosConfig,Core.net.colonMacs);
     else if (!f) return base;
     else kit=Core.useCaseKit({schema:{...schema,...(f.schema??{})},typeLabels:{...typeLabels,...(f.typeLabels??{})},
       packs:(f.packs??[]).map((p)=>({...p,flavor:id})),available:f.available??available,resolveFlow:f.resolveFlow??resolveFlow,entitiesFor:f.entitiesFor??entitiesFor});

@@ -174,7 +174,9 @@ const PanosLab = (() => {
     })[s.id]?.());
   }
 
-  function trace(cfg,index,flow) {
+  // PAN-OS prints MACs in colon form (show arp all): prose, facts, commands and the x-ray.
+  function trace(cfg,index,flow) { return Core.net.colonRun(walk(cfg,index,flow)); }
+  function walk(cfg,index,flow) {
     if (!index.zoneOf) index=validate(cfg);
     const P=cfg.panos, fw=P.name, protocol=flow.protocol??"TCP", down=flow.unavailableSpine;
     const dstPort=protocol==="ICMP"?0:flow.dstPort??443, srcPort=protocol==="ICMP"?0:flow.srcPort??51000;

@@ -23,13 +23,9 @@ const EvpnLab = (() => {
   const Dialects = typeof EvpnDialects!=="undefined" ? EvpnDialects : require("./dialects.js");
   const subnet=Dialects.util.subnet;
   const dialectOf=(flow)=>Dialects[flow.dialect]??Dialects.nxos;
-  // A dialect with macText (Junos, AOS-CX) prints MACs its own way in step prose and facts; commands do it themselves.
+  // A dialect with macText (Junos, AOS-CX) prints MACs in colon form: step prose, facts, commands and the x-ray.
   // Exactly three dotted groups: a longer dotted value (the AOS-CX ESI 0000.0000.0000.0000.0101) is not a MAC.
-  const macProse=(T,steps)=>{
-    if (!T.macText) return;
-    const fix=(v)=>typeof v==="string"?v.replace(/(?<![0-9a-f]\.)\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b(?!\.[0-9a-f])/gi,T.macText):v;
-    for (const s of steps) { s.title=fix(s.title); s.detail=fix(s.detail); s.facts=s.facts.map((f)=>f.map(fix)); }
-  };
+  const macForm=(T,run)=>T.macText?Core.net.colonRun(run):run;
 
   const BCAST="ffff.ffff.ffff";
   const copies=(n)=>n===1?"1 copy":n+" copies";
@@ -249,11 +245,10 @@ const EvpnLab = (() => {
         esMembers:(es)=>es.leaves.map((id)=>index.leaves.get(id)).sort((a,b)=>Core.net.ipNumber(a.vtep)-Core.net.ipNumber(b.vtep)),
         srcDf:localBias?dfOf(srcEs,srcVni.vlan):undefined};
       for (const s of steps) s.check=D.check(s,ctx);
-      macProse(T,steps);
       const packet=packetsFor(steps,{...ctx,gwMac:cfg.anycastGatewayMac,sameLeaf,protocol,srcPort,dstPort,floodCount:floodList.length,
         arpTarget:gatewayArp?gw(srcVni):dst.ip});
-      return {nodes,links,steps,outcome,spine,unavailableSpine,local,learned,traffic,protocol,dstPort,srcPort,vpc:Boolean(srcPair||dstPair),packet,dialect:D.id,
-        source:src,destination:dst,host:dst.name,flooded:flood,arpTarget:gatewayArp?gw(srcVni):dst.ip,...extra};
+      return macForm(T,{nodes,links,steps,outcome,spine,unavailableSpine,local,learned,traffic,protocol,dstPort,srcPort,vpc:Boolean(srcPair||dstPair),packet,dialect:D.id,
+        source:src,destination:dst,host:dst.name,flooded:flood,arpTarget:gatewayArp?gw(srcVni):dst.ip,...extra});
     };
 
     inStep("ingress","Access","Map the port's VLAN to its VNI",
@@ -544,11 +539,10 @@ const EvpnLab = (() => {
     const result=(extra)=>{
       const ctx={nodes,vrf,host,border,compute,ext,externalIp,route,inbound,local,outcome};
       for (const s of steps) s.check=D.externalCheck(s,ctx);
-      macProse(T,steps);
       const packet=externalPackets(steps,{...ctx,gwMac:cfg.anycastGatewayMac,protocol,srcPort,dstPort});
-      return {nodes,links,steps,outcome,spine,unavailableSpine,local,learned:true,traffic:"unicast",protocol,dstPort,srcPort,
+      return macForm(T,{nodes,links,steps,outcome,spine,unavailableSpine,local,learned:true,traffic:"unicast",protocol,dstPort,srcPort,
         source,destination,host:inbound?ep.name:routerLabel+" → "+externalIp,flooded:false,
-        external:{inbound,ip:externalIp,border:border?.id??null,route:route?.text??null},packet,dialect:D.id,...extra};
+        external:{inbound,ip:externalIp,border:border?.id??null,route:route?.text??null},packet,dialect:D.id,...extra});
     };
     const stop=(at,title,detail,facts,stopText)=>{add(at,"stop","Stop",title,detail,facts);return result({stopText});};
 
