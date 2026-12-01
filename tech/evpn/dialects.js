@@ -20,7 +20,9 @@ const EvpnDialects = (() => {
   const lacpId=(esi)=>esRt(esi).split(":").join("").replace(/(....)(?!$)/g,"$1.");
   // NX-OS derives a type-3 ESI (system-mac + ethernet-segment ID): the lab's type-0 value is never shown as NX-OS output.
   const nxEsi=(es)=>"the segment’s ESI (type 3, derived from system-mac + ethernet-segment "+esNumber(es)+")";
-  const Util={subnet,eosPort,eosEsi,esRt};
+  // Junos names: Eth1/5 → xe-0/0/5, Po20 → ae20 (sub-interfaces keep their unit). Junos prints the ESI as configured (type 0, colon form).
+  const junosPort=(p)=>typeof p!=="string"?p:p.replace(/^Eth(?:ernet)?1\/(\d+)/i,"xe-0/0/$1").replace(/^Po(?:rt-?channel)?(\d+)/i,"ae$1");
+  const Util={subnet,eosPort,eosEsi,esRt,junosPort,colon};
 
   // ---- Words: every vendor-specific phrase the model's step text uses. NX-OS values are today's text. ----
   const NX={
@@ -54,6 +56,7 @@ const EvpnDialects = (() => {
     orphan:"an orphan", orphanOn:(leaf)=>"an orphan port on "+leaf,
     port:(p)=>p, supOn:"ARP suppression is on", supOff:"ARP suppression is off", cache:"suppression cache", cacheTitle:"ARP suppression cache", supLabel:"ARP suppress",
     supFact:"Suppression", underlay:"underlay IGP",
+    svi:(v)=>"Vlan"+v, sviIf:(v)=>"Vlan"+v+" SVI", sviNamed:(vni)=>vni.name+" SVI",
     esi:(es)=>"ESI type 3, derived from system-mac + ethernet-segment "+esNumber(es), esiFact:(es)=>"Type 3, from system-mac + ethernet-segment "+esNumber(es)+" · lab "+es.esi,
     dfTimer:"≈ after the DF election timer (show nve ethernet-segment: DF timer start time)",
     esConfig:(es)=>" The segment is configured with evpn esi multihoming (global) and ethernet-segment "+esNumber(es)+" with a system-mac under "+es.port+" on both leaves; NX-OS derives a type-3 ESI from those two values, and the twin shows the lab’s ESI as is.",
@@ -90,6 +93,7 @@ const EvpnDialects = (() => {
     port:eosPort, supOn:"ARP proxy from EVPN-learned ARP entries is on",
     supOff:"ARP proxy is off (the twin’s per-VNI ARP suppression switch; EOS has no per-VNI knob and normally proxies from EVPN-learned entries)",
     cache:"ARP table (EVPN-learned entry)", cacheTitle:"ARP table (EVPN-learned entry)", supLabel:"ARP proxy", supFact:"ARP proxy", underlay:"underlay routing (eBGP in most Arista designs)",
+    svi:(v)=>"Vlan"+v, sviIf:(v)=>"Vlan"+v+" SVI", sviNamed:(vni)=>vni.name+" SVI",
     esi:(es)=>"ESI "+eosEsi(es.esi), esiFact:(es)=>eosEsi(es.esi),
     dfTimer:"After the 3 s hold timer (designated-forwarder election hold-time)",
     esConfig:(es)=>" The segment is configured under "+eosPort(es.port)+" on both leaves: evpn ethernet-segment, with identifier "+eosEsi(es.esi)+" and route-target import "+esRt(es.esi)+" (the ES-Import route target, which brings in the segment’s Type-4 routes), plus the same lacp system-id under "+eosPort(es.port)+" on both leaves (e.g. "+lacpId(es.esi)+"), so the host’s LACP sees one partner and bundles both links.",
@@ -294,9 +298,150 @@ const EvpnDialects = (() => {
     }
   }
 
+  // ---- Juniper Junos (QFX, ERB): the same steps, Junos words and commands. approx: output wording from memory ----
+  const irb=(v)=>"irb."+v;
+  const JUNOS={
+    // Junos EVPN-VXLAN fabrics do not share a VTEP between leaves (they dual-home with ESI-LAG), so the model ignores the
+    // lab's pairs (noPairs): members are ordinary leaves on their own lo0.0, and a dual-attached host is single-homed on
+    // its leaf. The pair words below remain only as a fallback.
+    noPairs:true, macText:(m)=>colon(m),
+    groupNote:" (the lab’s group, kept for comparison; QFX EVPN-VXLAN fabrics use ingress replication)",
+    esiPort:(es,ips)=>"esi.17xx (ESI "+es.esi+" → VTEPs "+ips+")",
+    dfShare:(es)=>" In default-switch (VLAN-aware bundle) Junos elects one DF per ESI, using the lowest VLAN on the segment, so the same leaf is DF for every VLAN of "+es.name+".",
+    pair:"shared-VTEP pair", member:"pair member", memberWord:"member", orphanParen:" (single-homed)", members:"pair members", pairOf:(n)=>"the lab’s shared-VTEP pair "+n, peerLink:"pair link",
+    peerLinkPort:(p)=>"pair link "+junosPort(p), portChannel:"pair ae interface", vtepWord:"shared VTEP",
+    vniMap:(vlan,vni)=>" (vlan-id "+vlan+" and vxlan vni "+vni+" under the VLAN in vlans)", hashedTo:(pair,names)=>"lab pair "+pair.name+", "+names,
+    gatewayMacSrc:"the mac configured on that IRB unit, the same on every leaf",
+    unknownFlood:"Unknown unicast is flooded like BUM traffic to the VLAN’s flood list, the Junos default. ",
+    macSync:"the lab’s pair shares MAC entries between its members (not a Junos EVPN-VXLAN design)",
+    vtepPort:(ip)=>"vtep.327xx (remote VTEP "+ip+")", pointsTo:(ip)=>"points to a VTEP logical interface (vtep.327xx) for remote VTEP "+ip,
+    survivingMember:"surviving pair member",
+    dualNote:(dst,pair,pips,ingress)=>" "+dst+" is dual-attached to the lab’s pair "+pair.name+", which shares VTEP "+pair.vip+" (members "+pips+"). Junos EVPN-VXLAN fabrics do not share a VTEP between leaves: they dual-home hosts with ESI-LAG, where each leaf keeps its own lo0.0 address (see the ESI card). The twin keeps the lab’s shared next hop, so "+ingress+" sees one.",
+    orphanNote:(dst,leaf,pair)=>" "+dst+" is single-homed to "+leaf+", a member of the lab’s pair "+pair.name+"; the twin keeps the pair’s shared VTEP "+pair.vip+" as next hop (a Junos leaf would advertise its own lo0.0 address).",
+    nextHopFact:(pair)=>pair.vip+" = shared VTEP of the lab’s pair "+pair.name,
+    rmacNote:(leaf,rmac)=>" The twin uses "+leaf+"’s router MAC "+rmac+".",
+    survivorTransit:(down,egress,pair)=>" "+down+" is down, so only "+egress+" still advertises the lab pair’s shared VTEP "+pair.vip+" into the underlay.",
+    ecmpTransit:(pair,names,egress)=>" Both members of the lab’s pair "+pair.name+" advertise its shared VTEP "+pair.vip+" into the underlay, so the spine has equal-cost paths to "+names+"; the twin shows "+egress+".",
+    vipReached:"Shared VTEP reached via",
+    decapOn:(pair)=>"on the lab pair’s shared VTEP "+pair.vip,
+    peerRmac:(rmac)=>", the other pair member’s router MAC; the twin assumes the member routes it. ",
+    peerRmacFact:" = pair member’s router MAC → route",
+    arpSync:" The twin assumes the pair members share ARP entries.",
+    peerLinkTitle:(leaf)=>"Cross the pair link to "+leaf,
+    peerLinkWhy:(from,pair)=>"The packet landed on "+from+" because the route’s next hop is the pair’s shared VTEP "+pair.vip+". ",
+    peerLinkEnd:"Junos EVPN-VXLAN fabrics avoid this: with ESI-LAG each leaf keeps its own VTEP and there is no link between them.",
+    memberLink:" (its link of the pair’s ae interface)", upOnOne:" The ae interface keeps forwarding on the surviving member.",
+    peerLinkLabel:(pair)=>"pair link "+junosPort(pair.peerLink??"")+" · lab design, not Junos",
+    orphan:"single-homed", orphanOn:(leaf)=>"a single-homed port on "+leaf,
+    port:junosPort, supOn:"ARP suppression (proxy ARP from EVPN MAC/IP entries, the Junos default) is on",
+    supOff:"ARP suppression is off (no-arp-suppression under the VLAN)",
+    cache:"EVPN ARP table", cacheTitle:"EVPN ARP table", supLabel:"ARP suppress", supFact:"ARP suppression", underlay:"underlay routing (eBGP in most Junos designs)",
+    svi:irb, sviIf:(v)=>irb(v)+" (IRB) interface", sviNamed:(vni)=>irb(vni.vlan)+" (IRB) interface for "+vni.name,
+    esi:(es)=>"ESI "+es.esi, esiFact:(es)=>es.esi+" (type 0)",
+    dfTimer:"≈ after the DF election hold time (designated-forwarder-election-hold-time, 3 s by default)",
+    esConfig:(es)=>" The segment is configured under "+junosPort(es.port)+" on both leaves: esi "+es.esi+" with all-active, and the same lacp system-id "+esRt(es.esi)+" (with lacp active), so the host’s LACP sees one partner and bundles both links.",
+  };
+
+  function junosCheck(s,c) {
+    const on=c.nodes[s.at]?.label??"Leaf", vrf=c.vrf.name, table=vrf+".inet.0";
+    const ck=(cmd,why,approx=false)=>({on,cmd,why,approx});
+    const macCmd=(ep,vlan)=>"show ethernet-switching table vlan-id "+vlan+" | match "+colon(ep.mac);
+    const remote="show ethernet-switching vxlan-tunnel-end-point remote";
+    const floodList=ck(remote,"Every remote VTEP with VNID "+c.srcVni.vni+" in its list: the flood list for ingress replication, built from each VTEP’s Type-3 (IMET) route.",true);
+    const vip=c.dstPair?.vip;
+    const vteps=(list)=>list.map((l)=>l.vtep).join(", ");
+    const arpOn=(v,ipAddr)=>"show arp no-resolve interface "+irb(v)+" | match "+ipAddr;
+    switch (s.id) {
+      case "ingress":
+        if (c.srcEs) return ck("show lacp interfaces "+junosPort(c.srcEs.port),junosPort(c.srcEs.port)+" is Collecting distributing on its member link. Both leaves send lacp system-id "+esRt(c.srcEs.esi)+", so the host bundles the two links; show configuration interfaces "+junosPort(c.srcEs.port)+" shows esi "+c.srcEs.esi+" and all-active.",true);
+        if (c.src?.vpc) return ck("show interfaces "+c.src.port+" terse",c.src.port+" is up on "+on+" (the lab pair’s interface).");
+        return ck("show ethernet-switching vxlan-tunnel-end-point source","Source VTEP lo0.0 ("+c.srcLeaf.vtep+") with VNID "+c.srcVni.vni+" among its VNIs: vlans maps VLAN "+c.srcVni.vlan+" to it (vxlan vni "+c.srcVni.vni+").",true);
+      case "gateway": return ck("show interfaces "+irb(c.srcVni.vlan)+" terse",irb(c.srcVni.vlan)+" is up with inet "+c.srcVni.gateway+": the same address and the same IRB MAC on every leaf, so it is the anycast gateway.");
+      case "lookup":
+        if (c.gatewayArp) return ck("show interfaces "+irb(c.srcVni.vlan)+" terse","The ARP target "+c.srcVni.gateway.split("/")[0]+" is "+irb(c.srcVni.vlan)+"’s address, configured identically on every leaf.");
+        if (c.suppressed) return ck("show evpn database mac-address "+colon(c.dst.mac)+" extensive",colon(c.dst.mac)+" in VNI "+c.srcVni.vni+" with IP address "+c.dst.ip+", source "+c.dstLeaf.vtep+" (its Type-2 MAC/IP route): the leaf answers the ARP from this binding. On QFX, show ethernet-switching evpn arp-table lists the proxy entries (≈).",true);
+        if (c.localHit) return ck("show evpn arp-table | match "+c.dst.ip,c.dst.ip+" is learned locally on "+c.dst.port+", so the leaf forwards the request to the port instead of replying.",true);
+        if (c.unknown) return ck(macCmd(c.dst,c.srcVni.vlan),"No entry. That is why the frame is flooded.");
+        if (c.arpFlood) return c.ir?floodList:ck(remote,"VNID "+c.srcVni.vni+" is listed with MC-Group-IP "+c.srcVni.replication+": BUM traffic is sent there.",true);
+        if (c.glean) return ck("show route table "+table+" "+c.dst.ip,"Only the Direct route "+Util.subnet(c.dstVni.gateway)+" via "+irb(c.dstVni.vlan)+". There is no /32 for "+c.dst.ip+" yet.");
+        if (c.aliasing&&c.bridged) return ck("show evpn database mac-address "+colon(c.dst.mac)+" extensive",colon(c.dst.mac)+" in VNI "+c.srcVni.vni+" with source ESI "+c.dstEs.esi+(c.esVteps.length>1?": it resolves to remote VTEPs "+c.esVteps.join(" and ")+" through the segment’s A-D routes (aliasing).":": only "+c.esVteps[0]+" remains, "+c.esGone.name+(c.esLink?" withdrew its per-ES A-D route (mass withdrawal).":" is down.")),true);
+        if (c.aliasing) return ck("show route table "+table+" "+c.dst.ip,c.dst.ip+"/32 "+(c.esVteps.length>1?"with a path via "+c.esVteps.join(" and one via ")+" (the second by IP aliasing on the segment’s A-D routes where the release supports it, else one path; multipath under the VRF’s BGP for ECMP)":"via "+c.esVteps[0]+" only, the other leaf of the segment is withdrawn")+", next hop a vtep.327xx interface.",true);
+        if (c.peerHop&&c.local) return ck(macCmd(c.dst,c.srcVni.vlan),"The entry points to the lab pair’s link: the MAC is on the other member’s port.",true);
+        if (vip&&c.bridged) return ck("show route table bgp.evpn.0 evpn-mac-address "+colon(c.dst.mac),"Type-2 routes for "+colon(c.dst.mac)+" with next hop "+vip+", the lab pair’s shared VTEP.",true);
+        if (c.bridged) return c.local?ck(macCmd(c.dst,c.srcVni.vlan),"A local entry on "+c.dst.port+".0."):
+          ck(macCmd(c.dst,c.srcVni.vlan),colon(c.dst.mac)+" on a vtep.327xx logical interface (remote VTEP "+c.dstLeaf.vtep+"), flags DR: it came from a BGP EVPN Type-2 route. show evpn database mac-address "+colon(c.dst.mac)+" shows its source "+c.dstLeaf.vtep+".",true);
+        return c.local?ck(arpOn(c.dstVni.vlan,c.dst.ip),"A local ARP entry on "+irb(c.dstVni.vlan)+"."):
+          ck("show route table "+table+" "+c.dst.ip,c.dst.ip+"/32, protocol EVPN, via "+c.dstLeaf.vtep+" on a vtep.327xx interface (VXLAN, VNI "+c.vrf.l3vni+"; the router MAC "+colon(c.dstLeaf.rmac)+" is in the extensive output).",true);
+      case "stop":
+        if (c.outcome==="unsupported") return ck("show route instance","The two hosts are in different routing instances (VRFs).");
+        if (c.leafDown) return ck(remote,"The remote VTEPs still listed; a host on a single-homed port of the failed leaf is unreachable.",true);
+        if (c.glean) return ck("show route table bgp.evpn.0 | match "+c.dst.ip,"No Type-2 MAC/IP route for "+c.dst.ip+" yet. When the host answers the glean ARP, its leaf advertises one (show evpn arp-table on that leaf shows it first).",true);
+        return ck(remote,"Check which remote VTEPs are listed, and the uplinks to the spines.");
+      case "encap":
+        if (c.flood&&c.ir) return floodList;
+        if (c.flood) return ck(remote,"VNID "+c.srcVni.vni+" with MC-Group-IP "+c.srcVni.replication+": the copy goes to the group, sourced from lo0.0 "+c.srcLeaf.vtep+".",true);
+        if (c.aliasing) return ck("show route table bgp.evpn.0 match-prefix 1:*","Ethernet A-D routes for ESI "+c.dstEs.esi+", per ES and per EVI, from "+c.esVteps.join(" and ")+
+          (c.esLink?". "+c.esGone.vtep+"’s per-ES route is gone (mass withdrawal).":c.esGone?". "+c.esGone.name+" is down, so its routes are gone.":": the VTEPs the MAC is aliased to. "+remote+" lists both."),true);
+        return ck(remote,c.bridged?c.dstLeaf.vtep+" is listed (RVTEP-IP) with its vtep.327xx interface: Junos creates it when it receives that VTEP’s Type-3 (IMET) route.":
+          c.dstLeaf.vtep+" is listed with its vtep.327xx interface. The router MAC "+colon(c.dstLeaf.rmac)+" (the inner destination MAC) comes from the route’s Router MAC community: show route table bgp.evpn.0 evpn-mac-address "+colon(c.dst.mac)+" extensive.",true);
+      case "transit":
+        if (c.flood&&!c.ir) return ck("show pim join extensive "+c.srcVni.replication,"The downstream interfaces toward every leaf that joined the group.",true);
+        if (vip) return ck("show route table inet.0 "+vip,"The lab pair’s shared VTEP, advertised by every member that is up: two equal-cost next hops, or one while a member is down.");
+        return ck("show route table inet.0 "+c.dstLeaf.vtep,"The leaf’s lo0.0 address, learned through the underlay (eBGP or OSPF), often with ECMP paths. The spine uses only this table.");
+      case "decap":
+        if (vip&&!c.flood) return ck("show interfaces lo0.0 terse","lo0.0 here has "+c.nodes[s.at].tep+"; the twin decapsulates the lab pair’s shared VTEP "+vip+" on this member.",true);
+        return c.bridged||c.arp?ck("show evpn instance extensive","VLAN "+c.dstVni.vlan+" with domain ID "+c.dstVni.vni+" (the VNI) and IRB "+irb(c.dstVni.vlan)+" on this leaf: the VNI maps back to the VLAN.",true):
+          ck("show evpn l3-context "+vrf+" extensive",vrf+" with encapsulation VXLAN and VNI "+c.vrf.l3vni+": the L3 VNI selects the VRF.",true);
+      case "egress-lookup":
+        if (c.arpFlood) return ck("show vlans "+c.dstVni.name+" extensive","The interfaces in VLAN "+c.dstVni.vlan+": all of them receive the flooded request.",true);
+        if (c.unknown) return ck(macCmd(c.dst,c.dstVni.vlan),"No entry here either, so the frame is flooded to every interface in VLAN "+c.dstVni.vlan+".");
+        if (c.peerHop) return ck(macCmd(c.dst,c.dstVni.vlan),"The entry points to the lab pair’s link: "+c.dst.name+" is single-homed to "+c.outLeaf.name+".",true);
+        return c.bridged?ck(macCmd(c.dst,c.dstVni.vlan),"A local entry on "+c.dst.port+".0, VLAN "+c.dstVni.vlan+"."):
+          ck(arpOn(c.dstVni.vlan,c.dst.ip),"A local ARP entry for "+c.dst.ip+" on "+irb(c.dstVni.vlan)+".");
+      case "deliver":
+        if (c.gatewayArp) return ck(arpOn(c.srcVni.vlan,c.src.ip),"The leaf learned "+c.src.name+" from its ARP request.");
+        if (c.suppressed) return ck("show route table bgp.evpn.0 evpn-mac-address "+colon(c.dst.mac),"The Type-2 MAC/IP route for "+c.dst.ip+": the source of the reply.",true);
+        if (c.dst.vpc) return ck("show interfaces "+c.dst.port+" terse","The lab pair’s ae interface "+c.dst.port+": up on this member.");
+        if (c.dstEs) return ck("show lacp interfaces "+c.dst.port,c.dst.port+" is Collecting distributing on its member link on "+on+". show evpn instance extensive lists ESI "+c.dstEs.esi+" with this leaf, all-active.",true);
+        return ck("show interfaces "+c.dst.port+" extensive | match packets","Output packets go up as packets leave toward "+c.dst.name+".");
+      case "df": return ck("show evpn instance extensive","ESI "+c.dstEs.esi+": Designated forwarder "+c.esDf.leaf.vtep+(c.esDf.list.length>1?", Backup forwarder "+vteps(c.esDf.list.filter((l)=>l!==c.esDf.leaf)):"")+
+        ", DF election algorithm MOD based. In default-switch (VLAN-aware bundle) Junos elects one DF per ESI, using the lowest VLAN on the segment, so the same leaf is DF for every VLAN of "+c.dstEs.name+"; the twin computes it from VLAN "+c.dstVni.vlan+". show route table bgp.evpn.0 match-prefix 4:* lists the Type-4 routes the election uses.",true);
+      case "local-bias": return ck("show route table bgp.evpn.0 match-prefix 1:*","Per-ES Ethernet A-D routes for ESI "+c.srcEs.esi+" from "+vteps(c.esMembers(c.srcEs))+": "+c.srcLeaf.vtep+" originates one, so BUM from that VTEP is never sent to "+junosPort(c.srcEs.port)+" (local bias).",true);
+      case "peer-link": return ck("show interfaces "+junosPort((c.dstPair??c.srcPair)?.peerLink??"")+" terse","The lab pair’s link, carrying VLAN "+c.dstVni.vlan+" to "+on+". Junos EVPN-VXLAN fabrics use ESI-LAG instead and have no such link.",true);
+      default: return null;
+    }
+  }
+
+  function junosExternal(s,c) {
+    const on=c.nodes[s.at]?.label??"Leaf", vrf=c.vrf.name, table=vrf+".inet.0";
+    const ck=(cmd,why,approx=false)=>({on,cmd,why,approx});
+    const subIf=c.ext?c.ext.port+(c.ext.vlan?"."+c.ext.vlan:""):"";
+    switch (s.id) {
+      case "ingress": return c.inbound?ck("show bgp summary instance "+vrf,"The session to "+c.ext.peer+" is Establ in "+table+", and the router receives the fabric subnets.",true):
+        ck("show ethernet-switching vxlan-tunnel-end-point source","Source VTEP lo0.0 ("+c.compute.vtep+") with VNID "+c.host.vni.vni+": vlans maps VLAN "+c.host.vni.vlan+" to it.",true);
+      case "gateway": return ck("show interfaces "+irb(c.host.vni.vlan)+" terse",irb(c.host.vni.vlan)+" is up with inet "+c.host.vni.gateway+", the same address and MAC on every leaf.");
+      case "lookup":
+        if (c.inbound) return c.local?ck("show arp no-resolve interface "+irb(c.host.vni.vlan)+" | match "+c.host.ip,"A local ARP entry for "+c.host.ip+"."):
+          ck("show route table "+table+" "+c.host.ip,c.host.ip+"/32, protocol EVPN, via "+c.compute.vtep+" on a vtep.327xx interface (VNI "+c.vrf.l3vni+").",true);
+        if (!c.route) return ck("show route table "+table+" "+c.externalIp,"No route covers "+c.externalIp+".");
+        return ck("show route table "+table+" "+c.externalIp,c.local?"The route "+c.route.text+" via "+c.ext.peer+" on "+subIf+", learned over "+c.ext.protocol+".":
+          "The route "+c.route.text+", protocol EVPN, via "+c.border.vtep+" (VNI "+c.vrf.l3vni+"). show route table bgp.evpn.0 match-prefix 5:* shows the Type-5 route behind it.",!c.local);
+      case "encap": return ck("show ethernet-switching vxlan-tunnel-end-point remote",(c.inbound?c.compute:c.border).vtep+" is listed as a remote VTEP.",true);
+      case "transit": return ck("show route table inet.0 "+(c.inbound?c.compute:c.border).vtep,"The leaf’s lo0.0 address, learned through the underlay.");
+      case "decap": return ck("show evpn l3-context "+vrf+" extensive",vrf+" with encapsulation VXLAN and VNI "+c.vrf.l3vni+".",true);
+      case "egress-lookup": return c.inbound?ck("show arp no-resolve interface "+irb(c.host.vni.vlan)+" | match "+c.host.ip,"A local ARP entry on "+irb(c.host.vni.vlan)+"."):
+        ck("show route table "+table+" "+c.externalIp,"The border leaf’s own route "+c.route.text+" via "+c.ext.peer+" on "+subIf+".");
+      case "deliver": return c.inbound?ck("show interfaces "+c.host.port+" extensive | match packets","Output packets go up toward "+c.host.name+"."):
+        ck("show arp no-resolve interface "+subIf+" | match "+c.ext.peer,"The router’s MAC is resolved on "+subIf+".");
+      case "stop": return ck("show route table "+table,"Check which prefixes the VRF has.");
+      default: return null;
+    }
+  }
+
   return {util:Util,
     nxos:{id:"nxos",label:"Cisco NX-OS",terms:NX,check:nxCheck,externalCheck:nxExternal},
-    eos:{id:"eos",label:"Arista EOS",terms:EOS,check:eosCheck,externalCheck:eosExternal}};
+    eos:{id:"eos",label:"Arista EOS",terms:EOS,check:eosCheck,externalCheck:eosExternal},
+    junos:{id:"junos",label:"Juniper Junos",terms:JUNOS,check:junosCheck,externalCheck:junosExternal}};
 })();
 
 if (typeof module!=="undefined") module.exports=EvpnDialects;

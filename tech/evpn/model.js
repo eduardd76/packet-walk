@@ -23,6 +23,12 @@ const EvpnLab = (() => {
   const Dialects = typeof EvpnDialects!=="undefined" ? EvpnDialects : require("./dialects.js");
   const subnet=Dialects.util.subnet;
   const dialectOf=(flow)=>Dialects[flow.dialect]??Dialects.nxos;
+  // A dialect with macText (Junos) prints MACs its own way in step prose and facts; commands do it themselves.
+  const macProse=(T,steps)=>{
+    if (!T.macText) return;
+    const fix=(v)=>typeof v==="string"?v.replace(/\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b/gi,T.macText):v;
+    for (const s of steps) { s.title=fix(s.title); s.detail=fix(s.detail); s.facts=s.facts.map((f)=>f.map(fix)); }
+  };
 
   const BCAST="ffff.ffff.ffff";
   const copies=(n)=>n===1?"1 copy":n+" copies";
@@ -94,7 +100,8 @@ const EvpnLab = (() => {
     const srcPort=flow.srcPort??51000;
     const endpoint=(id)=>{
       const ep=index.endpoints.get(id), vni=index.vnis.get(ep.vni);
-      return {...ep,port:T.port(ep.port),vni,vrf:index.vrfs.get(vni.vrf),leafObj:index.leaves.get(ep.leaf)};
+      // A dialect without shared-VTEP pairs (Junos) treats a dual-attached lab host as single-homed on its leaf.
+      return {...ep,port:T.port(ep.port),vni,vrf:index.vrfs.get(vni.vrf),leafObj:index.leaves.get(ep.leaf),...(T.noPairs&&ep.vpc?{vpc:false}:{})};
     };
     const src=endpoint(flow.source), dst=endpoint(flow.destination);
     const arp=flow.traffic==="arp", traffic=arp?"arp":"unicast";
@@ -104,7 +111,7 @@ const EvpnLab = (() => {
     // vPC with an anycast VTEP. flow.unavailableSpine may also name a vPC member leaf (a member down).
     // Every leaf of a pair is reached at the pair's VIP (no advertise-pip). A dual-attached (vpc) host hashes
     // onto the first member that is up; traffic to the VIP lands on the first member a spine reaches.
-    const down=unavailableSpine, pairOf=(id)=>index.vpcOf?.get(id);
+    const down=unavailableSpine, pairOf=(id)=>T.noPairs?undefined:index.vpcOf?.get(id);
     const vtepOf=(id)=>pairOf(id)?.vip??index.leaves.get(id).vtep;
     const linked=(leaf,spine)=>cfg.links.some(([a,b])=>a===leaf&&b===spine);
     const members=(pair)=>pair.leaves.filter((id)=>id!==down);
@@ -188,7 +195,7 @@ const EvpnLab = (() => {
     const links=[...cfg.links,["web",srcAt],...other(src,srcAt).map((id)=>["web",id,...esDownLink(src,id)]),
       ["app",answeredHere?srcAt:dstAt],...(answeredHere?[]:other(dst,dstAt).map((id)=>["app",id,...esDownLink(dst,id)]))];
     // The vPC peer-link, drawn as a styled, labelled leaf-to-leaf link (a generic scene capability).
-    for (const pair of cfg.vpcPairs??[]) links.push([pair.leaves[0],pair.leaves[1],
+    for (const pair of T.noPairs?[]:cfg.vpcPairs??[]) links.push([pair.leaves[0],pair.leaves[1],
       {kind:"peer",label:T.peerLinkLabel(pair)}]);
     const ingress=srcLeaf.name, egress=dstLeaf.name;
     const gw=(vni)=>vni.gateway.split("/")[0];
@@ -196,7 +203,7 @@ const EvpnLab = (() => {
     const floodList=[...new Set(cfg.leaves.filter((l)=>l.id!==srcAt&&!srcPair?.leaves.includes(l.id)).map((l)=>vtepOf(l.id)))];
     const replicate=(vni)=>vni.replication==="ingress"?
       "With ingress replication, "+ingress+" sends one unicast copy to every other VTEP in the VNI’s flood list ("+floodList.join(", ")+"), built from their BGP EVPN Type-3 (inclusive multicast) routes.":
-      "VNI "+vni.vni+" uses multicast group "+vni.replication+": "+ingress+" sends one copy to the group, and the underlay replicates it to every VTEP that joined.";
+      "VNI "+vni.vni+" uses multicast group "+vni.replication+(T.groupNote??"")+": "+ingress+" sends one copy to the group, and the underlay replicates it to every VTEP that joined.";
     const dmacIn=arp?BCAST+" (broadcast)":dst.mac;
     const remotePair=dstPair&&!samePair?dstPair:null;
     const pipsOf=(pair)=>pair.leaves.map((id)=>index.leaves.get(id).vtep).join(", ");
@@ -241,6 +248,7 @@ const EvpnLab = (() => {
         esMembers:(es)=>es.leaves.map((id)=>index.leaves.get(id)).sort((a,b)=>Core.net.ipNumber(a.vtep)-Core.net.ipNumber(b.vtep)),
         srcDf:localBias?dfOf(srcEs,srcVni.vlan):undefined};
       for (const s of steps) s.check=D.check(s,ctx);
+      macProse(T,steps);
       const packet=packetsFor(steps,{...ctx,gwMac:cfg.anycastGatewayMac,sameLeaf,protocol,srcPort,dstPort,floodCount:floodList.length,
         arpTarget:gatewayArp?gw(srcVni):dst.ip});
       return {nodes,links,steps,outcome,spine,unavailableSpine,local,learned,traffic,protocol,dstPort,srcPort,vpc:Boolean(srcPair||dstPair),packet,dialect:D.id,
@@ -287,14 +295,14 @@ const EvpnLab = (() => {
         ingress+" answers the request itself, and a host that moves to another leaf keeps the same gateway. "+
         (srcVni.suppressArp?T.supOn+", so the request is not flooded into the fabric.":
           T.supOff+", so like any broadcast the request is also flooded in VNI "+srcVni.vni+" to the other VTEPs; only the local leaf answers it."),
-        [["Answered by",ingress+" · Vlan"+srcVni.vlan+" SVI"],["Reply MAC",cfg.anycastGatewayMac],["Sent to",src.port+" · VLAN "+srcVni.vlan],
+        [["Answered by",ingress+" · "+T.sviIf(srcVni.vlan)],["Reply MAC",cfg.anycastGatewayMac],["Sent to",src.port+" · VLAN "+srcVni.vlan],
          ["Also flooded",srcVni.suppressArp?"No":"Yes, in VNI "+srcVni.vni]]);
       return result({host:src.name+" · ARP reply",deliverText:"Anycast gateway answered "+src.name});
     }
 
     if (!bridged) inStep("gateway","Anycast GW","Send the packet to the anycast gateway",
       "The hosts are on different subnets. "+src.name+" sends the packet to its gateway MAC, "+cfg.anycastGatewayMac+", which every leaf owns. "+
-      ingress+" receives it on the Vlan"+srcVni.vlan+" SVI and routes in "+vrf.name+".",
+      ingress+" receives it on the "+T.sviIf(srcVni.vlan)+" and routes in "+vrf.name+".",
       [["Gateway",srcVni.gateway],["Gateway MAC",cfg.anycastGatewayMac+" (anycast)"],["VRF",vrf.name]]);
 
     if (suppressed) {
@@ -331,7 +339,7 @@ const EvpnLab = (() => {
         dst.mac+" is behind Ethernet segment "+dstEs.name+" ("+T.esi(dstEs)+"). "+ingress+" learned it from a BGP EVPN Type-2 MAC route that "+learner+" advertised with that ESI; "+learner+" is the only leaf that originates it. "+
         "Every leaf on the segment also advertises Ethernet A-D (Type-1) routes for it: one per segment and one per EVI (here, VNI "+dstVni.vni+"). So the MAC resolves to the segment, and the segment to each member’s own VTEP, even a member that never learned the host: this is aliasing."+
         (esVteps.length>1?" "+ingress+" load-balances flows across "+esVteps.join(" and ")+" (ECMP); the flow hash picks one, and the twin shows "+dstLeaf.vtep+" ("+egress+").":"")+massNote,
-        [["Key","VLAN "+srcVni.vlan+" · "+dst.mac],["Points to",T.vtepPort(esVteps.join(", "))],
+        [["Key","VLAN "+srcVni.vlan+" · "+dst.mac],["Points to",T.esiPort?T.esiPort(dstEs,esVteps.join(", ")):T.vtepPort(esVteps.join(", "))],
          ["Learned via",esGone&&esGone===esLink?"Type-1 A-D from "+esSurvivor+"; "+leafName(esGone)+"’s Type-2 until its withdrawal arrives, then "+esSurvivor+"’s own Type-2 ("+dst.name+" now uses only that link)":
            "BGP EVPN Type-2 (MAC) from "+learner+" + Type-1 A-D from "+esUp(dstEs).map(leafName).join(" and ")],["ESI",T.esiFact(dstEs)+" ("+dstEs.name+")"],["Next hops",nhFact]].concat(dfRerun));
     } else if (bridged) {
@@ -354,10 +362,10 @@ const EvpnLab = (() => {
     } else if (glean) {
       inStep("lookup","VRF lookup","No host route: glean",
         ingress+" looks up "+dst.ip+" in "+vrf.name+". It has no /32, because no leaf has learned "+dst.name+" and advertised a Type-2 MAC/IP route. "+
-        "Every leaf has the "+dstVni.name+" SVI, so the subnet is directly connected here: "+ingress+" sends an ARP request for "+dst.ip+" from the anycast gateway (glean). "+
+        "Every leaf has the "+T.sviNamed(dstVni)+", so the subnet is directly connected here: "+ingress+" sends an ARP request for "+dst.ip+" from the anycast gateway (glean). "+
         "It goes to its own ports in VLAN "+dstVni.vlan+" and into VNI "+dstVni.vni+" by that VNI’s replication ("+(dstVni.replication==="ingress"?"ingress replication":"group "+dstVni.replication)+"). "+
         "The packet that triggered it is typically dropped (some platforms hold it briefly), and glean ARPs are rate-limited.",
-        [["Key",vrf.name+" · "+dst.ip],["Best route",subnet(dstVni.gateway)+" · direct, Vlan"+dstVni.vlan],["Host route","None"],["Action","Glean ARP, drop"]]);
+        [["Key",vrf.name+" · "+dst.ip],["Best route",subnet(dstVni.gateway)+" · direct, "+T.svi(dstVni.vlan)],["Host route","None"],["Action","Glean ARP, drop"]]);
       inStep("stop","Glean","The first packet is dropped",
         dst.name+" answers the ARP to the gateway MAC, which its own leaf owns, so "+egress+" learns it locally and advertises a Type-2 MAC/IP route. "+
         (sameLeaf?"Here that is "+ingress+" itself, which then routes the next packets locally.":ingress+" installs the /32 and the next packets are routed.")+
@@ -366,13 +374,13 @@ const EvpnLab = (() => {
       return result({stopText:"First packet dropped while gleaning"});
     } else {
       inStep("lookup","VRF lookup","Route to "+dst.name,
-        sameLeaf?ingress+" looks up "+dst.ip+" in "+vrf.name+" and finds a local ARP entry on Vlan"+dstVni.vlan+": it routes between the two VLANs inside the leaf."+
+        sameLeaf?ingress+" looks up "+dst.ip+" in "+vrf.name+" and finds a local ARP entry on "+T.svi(dstVni.vlan)+": it routes between the two VLANs inside the leaf."+
           (peerHop?" "+dst.name+" is "+T.orphan+" on "+outLeaf.name+", so the synchronized MAC entry points to the "+T.peerLink+".":""):
           ingress+" looks up "+dst.ip+" in "+vrf.name+" and finds a /32 host route from "+(remotePair?T.pairOf(dstPair.name):egress)+"’s Type-2 MAC/IP route. That route carries two VNIs, "+
           "L2VNI "+dstVni.vni+" and L3VNI "+vrf.l3vni+" (its two labels), plus "+(remotePair?"the advertising member’s":egress+"’s")+" router MAC in the Router MAC extended community; "+ingress+" imports it into "+vrf.name+" by its route-target. "+
           "This is symmetric IRB: the ingress leaf routes into the L3VNI, and the egress leaf routes again."+vpcNote+
           (remotePair?T.rmacNote(index.leaves.get(dst.vpc?rxAt:dst.leaf).name,dstLeaf.rmac):""),
-        sameLeaf?[["Key",vrf.name+" · "+dst.ip],["Next hop","Local, Vlan"+dstVni.vlan],["MAC",peerHop?dst.mac+" via "+T.peerLinkPort("").trim():dst.mac]]:
+        sameLeaf?[["Key",vrf.name+" · "+dst.ip],["Next hop","Local, "+T.svi(dstVni.vlan)],["MAC",peerHop?dst.mac+" via "+T.peerLinkPort("").trim():dst.mac]]:
           [["Key",vrf.name+" · "+dst.ip],["Route",dst.ip+"/32 via "+dstLeaf.vtep],["Labels","L2VNI "+dstVni.vni+" · L3VNI "+vrf.l3vni],["Router MAC",dstLeaf.rmac]].concat(vpcFacts));
     }
 
@@ -437,7 +445,7 @@ const EvpnLab = (() => {
         outStep("df","DF","DF election: "+egress+" forwards to "+dstEs.name,
           "Both leaves of "+dstEs.name+" are in the flood list. Each member that has the segment up advertises an Ethernet Segment (Type-4) route for "+T.esi(dstEs)+", so the members know each other. "+
           (n>1?"With the default modulo election (RFC 7432 service carving) they sort the members by VTEP IP ("+esDf.list.map((l)=>l.vtep).join(", ")+"), and VLAN "+v+" mod "+n+" = "+esDf.at+" picks index "+esDf.at+": "+egress+" is the designated forwarder (DF) for VLAN "+v+
-            ". Only the DF sends BUM from the fabric to "+p+". "+non.map(leafName).join(", ")+", the non-DF, drops its copy for "+p+" (it still floods it to its other ports in VLAN "+v+"), so "+dst.name+" gets exactly one copy. The DF is chosen per VLAN, so the members share the BUM load across VLANs.":
+            ". Only the DF sends BUM from the fabric to "+p+". "+non.map(leafName).join(", ")+", the non-DF, drops its copy for "+p+" (it still floods it to its other ports in VLAN "+v+"), so "+dst.name+" gets exactly one copy."+(T.dfShare?T.dfShare(dstEs):" The DF is chosen per VLAN, so the members share the BUM load across VLANs."):
             gone.map(leafName).join(", ")+(gone[0]===esLink?"’s link to the segment is down":" is down")+", so its Type-4 route is withdrawn: "+egress+" is the only candidate and the DF for every VLAN on "+dstEs.name+". The election runs again (modulo over one member), and BUM keeps reaching "+dst.name+"."),
           [["ES",dstEs.name+" · "+T.esiFact(dstEs)],["Candidates (Type-4)",esDf.list.map((l)=>l.vtep+" "+l.name).join(", ")],
            ["Election","Modulo: VLAN "+v+" mod "+n+" = "+esDf.at+" → "+egress],["DF timer",T.dfTimer],["DF",egress+" ("+dstLeaf.vtep+"): sends to "+p],
@@ -450,10 +458,10 @@ const EvpnLab = (() => {
           unknown?egress+" has no entry for "+dst.mac+" either, so it floods the frame to its ports in VLAN "+dstVni.vlan+", and "+dst.name+" receives it. "+
             "When "+dst.name+" sends anything, "+egress+" learns its MAC locally and advertises a Type-2 route, and the flooding stops.":
           bridged?(peerHop?toPeer.trim():dst.mac+" is a local entry on "+dst.port+(dst.vpc?", the "+T.portChannel+"; "+egress+" uses its own member link and never sends this frame across the peer-link.":".")):
-          egress+" looks up "+dst.ip+" in "+vrf.name+" and finds its local ARP entry on Vlan"+dstVni.vlan+". It rewrites the frame: destination MAC "+dst.mac+", source MAC "+cfg.anycastGatewayMac+" (the anycast gateway)."+
+          egress+" looks up "+dst.ip+" in "+vrf.name+" and finds its local ARP entry on "+T.svi(dstVni.vlan)+". It rewrites the frame: destination MAC "+dst.mac+", source MAC "+cfg.anycastGatewayMac+" (the anycast gateway)."+
           (remotePair?T.arpSync:"")+toPeer)+esEgress+esSync,
         (bridged?[["Key","VLAN "+dstVni.vlan+" · "+(arp?BCAST:dst.mac)],["Port",flood?"All ports in VLAN "+dstVni.vlan:peerHop?T.peerLinkPort(remotePair.peerLink??""):vpcPort(dst,dstVni).split(" · ")[0]]]:
-          [["Key",vrf.name+" · "+dst.ip],["Next hop","Local, Vlan"+dstVni.vlan],["New source MAC",cfg.anycastGatewayMac]].concat(peerHop?[["Port",T.peerLinkPort(remotePair.peerLink??"")]]:[]))
+          [["Key",vrf.name+" · "+dst.ip],["Next hop","Local, "+T.svi(dstVni.vlan)],["New source MAC",cfg.anycastGatewayMac]].concat(peerHop?[["Port",T.peerLinkPort(remotePair.peerLink??"")]]:[]))
           .concat(esDf?[["Includes",esPort(dstEs)+" (DF)"]]:[]).concat(localBias?[["Not to",esPort(srcEs)+" (local bias)"]]:[]));
     }
 
@@ -504,7 +512,7 @@ const EvpnLab = (() => {
     const seg=ep.es?index.ethernetSegments?.get(ep.es):null, border0=ext?index.leaves.get(ext.leaf):null;
     const segUp=seg?seg.leaves.filter((id)=>id!==unavailableSpine&&"es-link:"+id!==unavailableSpine):[];
     const hostLeaf=seg?index.leaves.get(inbound&&border0&&segUp.includes(border0.id)?border0.id:segUp[0]??ep.leaf):host.leafObj;
-    const border=border0, compute={...hostLeaf,vtep:index.vpcOf?.get(ep.leaf)?.vip??hostLeaf.vtep};
+    const border=border0, compute={...hostLeaf,vtep:(T.noPairs?undefined:index.vpcOf?.get(ep.leaf)?.vip)??hostLeaf.vtep};
     const local=Boolean(border)&&border.id===compute.id;
     const candidates=cfg.spines.filter(({id})=>id!==unavailableSpine&&
       [border?.id,compute.id].every((leaf)=>cfg.links.some(([a,b])=>a===leaf&&b===id)));
@@ -535,6 +543,7 @@ const EvpnLab = (() => {
     const result=(extra)=>{
       const ctx={nodes,vrf,host,border,compute,ext,externalIp,route,inbound,local,outcome};
       for (const s of steps) s.check=D.externalCheck(s,ctx);
+      macProse(T,steps);
       const packet=externalPackets(steps,{...ctx,gwMac:cfg.anycastGatewayMac,protocol,srcPort,dstPort});
       return {nodes,links,steps,outcome,spine,unavailableSpine,local,learned:true,traffic:"unicast",protocol,dstPort,srcPort,
         source,destination,host:inbound?ep.name:routerLabel+" → "+externalIp,flooded:false,
@@ -598,14 +607,14 @@ const EvpnLab = (() => {
         (seg&&border.id!==ep.leaf?" "+name(border)+" did not learn "+ep.name+" on the wire: "+index.leaves.get(ep.leaf).name+"’s Type-2 route carries "+T.esi(seg)+", a segment "+name(border)+" is attached to (Ethernet segment "+seg.name+"), so it installs the host on its own "+T.port(seg.port)+".":""):
         name(border)+" looks up "+ep.ip+" in "+vrf.name+" and finds a /32 from "+name(compute)+"’s Type-2 MAC/IP route, with the L3VNI "+vrf.l3vni+" and "+name(compute)+"’s router MAC. "+
         "A host route beats the subnet: the border leaf sends the packet straight to the leaf where the host is.",
-      local?[["Key",vrf.name+" · "+ep.ip],["Next hop","Local, Vlan"+vni.vlan]]:
+      local?[["Key",vrf.name+" · "+ep.ip],["Next hop","Local, "+T.svi(vni.vlan)]]:
         [["Key",vrf.name+" · "+ep.ip],["Route",ep.ip+"/32 via "+compute.vtep],["EVPN route","Type-2 MAC/IP"],["Router MAC",compute.rmac]]);
     if (noPath) return stop(border.id,"No path to the host’s leaf","No spine reaches both "+name(border)+" and "+name(compute)+".",
       [["Border VTEP",border.vtep],["Compute VTEP",compute.vtep]],"No fabric path");
     if (!local) overlay(border,compute);
     if (!local) add(compute.id,"egress-lookup","VRF lookup","Route to the host",
-      name(compute)+" looks up "+ep.ip+" in "+vrf.name+" and finds its local ARP entry on Vlan"+vni.vlan+". It rewrites the frame: destination MAC "+ep.mac+", source MAC "+cfg.anycastGatewayMac+".",
-      [["Key",vrf.name+" · "+ep.ip],["Next hop","Local, Vlan"+vni.vlan],["New source MAC",cfg.anycastGatewayMac]]);
+      name(compute)+" looks up "+ep.ip+" in "+vrf.name+" and finds its local ARP entry on "+T.svi(vni.vlan)+". It rewrites the frame: destination MAC "+ep.mac+", source MAC "+cfg.anycastGatewayMac+".",
+      [["Key",vrf.name+" · "+ep.ip],["Next hop","Local, "+T.svi(vni.vlan)],["New source MAC",cfg.anycastGatewayMac]]);
     add(compute.id,"deliver","Deliver","Deliver to "+ep.name,
       name(compute)+" sends the frame out of "+ep.port+" in VLAN "+vni.vlan+", with "+ep.mac+" as destination and the gateway MAC as source.",
       [["Egress port",ep.port],["VLAN",vni.vlan],["Destination MAC",ep.mac],["Source MAC",cfg.anycastGatewayMac]]);
