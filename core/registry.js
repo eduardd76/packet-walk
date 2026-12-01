@@ -82,7 +82,8 @@ const PacketWalk = (() => {
   // ({type.id.key} and {topLevelKey} placeholders in verify commands).
   function useCaseKit(spec) {
     const {schema,typeLabels,resolveFlow}=spec;
-    const find=(cfg,type,id)=>cfg[type]?.find((item)=>item.id===id);
+    // A type is a list key of the lab, or a path to a nested list ("mcast/sources" → cfg.mcast.sources).
+    const find=(cfg,type,id)=>{const list=String(type).split("/").reduce((o,k)=>o?.[k],cfg);return Array.isArray(list)?list.find((item)=>item?.id===id):undefined;};
     const label=(preset,cfg)=>{
       const flow=resolveFlow(preset,cfg);
       return preset.label.replace("{port}",flow.dstPort).replace("{protocol}",flow.protocol);

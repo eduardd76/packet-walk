@@ -9899,6 +9899,10 @@
    [
     "routing",
     "Routing (OSPF · BGP)"
+   ],
+   [
+    "multicast",
+    "Multicast (PIM · IGMP)"
    ]
   ],
   "viewLabel": "CAMPUS NETWORK",
@@ -26207,6 +26211,10 @@
    [
     "routing",
     "Routing (OSPF · BGP)"
+   ],
+   [
+    "multicast",
+    "Multicast (PIM · IGMP)"
    ]
   ],
   "viewLabel": "CAMPUS NETWORK",
@@ -27571,5 +27579,66 @@
     ]
    }
   ]
+ },
+ "ui/multicast": {
+  "name": "Campus",
+  "title": "Campus multicast: PIM-SM, SSM and IGMP",
+  "flavorLabel": "Multicast (PIM · IGMP)",
+  "flavors": [
+   [
+    "switching",
+    "Switching (VLAN · STP · HSRP)"
+   ],
+   [
+    "routing",
+    "Routing (OSPF · BGP)"
+   ],
+   [
+    "multicast",
+    "Multicast (PIM · IGMP)"
+   ]
+  ],
+  "viewLabel": "CAMPUS NETWORK",
+  "tagline": "",
+  "endpoints": [
+   [
+    "video-1",
+    "Video-1 (10.2.10.20)"
+   ],
+   [
+    "ticker",
+    "Ticker (10.2.10.21)"
+   ],
+   [
+    "trainer",
+    "Trainer (10.2.10.22)"
+   ],
+   [
+    "feed-1",
+    "Feed-1 (10.2.10.23)"
+   ],
+   [
+    "lab-cam",
+    "Lab-Cam (10.2.10.24)"
+   ],
+   [
+    "pc-a",
+    "PC-A (10.1.10.10)"
+   ],
+   [
+    "pc-c",
+    "PC-C (10.1.10.13)"
+   ],
+   [
+    "pc-b",
+    "PC-B (10.1.20.10)"
+   ]
+  ],
+  "options": [],
+  "notes": [],
+  "links": [],
+  "schema": {},
+  "typeLabels": {},
+  "packs": []
  }
 }

@@ -99,3 +99,14 @@ test("prior(run, i) ignores a from that names no earlier step", () => {
   assert.equal(PacketWalk.prior(branched, 4), 3, "unknown from → i-1");
   assert.equal(PacketWalk.prior(branched, 5), 4, "a later step is not a valid from → i-1");
 });
+
+test("useCaseKit: a type may be a path to a nested list (mcast/sources); find, applyValues and resolve follow it", () => {
+  const kit = PacketWalk.useCaseKit({schema:{"m/xs":[{key:"ip",label:"IP",type:"text"}], ys:[{key:"n",label:"N",type:"int"}]}, typeLabels:{"m/xs":"X", ys:"Y"},
+    packs:[], resolveFlow:(p) => p.flow});
+  const cfg = {m:{xs:[{id:"a", ip:"10.0.0.1"}]}, ys:[{id:"b", n:1}]};
+  assert.equal(kit.find(cfg, "m/xs", "a").ip, "10.0.0.1");
+  assert.equal(kit.find(cfg, "ys", "b").n, 1);
+  assert.equal(kit.find(cfg, "m/zz", "a"), undefined);
+  assert.equal(kit.applyValues(cfg, [{type:"m/xs", id:"a", key:"ip", raw:"10.0.0.9"}]).m.xs[0].ip, "10.0.0.9");
+  assert.equal(kit.resolve("{m/xs.a.ip} {ys.b.n}", cfg), "10.0.0.1 1");
+});
