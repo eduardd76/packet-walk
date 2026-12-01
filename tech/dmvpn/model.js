@@ -93,8 +93,8 @@ const DmvpnLab = (() => {
         :ck(R(s.at),"show ip route "+c.dstIp,"Routing entry for "+c.route.prefix+" … Known via \"eigrp "+c.cfg.routing.as+"\", distance 90: * "+c.route.nh+", via Tunnel0");
       case "nhrp": return c.nhrp.kind==="static"?ck(R(s.at),"show ip nhrp nhs detail","Tunnel0: "+c.nh+" RE NBMA Address: "+c.peer.nbma.ip+" priority = 0 cluster = 0 (RE = responding, the registration was answered)",true)
         :c.nhrp.kind==="miss"?ck(R(s.at),"show ip nhrp traffic interface Tunnel0","Resolution Request sent grows; show ip nhrp lists "+c.nh+" as incomplete until the reply arrives",true)
-        :c.nhrp.kind==="shortcut"?ck(R(s.at),"show dmvpn detail","peer NBMA "+c.peer.nbma.ip+", tunnel "+c.peer.tunnel.ip+", state UP, attribute D (dynamic); "+c.dLan.prefix+" listed with attribute DT2 (shortcut route)",true)
-        :ck(R(s.at),"show ip nhrp "+c.nh,c.nh+"/32 via "+c.nh+" Tunnel0 created ≈00:12:40, expire ≈00:07:20 Type: dynamic, Flags: "+(c.nhrp.kind==="registered"?"registered used nhop":"router nhop rib")+" NBMA address: "+c.peer.nbma.ip,true);
+        :c.nhrp.kind==="shortcut"?ck(R(s.at),"show dmvpn detail","peer NBMA "+c.peer.nbma.ip+", tunnel "+c.peer.tunnel.ip+", state UP, attribute D (dynamic); "+c.dLan.prefix+" listed with attribute DT1 (T1: route installed by NHRP)",true)
+        :ck(R(s.at),"show ip nhrp "+c.nh,c.nh+"/32 via "+c.nh+" Tunnel0 created ≈00:12:40, expire ≈00:07:20 Type: dynamic, Flags: "+(c.nhrp.kind==="registered"?"registered used nhop":"router nhop")+" NBMA address: "+c.peer.nbma.ip,true);
       case "encap": return c.mtuDrop?ck(R(s.at),"show ip interface Tunnel0 | include MTU","MTU is "+c.S.tunnel.mtu+" bytes: a "+c.size+"-byte packet with DF set cannot leave Tunnel0")
         :ck(R(s.at),"show interfaces Tunnel0","Tunnel source "+c.S.nbma.ip+" ("+c.S.nbma.interface+"), destination dynamic; Tunnel protocol/transport multi-GRE/IP"+(c.S.tunnel.key!==undefined?", key 0x"+c.S.tunnel.key.toString(16).toUpperCase():"")+(c.S.nbma.vrf?"; Tunnel vrf \""+c.S.nbma.vrf+"\"":"")+"; Tunnel protection via IPSec (profile \"DMVPN\")");
       case "crypto": return ck(R(s.at),"show crypto ipsec sa peer "+c.peer.nbma.ip,"protected vrf: (none), local ident "+c.S.nbma.ip+"/255.255.255.255/47/0, remote ident "+c.peer.nbma.ip+"/255.255.255.255/47/0; #pkts encaps grows; outbound esp sas: spi: "+c.spiOut+" ("+c.cfg.crypto.transform+", "+c.cfg.crypto.mode+")",true);
@@ -122,11 +122,11 @@ const DmvpnLab = (() => {
     const inner=(stack)=>stack.filter((l)=>l.group===orig);
     const gre=(r)=>({id:"gre",name:"GRE",group:ovl,fields:[["protocol type","0x0800 (IPv4)"],...(r.tunnel.key!==undefined?[["key",String(r.tunnel.key)]]:[]),["bytes",String(r.tunnel.key!==undefined?8:4)]]});
     const greLen=(r)=>r.tunnel.key!==undefined?8:4;
-    const delivery=(a,b,len,id="outer-ip",name="Outer IP")=>({id,name,group:ovl,fields:[["src",a.nbma.ip],["dst",b.nbma.ip],["protocol","47 (GRE)"],["length",String(len)]]});
+    const delivery=(a,b,len,id="outer-ip",name="Outer IP")=>({id,name,group:ovl,fields:[["src",a.nbma.ip],["dst",b.nbma.ip],["TTL","255"],["protocol","47 (GRE)"],["length",String(len)]]});
     const plain=(a,b,stack)=>{const ins=inner(stack), len=Number(get(ins,"ip","length"));return [delivery(a,b,20+greLen(a)+len),gre(a),...ins];};
     const sealed=(a,b,stack,spiVal)=>{
       const ins=inner(stack), len=Number(get(ins,"ip","length")), z=espSize(c.cfg.crypto.transform,c.cfg.crypto.mode,greLen(a)+len), tun=c.cfg.crypto.mode==="tunnel";
-      return [{id:"outer-ip",name:"Outer IP",group:ovl,fields:[["src",a.nbma.ip],["dst",b.nbma.ip],["protocol","50 (ESP)"],["length",String(z.outer)]]},
+      return [{id:"outer-ip",name:"Outer IP",group:ovl,fields:[["src",a.nbma.ip],["dst",b.nbma.ip],["TTL","255"],["protocol","50 (ESP)"],["length",String(z.outer)]]},
         {id:"esp",name:"ESP",group:ovl,fields:[["SPI",spiVal],["seq","1"],["bytes","8 + "+z.iv+" IV"]],approx:["SPI","seq"],enc:true},
         ...(tun?[delivery(a,b,20+greLen(a)+len,"gre-ip","GRE IP")]:[]),gre(a),...ins,
         {id:"esp-trailer",name:"ESP trailer",group:ovl,fields:[["pad",String(z.pad)],["pad length · next header",z.pad+" · "+(tun?"4 (IPv4)":"47 (GRE)")],["ICV",String(z.icv)]]}];
@@ -223,12 +223,12 @@ const DmvpnLab = (() => {
     const nh=route.nh; c.route=route; c.nh=nh;
     const lookupDetail=route.code==="H"?"An NHRP route is in the table: "+routeText(route)+". It is more specific than the summary "+design.summary+", which stays. How it got there: (1) the first packet went via "+hub.name+", which saw it leave Tunnel0, the NHRP network it came in on, and sent "+S.name+" an NHRP redirect (traffic indication); (2) "+S.name+" sent a resolution request for the destination host "+dst.ip+" toward the hub, which forwarded it to "+D.name+"; (3) "+D.name+", which owns "+dLan.prefix+", ran IKEv2 to "+S.name+"'s NBMA "+S.nbma.ip+"; (4) it answered over that tunnel with a resolution reply for the whole prefix "+dLan.prefix+" at "+D.tunnel.ip+" / NBMA "+D.nbma.ip+"; (5) "+S.name+" installed the H route (AD 250)."
       :route.override?"The resolution reply carried "+dLan.prefix+", the same prefix as the EIGRP route, so NHRP does not add a route: it overrides the next hop (% in the table) to "+nh+"."
-      :route.summary?"EIGRP named mode (AS "+cfg.routing.as+") runs over Tunnel0. "+S.name+" has no route for "+dLan.prefix+": "+hub.name+" sends the spokes only the summary "+route.prefix+" (summary-address under af-interface Tunnel0), with itself as next hop. "+(design.phase===3?"Phase 3 does not need the spokes to see each other's routes: the hub will redirect.":(design.shortcut?"":"With the summary kept in Phase 2 the next hop is always the hub, so a resolution is never triggered."))
+      :route.summary?"EIGRP named mode (AS "+cfg.routing.as+") runs over Tunnel0. "+S.name+" has no route for "+dLan.prefix+": "+hub.name+" sends the spokes only the summary "+route.prefix+" (summary-address under af-interface Tunnel0), with itself as next hop."+(design.phase===3?" Phase 3 does not need the spokes to see each other's routes: the hub will redirect.":(design.shortcut?"":" With the summary kept in Phase 2 the next hop is always the hub, so a resolution is never triggered."))
       :S.role==="hub"?hub.name+" learned "+route.prefix+" over EIGRP from "+R(nh).name+", whose Tunnel0 address "+nh+" is the next hop.":
       route.from===hub.id?hub.name+" advertises its LAN "+route.prefix+" over EIGRP on Tunnel0 with itself as next hop.":
       "Without split horizon on its Tunnel0 "+hub.name+" sends "+index.routers.get(route.from).name+"'s "+route.prefix+" back out Tunnel0, and "+(design.nextHopSelf?"next-hop-self makes itself the next hop.":"with no next-hop-self the next hop stays "+nh+": "+S.name+" can go straight to "+R(nh).name+", once NHRP knows its NBMA address.");
     add(S.id,"lookup","Route",route.code==="H"?"NHRP shortcut route "+route.prefix:"Route "+route.prefix+" via "+nh,lookupDetail+" The next hop is a tunnel address, so the NHRP cache has to map it to an NBMA address."+(s2s&&shortcutWhy?" No shortcut: "+shortcutWhy+".":""),
-      [["Route",routeText(route)],["Next hop",nh+" (Tunnel0)"],...ttl,...(s2s&&design.shortcut?[["Shortcut",h3?"installed":"none: "+shortcutWhy]]:[])]);
+      [["Route",routeText(route)],["Next hop",nh+" (Tunnel0)"],...ttl,...(s2s&&design.shortcut&&(h3||shortcutWhy)?[["Shortcut",h3?"installed":"none: "+shortcutWhy]]:[])]);
 
     // ---- NHRP: tunnel address → NBMA ----
     let peer, nhrp;
@@ -240,7 +240,7 @@ const DmvpnLab = (() => {
     c.peer=peer; c.nhrp=nhrp;
     const nhrpText={static:"The NHS mapping is static (ip nhrp nhs "+hub.tunnel.ip+" nbma "+hub.nbma.ip+" multicast): "+S.name+" registers with it every third of the hold time, and EIGRP hellos (multicast) go to it too.",
       registered:peer.name+" registered with "+hub.name+" (NHRP registration request over its tunnel): a dynamic entry "+nh+" → "+peer.nbma.ip+", and ip nhrp map multicast dynamic adds it to the hub's multicast list, so EIGRP hellos reach it.",
-      shortcut:"The resolution reply installed a dynamic entry for "+dLan.prefix+" and for "+nh+" → "+D.nbma.ip+" (show dmvpn lists the prefix with attribute DT2). The packet goes straight to "+D.name+".",
+      shortcut:"The resolution reply installed a dynamic entry for "+dLan.prefix+" and for "+nh+" → "+D.nbma.ip+" (show dmvpn lists the prefix with attribute DT1, route installed). The packet goes straight to "+D.name+".",
       resolved:"The resolution request for "+nh+" (Phase 2 resolves the next hop's tunnel address) went to the NHS and on to "+D.name+", whose reply installed a dynamic entry "+nh+" → "+D.nbma.ip+". From now on the packet goes straight to "+D.name+".",
       miss:"The NHRP cache has no entry for "+nh+". "+S.name+" sends an NHRP resolution request for "+nh+" to its NHS "+hub.tunnel.ip+" and, meanwhile, forwards the packet to the NHS: it is not dropped. "+(blocked(S.id,D.id)?"The reply never arrives (IKEv2 between the spokes is blocked), so every packet keeps going via the hub.":"Once the reply arrives, the next packets go straight to "+D.name+".")}[nhrp.kind];
     add(S.id,"nhrp","NHRP",nhrp.kind==="miss"?"NHRP miss for "+nh+": send via the NHS":"NHRP: "+nh+" is at "+peer.nbma.ip,nhrpText+" NHRP network-id "+S.nhrp.networkId+" on Tunnel0.",
@@ -248,11 +248,12 @@ const DmvpnLab = (() => {
 
     // ---- GRE and the tunnel MTU ----
     const mtu=S.tunnel.mtu, gl=S.tunnel.key!==undefined?8:4;
+    const fitMax=()=>{let L=S.nbma.mtu??1500;while (L>0&&espSize(cfg.crypto.transform,cfg.crypto.mode,gl+L).outer>(S.nbma.mtu??1500)) L--;return L;};
     c.mtuDrop=size>mtu&&df;
     if (size>mtu&&!df) { const first=20+Math.floor((mtu-20)/8)*8; c.frag={first,count:1+Math.ceil((size-first)/(first-20))}; }
     const wire=c.frag?c.frag.first:size;
     if (c.mtuDrop) {
-      add(S.id,"encap","GRE",size+" bytes > ip mtu "+mtu+": dropped","Tunnel0 has ip mtu "+mtu+": the largest inner packet that fits once GRE, the delivery header and ESP are added under the "+(S.nbma.mtu??1500)+"-byte underlay. The packet is "+size+" bytes with DF set, so "+S.name+" may not fragment it: it drops it and sends "+src.name+
+      add(S.id,"encap","GRE",size+" bytes > ip mtu "+mtu+": dropped","Tunnel0 has ip mtu "+mtu+", Cisco's recommended value for DMVPN: it leaves headroom under the "+(S.nbma.mtu??1500)+"-byte underlay for GRE, ESP and the worst cases (NAT-T, tunnel mode, CBC padding); with "+cfg.crypto.transform+" in "+cfg.crypto.mode+" mode alone the underlay would take inner packets up to "+fitMax()+" bytes. The packet is "+size+" bytes with DF set, so "+S.name+" may not fragment it: it drops it and sends "+src.name+
         " ICMP type 3 code 4 (fragmentation needed) with next-hop MTU "+mtu+". Path MTU discovery on the host then lowers its packet size. TCP rarely gets here: ip tcp adjust-mss "+S.tunnel.mss+" already lowered the MSS in the SYN.",
         [["Size",size+" bytes, DF"],["ip mtu",String(mtu)],["ICMP","type 3 code 4 to "+src.ip+", next-hop MTU "+mtu]],{drop:true});
       outcome="unreachable"; return result();
@@ -278,7 +279,7 @@ const DmvpnLab = (() => {
       [["Outer",S.nbma.ip+" → "+peer.nbma.ip],["Protocol","50 (ESP)"],["Underlay",t.name+(S.nbma.vrf?" (vrf "+S.nbma.vrf+")":"")]]);
 
     // ---- Via the hub ----
-    let last=S;
+    let last=S, hopped=false;
     if (peer.id===hub.id&&D.id!==hub.id) {
       c.spiIn=spi(S.id,hub.id);
       add(hub.id,"hub-decrypt","Decrypt",hub.name+" decrypts",hub.name+" matches the SPI to its SA with "+S.name+", checks the ICV and removes ESP: a GRE packet again, "+S.nbma.ip+" → "+hub.nbma.ip+", protocol 47, 20 + "+gl+" + "+wire+" = "+(20+gl+wire)+" bytes.",
@@ -302,10 +303,10 @@ const DmvpnLab = (() => {
         [["Peer",D.name+" "+D.nbma.ip],["SPI",c.spiHub+" (≈)"],["Outer",hub.nbma.ip+" → "+D.nbma.ip+", "+z2.outer+" bytes"]]);
       const t2=index.transports.get(hub.nbma.transport);
       add(t2.id,"transit-2",t2.name,"Across the "+t2.name+" to "+D.name,"The hub's ESP packet crosses the "+t2.name+" from "+hub.nbma.ip+" to "+D.nbma.ip+".",[["Outer",hub.nbma.ip+" → "+D.nbma.ip],["Protocol","50 (ESP)"]],{via:t2.id});
-      last=hub;
+      last=hub; hopped=true;
     }
-    c.last=last; c.spiLast=last.id===hub.id?c.spiHub:c.spiOut;
-    const n=last.id===hub.id?62:63;
+    c.last=last; c.spiLast=hopped?c.spiHub:c.spiOut;
+    const n=hopped?62:63;
     add(D.id,"decrypt","Decrypt","Decrypt on "+D.name,D.name+" matches the SPI to its SA with "+last.name+", checks the ICV and removes ESP: the GRE packet "+last.nbma.ip+" → "+D.nbma.ip+", protocol 47.",
       [["SA",last.name+" "+last.nbma.ip],["SPI",c.spiLast+" (≈)"]]);
     add(D.id,"decap","GRE","Remove GRE, route to "+dLan.interface,D.name+" removes the delivery header and GRE on Tunnel0 and looks up "+dst.ip+": C "+dLan.prefix+" is directly connected on "+dLan.interface+". Forwarding it drops the inner TTL once more.",

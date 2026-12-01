@@ -43,9 +43,8 @@
         "Phase 3: the hub sends an NHRP redirect when a packet leaves Tunnel0, the NHRP network it came in on; the spoke resolves the destination host, the other spoke answers over its own new IKEv2/IPsec tunnel with its whole LAN prefix, and an H route (AD 250, more specific than the summary, or a next-hop override %) is installed. The shortcut option walks a packet after that exchange; the exchange itself is told in the step text, not animated. "+
         "Phase 2: the spoke resolves the next hop's tunnel address and forwards via the NHS until the reply arrives. Header sizes are arithmetic from the transform set, the mode and the tunnel key. SPIs, sequence numbers, the host's initial TTL, NHRP timers and EIGRP metrics are illustrative (≈). "+
         "Not modelled: dual hub or dual cloud, hierarchical DMVPN, spokes behind NAT (NAT-T), BGP or OSPF over DMVPN, IKEv1, certificates, per-tunnel QoS, multicast data, IPv6, more than one overlay VRF, fragmentation after encryption."],
-      links:[["Dynamic Multipoint VPN configuration guide (IOS XE)","https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/sec_conn_dmvpn/configuration/xe-16/sec-conn-dmvpn-xe-16-book.html"],
-        ["FlexVPN and IKEv2 configuration guide (IOS XE)","https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/sec_conn_ike2vpn/configuration/xe-16/sec-flex-vpn-xe-16-book.html"],
-        ["NHRP configuration guide (IOS XE)","https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/ipaddr_nhrp/configuration/xe-16/nhrp-xe-16-book.html"]],
+      links:[["Dynamic Multipoint VPN configuration guide (IOS XE 16)","https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/sec_conn_dmvpn/configuration/xe-16/sec-conn-dmvpn-xe-16-book.html"],
+        ["FlexVPN and IKEv2 configuration guide (IOS XE 3S)","https://www.cisco.com/en/US/docs/ios-xml/ios/sec_conn_ike2vpn/configuration/xe-3s/sec-flex-vpn-xe-3s-book.html"]],
     },
   });
 })();

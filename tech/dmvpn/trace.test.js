@@ -87,6 +87,48 @@ test("Server-1 → PC-1: the hub uses its dynamic NHRP entry from Spoke-1's regi
   assert.ok(run.steps.every((s) => s.id !== "hub" && !s.badge));
 });
 
+test("review: Server-1 → PC-1 decrypt SPI is the hub's SA and the decap TTL follows the x-ray (63 → 62)", () => {
+  const run = trace({source: "server1", destination: "pc1", srcPort: 443, dstPort: 51000});
+  const spi = field(step(run, "crypto"), "esp", "SPI");
+  assert.match(spi, /^0x[0-9A-F]{8}$/);
+  assert.equal(fact(step(run, "decrypt"), "SPI"), spi + " (≈)");
+  assert.match(step(run, "decrypt").check.why, new RegExp("spi: " + spi));
+  assert.equal(fact(step(run, "decap"), "Inner TTL"), "63 → 62 (≈)");
+  assert.equal(field(step(run, "decap"), "ip", "TTL"), "62");
+  for (const r of [run, trace({source: "pc1", destination: "pc2"}), trace({source: "pc1", destination: "pc2", shortcut: true})]) {
+    assert.ok(r.steps.every((s) => !JSON.stringify([s.facts, s.check, s.detail, s.title]).includes("undefined")));
+    const ttl = fact(step(r, "decap"), "Inner TTL").split(" → ")[1].split(" ")[0];
+    assert.equal(field(step(r, "decap"), "ip", "TTL"), ttl);
+  }
+});
+
+test("review: outer IP carries TTL 255 (tunnel ttl default), also the gre-ip in tunnel mode", () => {
+  const run = trace({source: "pc1", destination: "server1"});
+  assert.equal(field(step(run, "encap"), "outer-ip", "TTL"), "255");
+  assert.equal(field(step(run, "crypto"), "outer-ip", "TTL"), "255");
+  const cfg = clone(); cfg.crypto.mode = "tunnel";
+  assert.equal(field(step(traceOn(cfg, {source: "pc1", destination: "server1"}), "crypto"), "gre-ip", "TTL"), "255");
+});
+
+test("review: shortcut H route is DT1 in show dmvpn; Phase 2 resolved entry flags router nhop; no empty Shortcut fact", () => {
+  const sc = trace({source: "pc1", destination: "pc2", shortcut: true});
+  assert.match(step(sc, "nhrp").check.why, /DT1/);
+  assert.match(step(sc, "nhrp").detail, /DT1/);
+  assert.ok(!JSON.stringify(sc.steps).includes("DT2"));
+  const p2 = trace({source: "pc1", destination: "pc2", phase2: true, shortcut: true});
+  assert.match(step(p2, "nhrp").check.why, /Flags: router nhop NBMA/);
+  assert.equal(fact(step(p2, "lookup"), "Shortcut"), undefined);
+  assert.ok(!step(trace({source: "pc1", destination: "pc2", phase2Summary: true, shortcut: true}), "lookup").detail.includes("  "));
+  assert.ok(!step(trace({source: "pc1", destination: "pc2", phase2Summary: true}), "lookup").detail.includes("  "));
+});
+
+test("review: the MTU drop explains 1400 as Cisco's recommended ip mtu with headroom", () => {
+  const encap = step(trace({source: "pc1", destination: "server1", traffic: "ping-df"}), "encap");
+  assert.match(encap.detail, /recommended/);
+  assert.doesNotMatch(encap.detail, /largest inner packet that fits/);
+  assert.match(encap.detail, /esp-gcm 256 in transport mode alone the underlay would take inner packets up to 1442 bytes/); // 20 + 8 + 8 + 4 + 1442 + 0 pad + 2 + 16 = 1500
+});
+
 const viaHub = ["ingress", "lookup", "nhrp", "encap", "crypto", "transit", "hub-decrypt", "hub", "hub-encrypt", "transit-2", "decrypt", "decap", "deliver"];
 const direct = ["ingress", "lookup", "nhrp", "encap", "crypto", "transit", "decrypt", "decap", "deliver"];
 
