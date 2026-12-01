@@ -29,6 +29,10 @@ test("Guest-1 → 198.51.100.20: Export Foreign WLC-1 converts and tunnels (UDP 
   assert.match(field(enc, "mob-capwap", "T"), /^0 /);
   assert.equal(enc.packet[0].group, "Mobility tunnel · WLC-1 → Anchor-WLC");
   assert.match(enc.check.why, /Mobility Anchor List: IP Address 172\.16\.50\.10/);
+  assert.match(step(run, "policy").check.why, /Mobility Anchor: Export Anchor ENABLED/);
+  assert.match(step(run, "transit-2").check.why, /via/, "the DMZ anchor is not attached to Dist-1");
+  const roam = walk({source:"laptop1@ap4", destination:"prn1"});
+  assert.equal(step(roam, "transit-2").check.why, "10.1.99.10: attached, Vlan99 (WLC-1's management VLAN, tagged on Te1/0/10).");
   assert.equal(step(run, "transit-2").hop, true);
   assert.equal(step(run, "mobility-decap").hop, true);
   assert.equal(field(step(run, "bridge"), "dot1q", "VLAN"), "50");

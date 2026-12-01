@@ -27,10 +27,17 @@ test("Phone-1 on AP-3 → PC-1: AP-3 converts and tags VLAN 10 itself; Acc-1 del
   assert.equal(step(run, "trunk-in").hop, true);
   assert.equal(step(run, "trunk-in").check.cmd, "show interfaces Gi1/0/22 trunk");
   assert.equal(step(run, "ingress").check.cmd, "show wireless tag site detailed ST-FLEX");
-  assert.equal(step(run, "convert").check.cmd, "show capwap client rcb");
-  assert.match(step(run, "convert").check.why, /ApMode: FlexConnect/);
+  assert.deepEqual([step(run, "assoc").check.on, step(run, "assoc").check.cmd], ["AP-3", "show capwap client rcb"]);
+  assert.match(step(run, "assoc").check.why, /ApMode: FlexConnect/);
+  assert.deepEqual([step(run, "convert").check.on, step(run, "convert").check.cmd], ["AP-3", "show capwap client config"]);
+  assert.match(step(run, "convert").check.why, /WLAN 3 .*VLAN 10.*local switching/);
+  // trunk-in (the allowed list) and wired-in (the MAC learned in VLAN 10) say different things.
+  const tin = step(run, "trunk-in"), win = step(run, "wired-in");
+  assert.notEqual(tin.check.cmd, win.check.cmd);
+  assert.equal(win.check.cmd, "show mac address-table address 8c85.9001.0021");
+  assert.equal(win.title, "MAC 8c85.9001.0021 learned on Gi1/0/22 · VLAN 10");
+  assert.ok(!win.facts.some(([k, v]) => tin.facts.some(([k2, v2]) => k === k2 && v === v2)), "no repeated fact");
   assert.equal(step(run, "bridge").check.cmd, "show wireless profile flex detailed FLEX-ACC1");
-  assert.equal(step(run, "wired-in").title, "Trunk Gi1/0/22 · VLAN 10 (tagged)");
   assert.ok(run.links.some(([a, b, s]) => a === "ap3" && b === "wlc1" && s?.kind === "tunnel" && /control only/.test(s.label)), "the CAPWAP control tunnel is drawn");
   assert.equal(run.nodes.ap3.tag, "flex");
 });

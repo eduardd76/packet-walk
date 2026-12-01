@@ -228,9 +228,10 @@ const CampusWireless = (() => {
   }
 
   // ---- Packet x-ray layers ----
-  const dot11L=(toDs,a1,a2,a3,prot,approx=[],desc=[])=>({id:"dot11",name:"802.11",group:ORIG,fields:[["type","QoS Data"],["DS",toDs?"ToDS=1 FromDS=0":"ToDS=0 FromDS=1"],
-    ["Addr1",a1],["Addr2",a2],["Addr3",a3],["Protected",prot?"1":"0"]],...(approx.length?{approx}:{}),...(desc.length?{desc}:{})});
-  const ccmpL=(who)=>({id:"ccmp",name:"CCMP",group:ORIG,enc:true,fields:[["cipher","CCMP-128 (AES)"],["key","PTK of "+who],["MIC","8 bytes"]]});
+  const dot11L=(toDs,a1,a2,a3,prot,approx=[],desc=[])=>({id:"dot11",name:"802.11",group:ORIG,fields:[["type","QoS Data"],["Duration","44 µs"],["DS",toDs?"ToDS=1 FromDS=0":"ToDS=0 FromDS=1"],
+    ["Addr1",a1],["Addr2",a2],["Addr3",a3],["Seq ctrl","seq 1024 · frag 0"],["QoS ctrl","TID 0 (UP 0, best effort)"],["Protected",prot?"1":"0"]],
+    approx:["Duration","Seq ctrl",...approx],...(desc.length?{desc}:{})});
+  const ccmpL=(who)=>({id:"ccmp",name:"CCMP",group:ORIG,enc:true,fields:[["header","8 bytes (PN, ExtIV)"],["PN","0x000000001a2b"],["KeyID","0 · ExtIV=1"],["cipher","CCMP-128 (AES)"],["key","PTK of "+who],["MIC","8 bytes"]],approx:["PN"]});
   const llcL=()=>({id:"llc",name:"LLC/SNAP",group:ORIG,fields:[["DSAP/SSAP/ctrl","AA-AA-03"],["OUI","00-00-00"],["type","0x0800 (IPv4)"]]});
   const ipL=(src,dst,ttl)=>({id:"ip",name:"IP",group:ORIG,fields:[["src",src],["dst",dst],["TTL",String(ttl)]],approx:["TTL"]});
   const l4L=(protocol,srcPort,dstPort)=>protocol==="ICMP"?{id:"l4",name:"ICMP",group:ORIG,fields:[["type","echo request"]]}:{id:"l4",name:protocol,group:ORIG,fields:[["ports",srcPort+" → "+dstPort]]};
@@ -239,7 +240,7 @@ const CampusWireless = (() => {
   const capwapL=(from,to,srcIp,dstIp,up,radio)=>{const group="CAPWAP · "+from+" → "+to;return [
     {id:"outer-ip",name:"IP",group,fields:[["src",srcIp],["dst",dstIp],["L2","rewritten at every routed hop"]],desc:["L2"]},
     {id:"outer-udp",name:"UDP",group,fields:[["ports",up?AP_PORT+" → 5247":"5247 → "+AP_PORT]],approx:["ports"]},
-    {id:"capwap",name:"CAPWAP data",group,fields:[["T","1 (native 802.11 frame)"],["WBID","1 (IEEE 802.11)"],["radio ID",radio]]}];};
+    {id:"capwap",name:"CAPWAP data",group,fields:[["HLEN","2 (8-byte header)"],["T","1 (native 802.11 frame)"],["F/K","F=0 K=0 (not fragmented, no keep-alive)"],["WBID","1 (IEEE 802.11)"],["radio ID",radio]]}];};
   const mobL=(from,to,srcIp,dstIp)=>{const group="Mobility tunnel · "+from+" → "+to;return [
     {id:"mob-ip",name:"IP",group,fields:[["src",srcIp],["dst",dstIp],["L2","rewritten at every routed hop"]],desc:["L2"]},
     {id:"mob-udp",name:"UDP",group,fields:[["ports","16667 → 16667"]]},
@@ -335,7 +336,8 @@ const CampusWireless = (() => {
               (flexLocal?"":"In local mode the AP stops here: it does not convert the frame to Ethernet and does not tag a VLAN. The 802.11 header, LLC/SNAP and the IP packet go to the WLC as they are."),
             [["Client",c.name+" · "+c.mac],["Cipher",secured?"CCMP-128 (AES), PTK":"none (open)"],["Policy Manager State",pmState],
               ...(down===C.id?[["CAPWAP","down: standalone, local switching continues for associated clients"]]:[])],
-            down===C.id?ck(A.name,"show capwap client rcb","No MwarName / MwarApMgrIp: the AP is standalone (FlexConnect), its associated clients keep their keys.",true):
+            down===C.id?ck(A.name,"show capwap client rcb","ApMode: FlexConnect; no MwarName / MwarApMgrIp: the AP is standalone, its associated clients keep their keys.",true):
+              flexLocal?ck(A.name,"show capwap client rcb","ApMode: FlexConnect; MwarName: "+C.name+"; MwarApMgrIp: "+ipOf(C.wmi)+" (CAPWAP control only for this WLAN's data).",true):
               ck(C.name,"show wireless client mac-address "+c.mac+" detail","AP Name: "+A.name+"; BSSID: "+B.mac+"; Wireless LAN Id: "+wl.wlanId+"; Policy Manager State: "+pmState+"; Encryption Cipher: "+(secured?"CCMP (AES)":"None")+".",c.state!=="run"||B.approx),
             {stack:secured?swap(without(stack,"ccmp"),{...stack[0],fields:stack[0].fields.map(([k,v])=>[k,k==="Protected"?"0":v])}):stack,read:{dot11:["Addr2"]}});
           if (flexLocal) flex(); else central();
@@ -349,7 +351,7 @@ const CampusWireless = (() => {
       add(A.id,"convert","802.11 → 802.3","Convert on the AP: Ethernet "+c.mac+" → "+addr3,
         "FlexConnect local switching: "+r.localPolicy.name+" has central switching disabled, so "+A.name+" is the integration point. It turns the 802.11 frame into Ethernet II: destination = Addr3 ("+addr3+"), source = Addr2 ("+c.mac+"), EtherType 0x0800 from the SNAP header; the 802.11 header and LLC/SNAP are removed. The frame never goes to "+C.name+".",
         [["DA (Addr3)",addr3],["SA (Addr2)",c.mac],["EtherType","0x0800 (from SNAP)"],["Switching","local (policy profile "+r.localPolicy.name+": central switching disabled)"]],
-        ck(A.name,"show capwap client rcb","ApMode: FlexConnect; MwarName: "+(down===C.id?"none (standalone)":C.name)+": the AP switches this WLAN's traffic itself.",true),{stack:[eth,...without(stack,"dot11","llc")],read:{}});
+        ck(A.name,"show capwap client config","WLAN "+wl.wlanId+" ("+wl.ssid+") → VLAN "+r.vlan+", local switching; native VLAN "+r.flex.native+".",true),{stack:[eth,...without(stack,"dot11","llc")],read:{}});
       add(A.id,"bridge","Bridge · VLAN "+r.vlan,"Out "+A.name+"'s wired port "+(tagged?"tagged VLAN "+r.vlan:"untagged"),
         A.name+" maps "+r.localPolicy.name+"'s VLAN "+r.vlan+" through its flex profile "+r.flex.name+" (VLAN "+(vname?vname+" = ":"")+r.vlan+", native VLAN "+r.flex.native+")"+(tagged?" and sends the frame out its Ethernet port with an 802.1Q tag for VLAN "+r.vlan+".":", the native VLAN: the frame leaves untagged.")+" Its own CAPWAP traffic stays in the native VLAN "+r.flex.native+".",
         [["VLAN",r.vlan+(vname?" ("+vname+")":"")],["Flex profile",r.flex.name+" · native "+r.flex.native],["Tag",tagged?"802.1Q VLAN "+r.vlan:"none (native)"]],
@@ -414,7 +416,7 @@ const CampusWireless = (() => {
         "To the campus this is an ordinary UDP packet "+(first?from.ip+" → "+ipOf(to.wmi):ipOf(from.wmi)+" → "+to.ip)+". "+(first?ap.name+"'s port on "+I.switches.get(ap.switch).name+" ("+ap.port+") is in VLAN "+apV+"; "+sw.name+" is its gateway and routes it to "+wlc.name+"'s management subnet ("+wlc.wmi+", VLAN "+wlc.mgmtVlan+") out "+wlc.port+" toward "+wlc.name+".":
           sw.name+" routes it from "+wlc.name+"'s management subnet to VLAN "+apV+", down to "+ap.name+"'s port "+ap.port+" on "+I.switches.get(ap.switch).name+".")+" Nothing in the campus looks inside the tunnel.",
         [["Outer",first?from.ip+" → "+ipOf(to.wmi):ipOf(from.wmi)+" → "+to.ip],["UDP",first?"→ 5247":"5247 →"],["Path",first?ap.name+" → "+I.switches.get(ap.switch).name+" → "+sw.name+" → "+wlc.name:wlc.name+" → "+sw.name+" → "+I.switches.get(ap.switch).name+" → "+ap.name]],
-        ck(sw.name,"show ip cef "+(first?ipOf(wlc.wmi):ap.ip),first?ipOf(wlc.wmi)+": attached, Vlan"+wlc.mgmtVlan+" ("+wlc.name+"'s management VLAN, on "+wlc.port+").":ap.ip+": attached, Vlan"+apV+".",true),{read:{"outer-ip":["dst"]}});
+        ck(sw.name,"show ip cef "+(first?ipOf(wlc.wmi):ap.ip),first?ipOf(wlc.wmi)+": attached, Vlan"+wlc.mgmtVlan+" ("+wlc.name+"'s management VLAN, tagged on "+wlc.port+").":ap.ip+": attached, Vlan"+apV+".",true),{read:{"outer-ip":["dst"]}});
     }
 
     // Policy: the policy profile's IPv4 ACL; Webauth Pending admits only DHCP and DNS.
@@ -436,7 +438,7 @@ const CampusWireless = (() => {
         add(at.id,id,"Policy","No IPv4 ACL in "+pol.name+": permitted",
           pol.name+" has no IPv4 ACL, so "+name+" forwards the client's traffic unfiltered"+(c.state==="webauth"?" (DNS/DHCP pass before the login).":".")+(wl.security==="open"&&c.state==="run"?" "+c.name+" completed web authentication: Policy Manager State Run.":""),
           [["Policy profile",pol.name],["IPv4 ACL","none"],["State",STATES[c.state]]],
-          ck(name,"show wireless profile policy detailed "+pol.name,"IPv4 ACL: Not Configured; VLAN: "+pol.vlan+"; Central Switching: ENABLED.",true),{read:{ip:["dst"]}});
+          ck(name,"show wireless profile policy detailed "+pol.name,"IPv4 ACL: Not Configured; VLAN: "+pol.vlan+"; Central Switching: ENABLED"+(r.role==="export-foreign"&&at.id===r.anchor?.id?"; Mobility Anchor: Export Anchor ENABLED (mobility anchor, no IP, on the anchor)":"")+".",true),{read:{ip:["dst"]}});
         return;
       }
       const v=aclDecide(acl,{protocol,src:srcIp,dst:dstIp,dstPort});
@@ -488,7 +490,7 @@ const CampusWireless = (() => {
         {stack:[...mobL(F.name,K.name,ipOf(F.wmi),ipOf(K.wmi)),...stack]});
       add(spine,"transit-2","Routed UDP","Routes the mobility packet to "+K.name,
         "Another ordinary UDP packet for the campus: "+ipOf(F.wmi)+" → "+ipOf(K.wmi)+", port 16667. "+I.switches.get(spine).name+" routes it toward "+K.name+(K.site==="DMZ"?" through the DMZ firewall (not modelled; it must permit UDP 16666 and 16667 between the controllers).":K.switch!==undefined?", out "+K.port+" (VLAN "+K.mgmtVlan+").":" ("+(K.site??K.name)+")."),
-        [["Outer",ipOf(F.wmi)+" → "+ipOf(K.wmi)],["UDP","16667 → 16667"]],ck(I.switches.get(spine).name,"show ip cef "+ipOf(K.wmi),ipOf(K.wmi)+": via the next hop toward "+(K.site??K.name)+".",true),{hop:true,read:{"mob-ip":["dst"]}});
+        [["Outer",ipOf(F.wmi)+" → "+ipOf(K.wmi)],["UDP","16667 → 16667"]],ck(I.switches.get(spine).name,"show ip cef "+ipOf(K.wmi),K.switch!==undefined?ipOf(K.wmi)+": attached, Vlan"+K.mgmtVlan+" ("+K.name+"'s management VLAN, tagged on "+K.port+").":ipOf(K.wmi)+": via the next hop toward "+(K.site??K.name)+".",true),{hop:true,read:{"mob-ip":["dst"]}});
       add(K.id,"mobility-decap","Mobility decap","Mobility tunnel from "+F.name+": the 802.3 frame",
         K.name+" receives UDP 16667 from its mobility peer "+F.name+" ("+ipOf(F.wmi)+", group "+F.group+") and removes the outer IP, UDP and CAPWAP headers: the client's Ethernet frame.",
         [["From",F.name+" · "+ipOf(F.wmi)],["Peer","group "+F.group+" · configured both ways"]],ck(K.name,"show wireless mobility summary",F.name+" "+ipOf(F.wmi)+" · group "+F.group+" · Up (control and data).",true),
@@ -520,6 +522,14 @@ const CampusWireless = (() => {
         const {leg:_,hop,...rest}=t;
         steps.push({...rest,id:rename(t.id),leg,...(i===0?(steps.at(-1).at!==t.at?{hop:true}:{}):hop?{hop}:{})});
       });
+      const win=steps.find((x)=>x.id==="wired-in");
+      if (win&&steps[steps.indexOf(win)-1]?.id==="trunk-in") {
+        const sw=I.switches.get(attach.switch).name;
+        Object.assign(win,{label:"MAC learn",title:"MAC "+c.mac+" learned on "+attach.port+" · VLAN "+attach.vlan,
+          detail:sw+" learns "+c.name+"'s MAC "+c.mac+" on "+attach.port+" in VLAN "+attach.vlan+" (behind "+attach.name+"): the frame now belongs to VLAN "+attach.vlan+" and replies to "+c.ip+" come back down this port."+(win.detail.match(/ \S+ is outside .*$/)?.[0]??""),
+          facts:[["MAC table","VLAN "+attach.vlan+" · "+c.mac+" → "+attach.port],["Behind",attach.name+" (FlexConnect, local switching)"]],
+          check:{on:sw,cmd:"show mac address-table address "+c.mac,why:"Vlan "+attach.vlan+" · "+c.mac+" · DYNAMIC · "+attach.port+".",approx:false}});
+      }
       outcome=tail.outcome; stopText=tail.stopText; context=tail.context??[];
       stack=tail.steps.at(-1).packet;
     }
@@ -533,7 +543,7 @@ const CampusWireless = (() => {
       else if (flexLocal&&A.trunk&&!vlanSet(A.trunk.allowed).has(r.vlan)) unsupported("VLAN "+r.vlan+" is not allowed on "+A.port+": the frame never reaches "+A.name+".");
       else {
         legs.push({label:"Wired campus · VLAN "+H.vlan+" → "+r.vlan},{label:flexLocal?"802.11 · "+A.name:"CAPWAP + 802.11 · "+C.name+" → "+A.name});
-        const head=Switching.traceFrom(cfg,index,{...flow,source:H.id,destination:H.id},{switch:gwSide.switch,port:gwSide.port,vlan:r.vlan,name:gwSide.name,mac:c.mac,ip:c.ip,as:"destination",
+        const head=Switching.traceFrom(cfg,index,{...flow,source:H.id,destination:H.id},{switch:gwSide.switch,port:gwSide.port,vlan:r.vlan,name:c.name,via:gwSide.name,mac:c.mac,ip:c.ip,as:"destination",
           ...(gwSide.native!==undefined?{trunk:{native:gwSide.native}}:{})});
         head.steps.forEach((t)=>{const {leg:_,...rest}=t;steps.push({...rest,id:t.id==="deliver"?"uplink":t.id,leg:1});});
         stack=arrival=head.packet;
@@ -632,7 +642,7 @@ const CampusWireless = (() => {
   // ---- Sample: WLC-1 on Dist-1, WLC-2 in Building B, the anchor in the DMZ; four APs ----
   const sample={
     wlcs:[
-      {id:"wlc1",name:"WLC-1",model:"C9800-40",wmi:"10.1.99.10/24",mgmtVlan:99,mac:"00a2.ee99.0010",group:"CAMPUS",switch:"dist1",port:"Te1/0/10",uplink:"Te0/1/0",allowed:"10,20,99",native:99},
+      {id:"wlc1",name:"WLC-1",model:"C9800-40",wmi:"10.1.99.10/24",mgmtVlan:99,mac:"00a2.ee99.0010",group:"CAMPUS",switch:"dist1",port:"Te1/0/10",uplink:"Te0/1/0",allowed:"10,20,99",native:999},
       {id:"wlc2",name:"WLC-2",model:"C9800-40",site:"Building B",wmi:"10.2.99.10/24",mgmtVlan:99,mac:"00a2.ee99.0020",group:"CAMPUS",uplink:"Te0/1/0",vlans:[{vlan:110,name:"USERS-B",subnet:"10.2.10.0/24"}]},
       {id:"anchor",name:"Anchor-WLC",model:"C9800-L",site:"DMZ",wmi:"172.16.50.10/24",mgmtVlan:51,mac:"00a2.ee99.0050",group:"DMZ",uplink:"Te0/1/0",vlans:[{vlan:50,name:"GUEST",subnet:"192.168.50.0/24",gateway:"192.168.50.1"}]}],
     mobility:[{wlc:"wlc1",peer:"wlc2"},{wlc:"wlc2",peer:"wlc1"},{wlc:"wlc1",peer:"anchor"},{wlc:"anchor",peer:"wlc1"}],

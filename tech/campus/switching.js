@@ -345,7 +345,7 @@ const CampusSwitching = (() => {
         const role=out?roleOf(t,out.tr.id,sw):null;
         const egressTag=out&&out.tr.native!==v?v:null;
         const learnedVmac=dstMac===gw?.vmac&&!gw.plain;
-        const macWhy=out?(learnedVmac?dx("learned from the HSRP hellos ","learned from the VRRP advertisements ")+vmacOwner+" sends with the virtual MAC as source":"learned from frames that came in on it"):"the host's access port";
+        const macWhy=out?(learnedVmac?dx("learned from the HSRP hellos ","learned from the VRRP advertisements ")+vmacOwner+" sends with the virtual MAC as source":"learned from frames that came in on it"):att?.trunk&&att.as==="destination"?"learned on the trunk toward "+(att.via??att.name):"the host's access port";
         const table="VLAN "+v+" · "+M(dstMac)+" → "+outText;
         if (i===0&&opening) {
           add(sw,"lookup","MAC lookup",(dstMac===BCAST?"Broadcast":"MAC "+M(dstMac))+" → "+outText,
@@ -371,7 +371,7 @@ const CampusSwitching = (() => {
         const detail=N(sw)+" receives the frame"+(inPort?" on "+inPort:"")+" in VLAN "+v+(inPort?"":" (routed into it)")+" and looks up "+M(dstMac)+": "+outText+"."+
           (standbyHere?" "+N(sw)+" is only the "+T.fhrp+" "+T.sby+" for "+T.grp+" "+gw.g.group+": it does not own "+M(dstMac)+", so it bridges the frame on toward the "+T.act+", "+N(gw.active.switch)+". The frame crosses the "+T.dist+" interlink because VLAN "+v+"'s root and its "+T.fhrp+" "+T.act+" are different switches.":"")+
           (isRoot?" "+N(sw)+" is the root bridge for VLAN "+v+": all its ports are designated and forwarding.":"")+sideNote+
-          (out?" Out "+out.port+" ("+roleName(role)+" "+state(role)+") toward "+N(next)+(egressTag?", tagged VLAN "+v:", untagged (native VLAN)")+".":" Out the access port "+finalPort+".");
+          (out?" Out "+out.port+" ("+roleName(role)+" "+state(role)+") toward "+N(next)+(egressTag?", tagged VLAN "+v:", untagged (native VLAN)")+".":att?.trunk&&att.as==="destination"?" Out trunk "+finalPort+" toward "+(att.via??att.name)+".":" Out the access port "+finalPort+".");
         const facts=[["In",(inPort??T.svi(v))+" · VLAN "+v],["MAC table",table],...(out?[["Out",out.port+" · "+roleName(role)+" "+state(role)]]:[]),
           ...(standbyHere?[[T.fhrp,T.Sby+" for "+T.grp+" "+gw.g.group+" · does not own "+M(dstMac)]]:[]),...(isRoot?[["STP","Root bridge for VLAN "+v]]:[])];
         const mySvi=standbyHere?cfg.svis.find((s)=>s.switch===sw&&s.vlan===v):null;
@@ -525,9 +525,10 @@ const CampusSwitching = (() => {
             // Out a trunk (traceFrom): the frame keeps its tag unless the VLAN is that trunk's native VLAN.
             const tag=att.trunk.native===dst.vlan?null:dst.vlan, last=steps.at(-1), before=steps.at(-2)?changes.get(steps.at(-2).id).stack:arrival;
             cur=withTag(before,tag); changes.set("deliver",{stack:cur});
-            Object.assign(last,{label:"Trunk",title:"Out "+dst.port+(tag?" tagged VLAN "+dst.vlan:" untagged (native VLAN)")+" to "+dst.name,
-              detail:N(dstSw)+" sends the frame out "+dst.port+", an 802.1Q trunk to "+dst.name+" (native VLAN "+att.trunk.native+"), "+(tag?"tagged VLAN "+dst.vlan:"untagged: VLAN "+dst.vlan+" is the trunk's native VLAN")+". The MAC table entry for "+M(dst.mac)+" points at this trunk.",
-              facts:[["Port",dst.port+" (trunk, native VLAN "+att.trunk.native+")"],["Tag",tag?"802.1Q VLAN "+dst.vlan:"none (native)"],["Toward",dst.name+" · "+M(dst.mac)]],
+            const to=att.via??dst.name;
+            Object.assign(last,{label:"Trunk",title:"Out "+dst.port+(tag?" tagged VLAN "+dst.vlan:" untagged (native VLAN)")+" to "+to,
+              detail:N(dstSw)+" sends the frame out "+dst.port+", an 802.1Q trunk to "+to+" (native VLAN "+att.trunk.native+"), "+(tag?"tagged VLAN "+dst.vlan:"untagged: VLAN "+dst.vlan+" is the trunk's native VLAN")+". The MAC table entry for "+M(dst.mac)+" points at this trunk.",
+              facts:[["Port",dst.port+" (trunk, native VLAN "+att.trunk.native+")"],["Tag",tag?"802.1Q VLAN "+dst.vlan:"none (native)"],["Toward",dst.name+" · "+M(dst.mac)+(att.via?" (behind "+att.via+")":"")]],
               check:{on:N(dstSw),...dx(ck("show interfaces "+dst.port+" trunk",dst.port+": Mode on, Encapsulation 802.1q, Status trunking, Native vlan "+att.trunk.native+"; VLAN "+dst.vlan+" allowed and forwarding."),
                 ck("show interface "+dst.port,"VLAN Mode: native-untagged; Native VLAN: "+att.trunk.native+" (VLAN "+dst.vlan+" allowed).",true))}});
           }
@@ -574,10 +575,11 @@ const CampusSwitching = (() => {
   }
 
   // ---- Hand-off from another flavor (Wireless): a walk from or to a pseudo-host on a switch port ----
-  // traceFrom(cfg, index, flow, {switch, port, vlan, name, mac, ip, as:"source"|"destination", arrival?, trunk?:{native}}):
+  // traceFrom(cfg, index, flow, {switch, port, vlan, name, mac, ip, as:"source"|"destination", via?, arrival?, trunk?:{native}}):
   // the Switching walk with that device in place of a host (the WLC's uplink, a FlexConnect AP's port). arrival (as
   // source) replaces the frame the host would send; trunk: the port is an 802.1Q trunk (the frame arrives or leaves
-  // tagged unless the VLAN is native). Without a hand-off, trace is unchanged.
+  // tagged unless the VLAN is native); via: the device on the port when name is the end host behind it (a WLC's client).
+  // Without a hand-off, trace is unchanged.
   function trunkIn(att,src,sw,name,v,gw,dst,M,dx,ck) {
     const tagged=att.trunk.native!==src.vlan;
     return {label:"Trunk port",title:"Trunk "+src.port+" · VLAN "+src.vlan+(tagged?" (tagged)":" (native)"),

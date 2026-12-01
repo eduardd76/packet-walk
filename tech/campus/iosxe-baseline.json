@@ -27919,6 +27919,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -27935,11 +27939,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "1"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -27954,6 +27968,18 @@
        "enc": true,
        "fields": [
         [
+         "header",
+         "8 bytes (PN, ExtIV)"
+        ],
+        [
+         "PN",
+         "0x000000001a2b"
+        ],
+        [
+         "KeyID",
+         "0 · ExtIV=1"
+        ],
+        [
          "cipher",
          "CCMP-128 (AES)"
         ],
@@ -27965,6 +27991,9 @@
          "MIC",
          "8 bytes"
         ]
+       ],
+       "approx": [
+        "PN"
        ]
       },
       {
@@ -28059,6 +28088,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -28075,11 +28108,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -28210,8 +28253,16 @@
        "group": "CAPWAP · AP-1 → WLC-1",
        "fields": [
         [
+         "HLEN",
+         "2 (8-byte header)"
+        ],
+        [
          "T",
          "1 (native 802.11 frame)"
+        ],
+        [
+         "F/K",
+         "F=0 K=0 (not fragmented, no keep-alive)"
         ],
         [
          "WBID",
@@ -28233,6 +28284,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -28249,11 +28304,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -28334,7 +28399,7 @@
      "check": {
       "on": "Dist-1",
       "cmd": "show ip cef 10.1.99.10",
-      "why": "10.1.99.10: attached, Vlan99 (WLC-1's management VLAN, on Te1/0/10).",
+      "why": "10.1.99.10: attached, Vlan99 (WLC-1's management VLAN, tagged on Te1/0/10).",
       "approx": true
      },
      "leg": 1,
@@ -28384,8 +28449,16 @@
        "group": "CAPWAP · AP-1 → WLC-1",
        "fields": [
         [
+         "HLEN",
+         "2 (8-byte header)"
+        ],
+        [
          "T",
          "1 (native 802.11 frame)"
+        ],
+        [
+         "F/K",
+         "F=0 K=0 (not fragmented, no keep-alive)"
         ],
         [
          "WBID",
@@ -28407,6 +28480,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -28423,11 +28500,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -28519,6 +28606,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -28535,11 +28626,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -28639,6 +28740,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -28655,11 +28760,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -28762,6 +28877,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -28778,11 +28897,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -28929,7 +29058,7 @@
      "label": "Bridge · VLAN 10",
      "title": "Out Te0/1/0 tagged VLAN 10 to Dist-1",
      "at": "wlc1",
-     "detail": "WLC-1 bridges the frame onto PP-CORP's VLAN 10 (USERS) and sends it out its uplink Te0/1/0, an 802.1Q trunk to Dist-1 Te1/0/10 (allowed 10,20,99, native 99), tagged VLAN 10. From here the frame is wired traffic in VLAN 10.",
+     "detail": "WLC-1 bridges the frame onto PP-CORP's VLAN 10 (USERS) and sends it out its uplink Te0/1/0, an 802.1Q trunk to Dist-1 Te1/0/10 (allowed 10,20,99, native 999), tagged VLAN 10. From here the frame is wired traffic in VLAN 10.",
      "facts": [
       [
        "VLAN",
@@ -28947,7 +29076,7 @@
      "check": {
       "on": "WLC-1",
       "cmd": "show interfaces Te0/1/0 trunk",
-      "why": "Te0/1/0: Mode on, Encapsulation 802.1q, Status trunking, Native vlan 99; Vlans allowed on trunk 10,20,99.",
+      "why": "Te0/1/0: Mode on, Encapsulation 802.1q, Status trunking, Native vlan 999; Vlans allowed on trunk 10,20,99.",
       "approx": false
      },
      "leg": 1,
@@ -29018,11 +29147,11 @@
      "label": "Trunk port",
      "title": "Trunk Te1/0/10 · VLAN 10 (tagged)",
      "at": "dist1",
-     "detail": "Dist-1 receives the frame from WLC-1 on Te1/0/10, an 802.1Q trunk (native VLAN 99): the 802.1Q tag puts it in VLAN 10 (USERS). Dist-1 learns 8c85.9001.0001 on Te1/0/10 in VLAN 10; from here on the frame belongs to VLAN 10. 10.1.20.50 is outside 10.1.10.0/24, so the destination MAC is the gateway's, 0000.0c9f.f00a.",
+     "detail": "Dist-1 receives the frame from WLC-1 on Te1/0/10, an 802.1Q trunk (native VLAN 999): the 802.1Q tag puts it in VLAN 10 (USERS). Dist-1 learns 8c85.9001.0001 on Te1/0/10 in VLAN 10; from here on the frame belongs to VLAN 10. 10.1.20.50 is outside 10.1.10.0/24, so the destination MAC is the gateway's, 0000.0c9f.f00a.",
      "facts": [
       [
        "Port",
-       "Te1/0/10 (trunk, native VLAN 99)"
+       "Te1/0/10 (trunk, native VLAN 999)"
       ],
       [
        "VLAN",
@@ -29036,7 +29165,7 @@
      "check": {
       "on": "Dist-1",
       "cmd": "show interfaces Te1/0/10 trunk",
-      "why": "Te1/0/10: Status trunking, Native vlan 99; VLAN 10 allowed, active and in spanning tree forwarding state.",
+      "why": "Te1/0/10: Status trunking, Native vlan 999; VLAN 10 allowed, active and in spanning tree forwarding state.",
       "approx": false
      },
      "packet": [
@@ -30008,6 +30137,10 @@
        "QoS Data"
       ],
       [
+       "Duration",
+       "44 µs"
+      ],
+      [
        "DS",
        "ToDS=1 FromDS=0"
       ],
@@ -30024,11 +30157,21 @@
        "0000.0c9f.f00a (DA: next L2 hop)"
       ],
       [
+       "Seq ctrl",
+       "seq 1024 · frag 0"
+      ],
+      [
+       "QoS ctrl",
+       "TID 0 (UP 0, best effort)"
+      ],
+      [
        "Protected",
        "1"
       ]
      ],
      "approx": [
+      "Duration",
+      "Seq ctrl",
       "Addr1"
      ]
     },
@@ -30038,6 +30181,18 @@
      "group": "Original packet",
      "enc": true,
      "fields": [
+      [
+       "header",
+       "8 bytes (PN, ExtIV)"
+      ],
+      [
+       "PN",
+       "0x000000001a2b"
+      ],
+      [
+       "KeyID",
+       "0 · ExtIV=1"
+      ],
       [
        "cipher",
        "CCMP-128 (AES)"
@@ -30050,6 +30205,9 @@
        "MIC",
        "8 bytes"
       ]
+     ],
+     "approx": [
+      "PN"
      ]
     },
     {
@@ -30466,6 +30624,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -30482,11 +30644,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "1"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -30501,6 +30673,18 @@
        "enc": true,
        "fields": [
         [
+         "header",
+         "8 bytes (PN, ExtIV)"
+        ],
+        [
+         "PN",
+         "0x000000001a2b"
+        ],
+        [
+         "KeyID",
+         "0 · ExtIV=1"
+        ],
+        [
          "cipher",
          "CCMP-128 (AES)"
         ],
@@ -30512,6 +30696,9 @@
          "MIC",
          "8 bytes"
         ]
+       ],
+       "approx": [
+        "PN"
        ]
       },
       {
@@ -30606,6 +30793,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -30622,11 +30813,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -30757,8 +30958,16 @@
        "group": "CAPWAP · AP-1 → WLC-1",
        "fields": [
         [
+         "HLEN",
+         "2 (8-byte header)"
+        ],
+        [
          "T",
          "1 (native 802.11 frame)"
+        ],
+        [
+         "F/K",
+         "F=0 K=0 (not fragmented, no keep-alive)"
         ],
         [
          "WBID",
@@ -30780,6 +30989,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -30796,11 +31009,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -30881,7 +31104,7 @@
      "check": {
       "on": "Dist-1",
       "cmd": "show ip cef 10.1.99.10",
-      "why": "10.1.99.10: attached, Vlan99 (WLC-1's management VLAN, on Te1/0/10).",
+      "why": "10.1.99.10: attached, Vlan99 (WLC-1's management VLAN, tagged on Te1/0/10).",
       "approx": true
      },
      "leg": 1,
@@ -30931,8 +31154,16 @@
        "group": "CAPWAP · AP-1 → WLC-1",
        "fields": [
         [
+         "HLEN",
+         "2 (8-byte header)"
+        ],
+        [
          "T",
          "1 (native 802.11 frame)"
+        ],
+        [
+         "F/K",
+         "F=0 K=0 (not fragmented, no keep-alive)"
         ],
         [
          "WBID",
@@ -30954,6 +31185,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -30970,11 +31205,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -31066,6 +31311,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -31082,11 +31331,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -31186,6 +31445,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -31202,11 +31465,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -31310,6 +31583,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -31326,11 +31603,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -31446,6 +31733,10 @@
        "QoS Data"
       ],
       [
+       "Duration",
+       "44 µs"
+      ],
+      [
        "DS",
        "ToDS=1 FromDS=0"
       ],
@@ -31462,11 +31753,21 @@
        "0000.0c9f.f00a (DA: next L2 hop)"
       ],
       [
+       "Seq ctrl",
+       "seq 1024 · frag 0"
+      ],
+      [
+       "QoS ctrl",
+       "TID 0 (UP 0, best effort)"
+      ],
+      [
        "Protected",
        "1"
       ]
      ],
      "approx": [
+      "Duration",
+      "Seq ctrl",
       "Addr1"
      ]
     },
@@ -31476,6 +31777,18 @@
      "group": "Original packet",
      "enc": true,
      "fields": [
+      [
+       "header",
+       "8 bytes (PN, ExtIV)"
+      ],
+      [
+       "PN",
+       "0x000000001a2b"
+      ],
+      [
+       "KeyID",
+       "0 · ExtIV=1"
+      ],
       [
        "cipher",
        "CCMP-128 (AES)"
@@ -31488,6 +31801,9 @@
        "MIC",
        "8 bytes"
       ]
+     ],
+     "approx": [
+      "PN"
      ]
     },
     {
@@ -32489,7 +32805,7 @@
      "label": "Rewrite",
      "title": "ARP 10.1.10.101 → 8c85.9001.0001; new MACs, TTL 63",
      "at": "dist1",
-     "detail": "Dist-1's ARP cache has 10.1.10.101 at 8c85.9001.0001 (Vlan10). It rewrites the Ethernet header: source = its own Vlan10 MAC 70d3.7901.0001 (the SVI's real MAC: the virtual MAC only answers for the gateway), destination = WLC-1's MAC; and it decrements the IP TTL. The frame now belongs to VLAN 10.",
+     "detail": "Dist-1's ARP cache has 10.1.10.101 at 8c85.9001.0001 (Vlan10). It rewrites the Ethernet header: source = its own Vlan10 MAC 70d3.7901.0001 (the SVI's real MAC: the virtual MAC only answers for the gateway), destination = Laptop-1's MAC; and it decrements the IP TTL. The frame now belongs to VLAN 10.",
      "facts": [
       [
        "ARP",
@@ -32675,7 +32991,7 @@
      "label": "MAC lookup",
      "title": "MAC 8c85.9001.0001 → Te1/0/10",
      "at": "dist1",
-     "detail": "Dist-1 receives the frame in VLAN 10 (routed into it) and looks up 8c85.9001.0001: Te1/0/10. Dist-1 is the root bridge for VLAN 10: all its ports are designated and forwarding. Out the access port Te1/0/10.",
+     "detail": "Dist-1 receives the frame in VLAN 10 (routed into it) and looks up 8c85.9001.0001: Te1/0/10. Dist-1 is the root bridge for VLAN 10: all its ports are designated and forwarding. Out trunk Te1/0/10 toward WLC-1.",
      "facts": [
       [
        "In",
@@ -32770,11 +33086,11 @@
      "label": "Trunk",
      "title": "Out Te1/0/10 tagged VLAN 10 to WLC-1",
      "at": "dist1",
-     "detail": "Dist-1 sends the frame out Te1/0/10, an 802.1Q trunk to WLC-1 (native VLAN 99), tagged VLAN 10. The MAC table entry for 8c85.9001.0001 points at this trunk.",
+     "detail": "Dist-1 sends the frame out Te1/0/10, an 802.1Q trunk to WLC-1 (native VLAN 999), tagged VLAN 10. The MAC table entry for 8c85.9001.0001 points at this trunk.",
      "facts": [
       [
        "Port",
-       "Te1/0/10 (trunk, native VLAN 99)"
+       "Te1/0/10 (trunk, native VLAN 999)"
       ],
       [
        "Tag",
@@ -32782,13 +33098,13 @@
       ],
       [
        "Toward",
-       "WLC-1 · 8c85.9001.0001"
+       "Laptop-1 · 8c85.9001.0001 (behind WLC-1)"
       ]
      ],
      "check": {
       "on": "Dist-1",
       "cmd": "show interfaces Te1/0/10 trunk",
-      "why": "Te1/0/10: Mode on, Encapsulation 802.1q, Status trunking, Native vlan 99; VLAN 10 allowed and forwarding.",
+      "why": "Te1/0/10: Mode on, Encapsulation 802.1q, Status trunking, Native vlan 999; VLAN 10 allowed and forwarding.",
       "approx": false
      },
      "packet": [
@@ -32974,6 +33290,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=0 FromDS=1"
         ],
@@ -32990,11 +33310,21 @@
          "70d3.7901.0001 (SA)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr2"
        ]
       },
@@ -33118,8 +33448,16 @@
        "group": "CAPWAP · WLC-1 → AP-1",
        "fields": [
         [
+         "HLEN",
+         "2 (8-byte header)"
+        ],
+        [
          "T",
          "1 (native 802.11 frame)"
+        ],
+        [
+         "F/K",
+         "F=0 K=0 (not fragmented, no keep-alive)"
         ],
         [
          "WBID",
@@ -33141,6 +33479,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=0 FromDS=1"
         ],
@@ -33157,11 +33499,21 @@
          "70d3.7901.0001 (SA)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr2"
        ]
       },
@@ -33292,8 +33644,16 @@
        "group": "CAPWAP · WLC-1 → AP-1",
        "fields": [
         [
+         "HLEN",
+         "2 (8-byte header)"
+        ],
+        [
          "T",
          "1 (native 802.11 frame)"
+        ],
+        [
+         "F/K",
+         "F=0 K=0 (not fragmented, no keep-alive)"
         ],
         [
          "WBID",
@@ -33315,6 +33675,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=0 FromDS=1"
         ],
@@ -33331,11 +33695,21 @@
          "70d3.7901.0001 (SA)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr2"
        ]
       },
@@ -33423,6 +33797,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=0 FromDS=1"
         ],
@@ -33439,11 +33817,21 @@
          "70d3.7901.0001 (SA)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr2"
        ]
       },
@@ -33531,6 +33919,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=0 FromDS=1"
         ],
@@ -33547,11 +33939,21 @@
          "70d3.7901.0001 (SA)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "1"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr2"
        ]
       },
@@ -33561,6 +33963,18 @@
        "group": "Original packet",
        "enc": true,
        "fields": [
+        [
+         "header",
+         "8 bytes (PN, ExtIV)"
+        ],
+        [
+         "PN",
+         "0x000000001a2b"
+        ],
+        [
+         "KeyID",
+         "0 · ExtIV=1"
+        ],
         [
          "cipher",
          "CCMP-128 (AES)"
@@ -33573,6 +33987,9 @@
          "MIC",
          "8 bytes"
         ]
+       ],
+       "approx": [
+        "PN"
        ]
       },
       {
@@ -33663,6 +34080,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=0 FromDS=1"
         ],
@@ -33679,11 +34100,21 @@
          "70d3.7901.0001 (SA)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "1"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr2"
        ]
       },
@@ -33693,6 +34124,18 @@
        "group": "Original packet",
        "enc": true,
        "fields": [
+        [
+         "header",
+         "8 bytes (PN, ExtIV)"
+        ],
+        [
+         "PN",
+         "0x000000001a2b"
+        ],
+        [
+         "KeyID",
+         "0 · ExtIV=1"
+        ],
         [
          "cipher",
          "CCMP-128 (AES)"
@@ -33705,6 +34148,9 @@
          "MIC",
          "8 bytes"
         ]
+       ],
+       "approx": [
+        "PN"
        ]
       },
       {
@@ -34249,6 +34695,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -34265,11 +34715,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "1"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -34284,6 +34744,18 @@
        "enc": true,
        "fields": [
         [
+         "header",
+         "8 bytes (PN, ExtIV)"
+        ],
+        [
+         "PN",
+         "0x000000001a2b"
+        ],
+        [
+         "KeyID",
+         "0 · ExtIV=1"
+        ],
+        [
          "cipher",
          "CCMP-128 (AES)"
         ],
@@ -34295,6 +34767,9 @@
          "MIC",
          "8 bytes"
         ]
+       ],
+       "approx": [
+        "PN"
        ]
       },
       {
@@ -34389,6 +34864,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -34405,11 +34884,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -34540,8 +35029,16 @@
        "group": "CAPWAP · AP-2 → WLC-1",
        "fields": [
         [
+         "HLEN",
+         "2 (8-byte header)"
+        ],
+        [
          "T",
          "1 (native 802.11 frame)"
+        ],
+        [
+         "F/K",
+         "F=0 K=0 (not fragmented, no keep-alive)"
         ],
         [
          "WBID",
@@ -34563,6 +35060,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -34579,11 +35080,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -34664,7 +35175,7 @@
      "check": {
       "on": "Dist-1",
       "cmd": "show ip cef 10.1.99.10",
-      "why": "10.1.99.10: attached, Vlan99 (WLC-1's management VLAN, on Te1/0/10).",
+      "why": "10.1.99.10: attached, Vlan99 (WLC-1's management VLAN, tagged on Te1/0/10).",
       "approx": true
      },
      "leg": 1,
@@ -34714,8 +35225,16 @@
        "group": "CAPWAP · AP-2 → WLC-1",
        "fields": [
         [
+         "HLEN",
+         "2 (8-byte header)"
+        ],
+        [
          "T",
          "1 (native 802.11 frame)"
+        ],
+        [
+         "F/K",
+         "F=0 K=0 (not fragmented, no keep-alive)"
         ],
         [
          "WBID",
@@ -34737,6 +35256,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -34753,11 +35276,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -34849,6 +35382,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -34865,11 +35402,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -34969,6 +35516,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -34985,11 +35536,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -35092,6 +35653,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -35108,11 +35673,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -35259,7 +35834,7 @@
      "label": "Bridge · VLAN 10",
      "title": "Out Te0/1/0 tagged VLAN 10 to Dist-1",
      "at": "wlc1",
-     "detail": "WLC-1 bridges the frame onto PP-CORP's VLAN 10 (USERS) and sends it out its uplink Te0/1/0, an 802.1Q trunk to Dist-1 Te1/0/10 (allowed 10,20,99, native 99), tagged VLAN 10. From here the frame is wired traffic in VLAN 10.",
+     "detail": "WLC-1 bridges the frame onto PP-CORP's VLAN 10 (USERS) and sends it out its uplink Te0/1/0, an 802.1Q trunk to Dist-1 Te1/0/10 (allowed 10,20,99, native 999), tagged VLAN 10. From here the frame is wired traffic in VLAN 10.",
      "facts": [
       [
        "VLAN",
@@ -35277,7 +35852,7 @@
      "check": {
       "on": "WLC-1",
       "cmd": "show interfaces Te0/1/0 trunk",
-      "why": "Te0/1/0: Mode on, Encapsulation 802.1q, Status trunking, Native vlan 99; Vlans allowed on trunk 10,20,99.",
+      "why": "Te0/1/0: Mode on, Encapsulation 802.1q, Status trunking, Native vlan 999; Vlans allowed on trunk 10,20,99.",
       "approx": false
      },
      "leg": 1,
@@ -35348,11 +35923,11 @@
      "label": "Trunk port",
      "title": "Trunk Te1/0/10 · VLAN 10 (tagged)",
      "at": "dist1",
-     "detail": "Dist-1 receives the frame from WLC-1 on Te1/0/10, an 802.1Q trunk (native VLAN 99): the 802.1Q tag puts it in VLAN 10 (USERS). Dist-1 learns 8c85.9001.0001 on Te1/0/10 in VLAN 10; from here on the frame belongs to VLAN 10. 10.1.20.50 is outside 10.1.10.0/24, so the destination MAC is the gateway's, 0000.0c9f.f00a.",
+     "detail": "Dist-1 receives the frame from WLC-1 on Te1/0/10, an 802.1Q trunk (native VLAN 999): the 802.1Q tag puts it in VLAN 10 (USERS). Dist-1 learns 8c85.9001.0001 on Te1/0/10 in VLAN 10; from here on the frame belongs to VLAN 10. 10.1.20.50 is outside 10.1.10.0/24, so the destination MAC is the gateway's, 0000.0c9f.f00a.",
      "facts": [
       [
        "Port",
-       "Te1/0/10 (trunk, native VLAN 99)"
+       "Te1/0/10 (trunk, native VLAN 999)"
       ],
       [
        "VLAN",
@@ -35366,7 +35941,7 @@
      "check": {
       "on": "Dist-1",
       "cmd": "show interfaces Te1/0/10 trunk",
-      "why": "Te1/0/10: Status trunking, Native vlan 99; VLAN 10 allowed, active and in spanning tree forwarding state.",
+      "why": "Te1/0/10: Status trunking, Native vlan 999; VLAN 10 allowed, active and in spanning tree forwarding state.",
       "approx": false
      },
      "packet": [
@@ -36338,6 +36913,10 @@
        "QoS Data"
       ],
       [
+       "Duration",
+       "44 µs"
+      ],
+      [
        "DS",
        "ToDS=1 FromDS=0"
       ],
@@ -36354,11 +36933,21 @@
        "0000.0c9f.f00a (DA: next L2 hop)"
       ],
       [
+       "Seq ctrl",
+       "seq 1024 · frag 0"
+      ],
+      [
+       "QoS ctrl",
+       "TID 0 (UP 0, best effort)"
+      ],
+      [
        "Protected",
        "1"
       ]
      ],
      "approx": [
+      "Duration",
+      "Seq ctrl",
       "Addr1"
      ]
     },
@@ -36368,6 +36957,18 @@
      "group": "Original packet",
      "enc": true,
      "fields": [
+      [
+       "header",
+       "8 bytes (PN, ExtIV)"
+      ],
+      [
+       "PN",
+       "0x000000001a2b"
+      ],
+      [
+       "KeyID",
+       "0 · ExtIV=1"
+      ],
       [
        "cipher",
        "CCMP-128 (AES)"
@@ -36380,6 +36981,9 @@
        "MIC",
        "8 bytes"
       ]
+     ],
+     "approx": [
+      "PN"
      ]
     },
     {
@@ -36826,6 +37430,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -36842,11 +37450,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "1"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -36861,6 +37479,18 @@
        "enc": true,
        "fields": [
         [
+         "header",
+         "8 bytes (PN, ExtIV)"
+        ],
+        [
+         "PN",
+         "0x000000001a2b"
+        ],
+        [
+         "KeyID",
+         "0 · ExtIV=1"
+        ],
+        [
          "cipher",
          "CCMP-128 (AES)"
         ],
@@ -36872,6 +37502,9 @@
          "MIC",
          "8 bytes"
         ]
+       ],
+       "approx": [
+        "PN"
        ]
       },
       {
@@ -36966,6 +37599,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -36982,11 +37619,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -37117,8 +37764,16 @@
        "group": "CAPWAP · AP-4 → WLC-2",
        "fields": [
         [
+         "HLEN",
+         "2 (8-byte header)"
+        ],
+        [
          "T",
          "1 (native 802.11 frame)"
+        ],
+        [
+         "F/K",
+         "F=0 K=0 (not fragmented, no keep-alive)"
         ],
         [
          "WBID",
@@ -37140,6 +37795,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -37156,11 +37815,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -37253,6 +37922,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -37269,11 +37942,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -37377,6 +38060,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -37393,11 +38080,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -37685,7 +38382,7 @@
      "check": {
       "on": "Dist-1",
       "cmd": "show ip cef 10.1.99.10",
-      "why": "10.1.99.10: via the next hop toward WLC-1.",
+      "why": "10.1.99.10: attached, Vlan99 (WLC-1's management VLAN, tagged on Te1/0/10).",
       "approx": true
      },
      "leg": 2,
@@ -38049,7 +38746,7 @@
      "label": "Bridge · VLAN 10",
      "title": "Out Te0/1/0 tagged VLAN 10 to Dist-1",
      "at": "wlc1",
-     "detail": "WLC-1 bridges the frame onto PP-CORP's VLAN 10 (USERS) and sends it out its uplink Te0/1/0, an 802.1Q trunk to Dist-1 Te1/0/10 (allowed 10,20,99, native 99), tagged VLAN 10. From here the frame is wired traffic in VLAN 10.",
+     "detail": "WLC-1 bridges the frame onto PP-CORP's VLAN 10 (USERS) and sends it out its uplink Te0/1/0, an 802.1Q trunk to Dist-1 Te1/0/10 (allowed 10,20,99, native 999), tagged VLAN 10. From here the frame is wired traffic in VLAN 10.",
      "facts": [
       [
        "VLAN",
@@ -38067,7 +38764,7 @@
      "check": {
       "on": "WLC-1",
       "cmd": "show interfaces Te0/1/0 trunk",
-      "why": "Te0/1/0: Mode on, Encapsulation 802.1q, Status trunking, Native vlan 99; Vlans allowed on trunk 10,20,99.",
+      "why": "Te0/1/0: Mode on, Encapsulation 802.1q, Status trunking, Native vlan 999; Vlans allowed on trunk 10,20,99.",
       "approx": false
      },
      "leg": 3,
@@ -38138,11 +38835,11 @@
      "label": "Trunk port",
      "title": "Trunk Te1/0/10 · VLAN 10 (tagged)",
      "at": "dist1",
-     "detail": "Dist-1 receives the frame from WLC-1 on Te1/0/10, an 802.1Q trunk (native VLAN 99): the 802.1Q tag puts it in VLAN 10 (USERS). Dist-1 learns 8c85.9001.0001 on Te1/0/10 in VLAN 10; from here on the frame belongs to VLAN 10. 10.1.20.50 is outside 10.1.10.0/24, so the destination MAC is the gateway's, 0000.0c9f.f00a.",
+     "detail": "Dist-1 receives the frame from WLC-1 on Te1/0/10, an 802.1Q trunk (native VLAN 999): the 802.1Q tag puts it in VLAN 10 (USERS). Dist-1 learns 8c85.9001.0001 on Te1/0/10 in VLAN 10; from here on the frame belongs to VLAN 10. 10.1.20.50 is outside 10.1.10.0/24, so the destination MAC is the gateway's, 0000.0c9f.f00a.",
      "facts": [
       [
        "Port",
-       "Te1/0/10 (trunk, native VLAN 99)"
+       "Te1/0/10 (trunk, native VLAN 999)"
       ],
       [
        "VLAN",
@@ -38156,7 +38853,7 @@
      "check": {
       "on": "Dist-1",
       "cmd": "show interfaces Te1/0/10 trunk",
-      "why": "Te1/0/10: Status trunking, Native vlan 99; VLAN 10 allowed, active and in spanning tree forwarding state.",
+      "why": "Te1/0/10: Status trunking, Native vlan 999; VLAN 10 allowed, active and in spanning tree forwarding state.",
       "approx": false
      },
      "packet": [
@@ -39131,6 +39828,10 @@
        "QoS Data"
       ],
       [
+       "Duration",
+       "44 µs"
+      ],
+      [
        "DS",
        "ToDS=1 FromDS=0"
       ],
@@ -39147,11 +39848,21 @@
        "0000.0c9f.f00a (DA: next L2 hop)"
       ],
       [
+       "Seq ctrl",
+       "seq 1024 · frag 0"
+      ],
+      [
+       "QoS ctrl",
+       "TID 0 (UP 0, best effort)"
+      ],
+      [
        "Protected",
        "1"
       ]
      ],
      "approx": [
+      "Duration",
+      "Seq ctrl",
       "Addr1"
      ]
     },
@@ -39161,6 +39872,18 @@
      "group": "Original packet",
      "enc": true,
      "fields": [
+      [
+       "header",
+       "8 bytes (PN, ExtIV)"
+      ],
+      [
+       "PN",
+       "0x000000001a2b"
+      ],
+      [
+       "KeyID",
+       "0 · ExtIV=1"
+      ],
       [
        "cipher",
        "CCMP-128 (AES)"
@@ -39173,6 +39896,9 @@
        "MIC",
        "8 bytes"
       ]
+     ],
+     "approx": [
+      "PN"
      ]
     },
     {
@@ -39598,6 +40324,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -39614,11 +40344,21 @@
          "a4c3.f001.0011 (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "1"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -39633,6 +40373,18 @@
        "enc": true,
        "fields": [
         [
+         "header",
+         "8 bytes (PN, ExtIV)"
+        ],
+        [
+         "PN",
+         "0x000000001a2b"
+        ],
+        [
+         "KeyID",
+         "0 · ExtIV=1"
+        ],
+        [
          "cipher",
          "CCMP-128 (AES)"
         ],
@@ -39644,6 +40396,9 @@
          "MIC",
          "8 bytes"
         ]
+       ],
+       "approx": [
+        "PN"
        ]
       },
       {
@@ -39721,9 +40476,9 @@
       ]
      ],
      "check": {
-      "on": "WLC-1",
-      "cmd": "show wireless client mac-address 8c85.9001.0021 detail",
-      "why": "AP Name: AP-3; BSSID: 6c71.0d31.a062; Wireless LAN Id: 3; Policy Manager State: Run; Encryption Cipher: CCMP (AES).",
+      "on": "AP-3",
+      "cmd": "show capwap client rcb",
+      "why": "ApMode: FlexConnect; MwarName: WLC-1; MwarApMgrIp: 10.1.99.10 (CAPWAP control only for this WLAN's data).",
       "approx": true
      },
      "leg": 1,
@@ -39736,6 +40491,10 @@
         [
          "type",
          "QoS Data"
+        ],
+        [
+         "Duration",
+         "44 µs"
         ],
         [
          "DS",
@@ -39754,11 +40513,21 @@
          "a4c3.f001.0011 (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -39845,8 +40614,8 @@
      ],
      "check": {
       "on": "AP-3",
-      "cmd": "show capwap client rcb",
-      "why": "ApMode: FlexConnect; MwarName: WLC-1: the AP switches this WLAN's traffic itself.",
+      "cmd": "show capwap client config",
+      "why": "WLAN 3 (FLEX-CORP) → VLAN 10, local switching; native VLAN 30.",
       "approx": true
      },
      "leg": 1,
@@ -40085,28 +40854,24 @@
     },
     {
      "id": "wired-in",
-     "label": "Trunk port",
-     "title": "Trunk Gi1/0/22 · VLAN 10 (tagged)",
+     "label": "MAC learn",
+     "title": "MAC 8c85.9001.0021 learned on Gi1/0/22 · VLAN 10",
      "at": "acc1",
-     "detail": "Acc-1 receives the frame from AP-3 on Gi1/0/22, an 802.1Q trunk (native VLAN 30): the 802.1Q tag puts it in VLAN 10 (USERS). Acc-1 learns 8c85.9001.0021 on Gi1/0/22 in VLAN 10; from here on the frame belongs to VLAN 10.",
+     "detail": "Acc-1 learns Phone-1's MAC 8c85.9001.0021 on Gi1/0/22 in VLAN 10 (behind AP-3): the frame now belongs to VLAN 10 and replies to 10.1.10.120 come back down this port.",
      "facts": [
       [
-       "Port",
-       "Gi1/0/22 (trunk, native VLAN 30)"
+       "MAC table",
+       "VLAN 10 · 8c85.9001.0021 → Gi1/0/22"
       ],
       [
-       "VLAN",
-       "10 · USERS (802.1Q tag)"
-      ],
-      [
-       "Learned",
-       "8c85.9001.0021 → Gi1/0/22"
+       "Behind",
+       "AP-3 (FlexConnect, local switching)"
       ]
      ],
      "check": {
       "on": "Acc-1",
-      "cmd": "show interfaces Gi1/0/22 trunk",
-      "why": "Gi1/0/22: Status trunking, Native vlan 30; VLAN 10 allowed, active and in spanning tree forwarding state.",
+      "cmd": "show mac address-table address 8c85.9001.0021",
+      "why": "Vlan 10 · 8c85.9001.0021 · DYNAMIC · Gi1/0/22.",
       "approx": false
      },
      "packet": [
@@ -40399,6 +41164,10 @@
        "QoS Data"
       ],
       [
+       "Duration",
+       "44 µs"
+      ],
+      [
        "DS",
        "ToDS=1 FromDS=0"
       ],
@@ -40415,11 +41184,21 @@
        "a4c3.f001.0011 (DA: next L2 hop)"
       ],
       [
+       "Seq ctrl",
+       "seq 1024 · frag 0"
+      ],
+      [
+       "QoS ctrl",
+       "TID 0 (UP 0, best effort)"
+      ],
+      [
        "Protected",
        "1"
       ]
      ],
      "approx": [
+      "Duration",
+      "Seq ctrl",
       "Addr1"
      ]
     },
@@ -40429,6 +41208,18 @@
      "group": "Original packet",
      "enc": true,
      "fields": [
+      [
+       "header",
+       "8 bytes (PN, ExtIV)"
+      ],
+      [
+       "PN",
+       "0x000000001a2b"
+      ],
+      [
+       "KeyID",
+       "0 · ExtIV=1"
+      ],
       [
        "cipher",
        "CCMP-128 (AES)"
@@ -40441,6 +41232,9 @@
        "MIC",
        "8 bytes"
       ]
+     ],
+     "approx": [
+      "PN"
      ]
     },
     {
@@ -40853,6 +41647,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -40869,11 +41667,21 @@
          "a4c3.f001.0021 (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "1"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -40888,6 +41696,18 @@
        "enc": true,
        "fields": [
         [
+         "header",
+         "8 bytes (PN, ExtIV)"
+        ],
+        [
+         "PN",
+         "0x000000001a2b"
+        ],
+        [
+         "KeyID",
+         "0 · ExtIV=1"
+        ],
+        [
          "cipher",
          "CCMP-128 (AES)"
         ],
@@ -40899,6 +41719,9 @@
          "MIC",
          "8 bytes"
         ]
+       ],
+       "approx": [
+        "PN"
        ]
       },
       {
@@ -40976,9 +41799,9 @@
       ]
      ],
      "check": {
-      "on": "WLC-1",
-      "cmd": "show wireless client mac-address 8c85.9001.0031 detail",
-      "why": "AP Name: AP-3; BSSID: 6c71.0d31.a063; Wireless LAN Id: 4; Policy Manager State: Run; Encryption Cipher: CCMP (AES).",
+      "on": "AP-3",
+      "cmd": "show capwap client rcb",
+      "why": "ApMode: FlexConnect; MwarName: WLC-1; MwarApMgrIp: 10.1.99.10 (CAPWAP control only for this WLAN's data).",
       "approx": true
      },
      "leg": 1,
@@ -40991,6 +41814,10 @@
         [
          "type",
          "QoS Data"
+        ],
+        [
+         "Duration",
+         "44 µs"
         ],
         [
          "DS",
@@ -41009,11 +41836,21 @@
          "a4c3.f001.0021 (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -41100,8 +41937,8 @@
      ],
      "check": {
       "on": "AP-3",
-      "cmd": "show capwap client rcb",
-      "why": "ApMode: FlexConnect; MwarName: WLC-1: the AP switches this WLAN's traffic itself.",
+      "cmd": "show capwap client config",
+      "why": "WLAN 4 (FLEX-SCAN) → VLAN 20, local switching; native VLAN 30.",
       "approx": true
      },
      "leg": 1,
@@ -41394,6 +42231,10 @@
        "QoS Data"
       ],
       [
+       "Duration",
+       "44 µs"
+      ],
+      [
        "DS",
        "ToDS=1 FromDS=0"
       ],
@@ -41410,11 +42251,21 @@
        "a4c3.f001.0021 (DA: next L2 hop)"
       ],
       [
+       "Seq ctrl",
+       "seq 1024 · frag 0"
+      ],
+      [
+       "QoS ctrl",
+       "TID 0 (UP 0, best effort)"
+      ],
+      [
        "Protected",
        "1"
       ]
      ],
      "approx": [
+      "Duration",
+      "Seq ctrl",
       "Addr1"
      ]
     },
@@ -41424,6 +42275,18 @@
      "group": "Original packet",
      "enc": true,
      "fields": [
+      [
+       "header",
+       "8 bytes (PN, ExtIV)"
+      ],
+      [
+       "PN",
+       "0x000000001a2b"
+      ],
+      [
+       "KeyID",
+       "0 · ExtIV=1"
+      ],
       [
        "cipher",
        "CCMP-128 (AES)"
@@ -41436,6 +42299,9 @@
        "MIC",
        "8 bytes"
       ]
+     ],
+     "approx": [
+      "PN"
      ]
     },
     {
@@ -41840,6 +42706,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -41856,11 +42726,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "1"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -41875,6 +42755,18 @@
        "enc": true,
        "fields": [
         [
+         "header",
+         "8 bytes (PN, ExtIV)"
+        ],
+        [
+         "PN",
+         "0x000000001a2b"
+        ],
+        [
+         "KeyID",
+         "0 · ExtIV=1"
+        ],
+        [
          "cipher",
          "CCMP-128 (AES)"
         ],
@@ -41886,6 +42778,9 @@
          "MIC",
          "8 bytes"
         ]
+       ],
+       "approx": [
+        "PN"
        ]
       },
       {
@@ -41977,6 +42872,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -41993,11 +42892,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "1"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ]
       },
@@ -42007,6 +42916,18 @@
        "group": "Original packet",
        "enc": true,
        "fields": [
+        [
+         "header",
+         "8 bytes (PN, ExtIV)"
+        ],
+        [
+         "PN",
+         "0x000000001a2b"
+        ],
+        [
+         "KeyID",
+         "0 · ExtIV=1"
+        ],
         [
          "cipher",
          "CCMP-128 (AES)"
@@ -42019,6 +42940,9 @@
          "MIC",
          "8 bytes"
         ]
+       ],
+       "approx": [
+        "PN"
        ]
       },
       {
@@ -42128,6 +43052,10 @@
        "QoS Data"
       ],
       [
+       "Duration",
+       "44 µs"
+      ],
+      [
        "DS",
        "ToDS=1 FromDS=0"
       ],
@@ -42144,11 +43072,21 @@
        "0000.0c9f.f00a (DA: next L2 hop)"
       ],
       [
+       "Seq ctrl",
+       "seq 1024 · frag 0"
+      ],
+      [
+       "QoS ctrl",
+       "TID 0 (UP 0, best effort)"
+      ],
+      [
        "Protected",
        "1"
       ]
      ],
      "approx": [
+      "Duration",
+      "Seq ctrl",
       "Addr1"
      ]
     },
@@ -42158,6 +43096,18 @@
      "group": "Original packet",
      "enc": true,
      "fields": [
+      [
+       "header",
+       "8 bytes (PN, ExtIV)"
+      ],
+      [
+       "PN",
+       "0x000000001a2b"
+      ],
+      [
+       "KeyID",
+       "0 · ExtIV=1"
+      ],
       [
        "cipher",
        "CCMP-128 (AES)"
@@ -42170,6 +43120,9 @@
        "MIC",
        "8 bytes"
       ]
+     ],
+     "approx": [
+      "PN"
      ]
     },
     {
@@ -42583,6 +43536,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -42599,11 +43556,21 @@
          "a4c3.f001.0011 (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "1"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -42618,6 +43585,18 @@
        "enc": true,
        "fields": [
         [
+         "header",
+         "8 bytes (PN, ExtIV)"
+        ],
+        [
+         "PN",
+         "0x000000001a2b"
+        ],
+        [
+         "KeyID",
+         "0 · ExtIV=1"
+        ],
+        [
          "cipher",
          "CCMP-128 (AES)"
         ],
@@ -42629,6 +43608,9 @@
          "MIC",
          "8 bytes"
         ]
+       ],
+       "approx": [
+        "PN"
        ]
       },
       {
@@ -42712,7 +43694,7 @@
      "check": {
       "on": "AP-3",
       "cmd": "show capwap client rcb",
-      "why": "No MwarName / MwarApMgrIp: the AP is standalone (FlexConnect), its associated clients keep their keys.",
+      "why": "ApMode: FlexConnect; no MwarName / MwarApMgrIp: the AP is standalone, its associated clients keep their keys.",
       "approx": true
      },
      "leg": 1,
@@ -42725,6 +43707,10 @@
         [
          "type",
          "QoS Data"
+        ],
+        [
+         "Duration",
+         "44 µs"
         ],
         [
          "DS",
@@ -42743,11 +43729,21 @@
          "a4c3.f001.0011 (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -42834,8 +43830,8 @@
      ],
      "check": {
       "on": "AP-3",
-      "cmd": "show capwap client rcb",
-      "why": "ApMode: FlexConnect; MwarName: none (standalone): the AP switches this WLAN's traffic itself.",
+      "cmd": "show capwap client config",
+      "why": "WLAN 3 (FLEX-CORP) → VLAN 10, local switching; native VLAN 30.",
       "approx": true
      },
      "leg": 1,
@@ -43074,28 +44070,24 @@
     },
     {
      "id": "wired-in",
-     "label": "Trunk port",
-     "title": "Trunk Gi1/0/22 · VLAN 10 (tagged)",
+     "label": "MAC learn",
+     "title": "MAC 8c85.9001.0021 learned on Gi1/0/22 · VLAN 10",
      "at": "acc1",
-     "detail": "Acc-1 receives the frame from AP-3 on Gi1/0/22, an 802.1Q trunk (native VLAN 30): the 802.1Q tag puts it in VLAN 10 (USERS). Acc-1 learns 8c85.9001.0021 on Gi1/0/22 in VLAN 10; from here on the frame belongs to VLAN 10.",
+     "detail": "Acc-1 learns Phone-1's MAC 8c85.9001.0021 on Gi1/0/22 in VLAN 10 (behind AP-3): the frame now belongs to VLAN 10 and replies to 10.1.10.120 come back down this port.",
      "facts": [
       [
-       "Port",
-       "Gi1/0/22 (trunk, native VLAN 30)"
+       "MAC table",
+       "VLAN 10 · 8c85.9001.0021 → Gi1/0/22"
       ],
       [
-       "VLAN",
-       "10 · USERS (802.1Q tag)"
-      ],
-      [
-       "Learned",
-       "8c85.9001.0021 → Gi1/0/22"
+       "Behind",
+       "AP-3 (FlexConnect, local switching)"
       ]
      ],
      "check": {
       "on": "Acc-1",
-      "cmd": "show interfaces Gi1/0/22 trunk",
-      "why": "Gi1/0/22: Status trunking, Native vlan 30; VLAN 10 allowed, active and in spanning tree forwarding state.",
+      "cmd": "show mac address-table address 8c85.9001.0021",
+      "why": "Vlan 10 · 8c85.9001.0021 · DYNAMIC · Gi1/0/22.",
       "approx": false
      },
      "packet": [
@@ -43389,6 +44381,10 @@
        "QoS Data"
       ],
       [
+       "Duration",
+       "44 µs"
+      ],
+      [
        "DS",
        "ToDS=1 FromDS=0"
       ],
@@ -43405,11 +44401,21 @@
        "a4c3.f001.0011 (DA: next L2 hop)"
       ],
       [
+       "Seq ctrl",
+       "seq 1024 · frag 0"
+      ],
+      [
+       "QoS ctrl",
+       "TID 0 (UP 0, best effort)"
+      ],
+      [
        "Protected",
        "1"
       ]
      ],
      "approx": [
+      "Duration",
+      "Seq ctrl",
       "Addr1"
      ]
     },
@@ -43419,6 +44425,18 @@
      "group": "Original packet",
      "enc": true,
      "fields": [
+      [
+       "header",
+       "8 bytes (PN, ExtIV)"
+      ],
+      [
+       "PN",
+       "0x000000001a2b"
+      ],
+      [
+       "KeyID",
+       "0 · ExtIV=1"
+      ],
       [
        "cipher",
        "CCMP-128 (AES)"
@@ -43431,6 +44449,9 @@
        "MIC",
        "8 bytes"
       ]
+     ],
+     "approx": [
+      "PN"
      ]
     },
     {
@@ -43851,6 +44872,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -43867,11 +44892,21 @@
          "MAC of 192.168.50.1 (DMZ) (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "desc": [
@@ -43974,6 +45009,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -43990,11 +45029,21 @@
          "MAC of 192.168.50.1 (DMZ) (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "desc": [
@@ -44128,8 +45177,16 @@
        "group": "CAPWAP · AP-1 → WLC-1",
        "fields": [
         [
+         "HLEN",
+         "2 (8-byte header)"
+        ],
+        [
          "T",
          "1 (native 802.11 frame)"
+        ],
+        [
+         "F/K",
+         "F=0 K=0 (not fragmented, no keep-alive)"
         ],
         [
          "WBID",
@@ -44151,6 +45208,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -44167,11 +45228,21 @@
          "MAC of 192.168.50.1 (DMZ) (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "desc": [
@@ -44255,7 +45326,7 @@
      "check": {
       "on": "Dist-1",
       "cmd": "show ip cef 10.1.99.10",
-      "why": "10.1.99.10: attached, Vlan99 (WLC-1's management VLAN, on Te1/0/10).",
+      "why": "10.1.99.10: attached, Vlan99 (WLC-1's management VLAN, tagged on Te1/0/10).",
       "approx": true
      },
      "leg": 1,
@@ -44305,8 +45376,16 @@
        "group": "CAPWAP · AP-1 → WLC-1",
        "fields": [
         [
+         "HLEN",
+         "2 (8-byte header)"
+        ],
+        [
          "T",
          "1 (native 802.11 frame)"
+        ],
+        [
+         "F/K",
+         "F=0 K=0 (not fragmented, no keep-alive)"
         ],
         [
          "WBID",
@@ -44328,6 +45407,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -44344,11 +45427,21 @@
          "MAC of 192.168.50.1 (DMZ) (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "desc": [
@@ -44443,6 +45536,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -44459,11 +45556,21 @@
          "MAC of 192.168.50.1 (DMZ) (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "desc": [
@@ -44570,6 +45677,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -44586,11 +45697,21 @@
          "MAC of 192.168.50.1 (DMZ) (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "desc": [
@@ -45190,7 +46311,7 @@
      "check": {
       "on": "Anchor-WLC",
       "cmd": "show wireless profile policy detailed PP-GUEST",
-      "why": "IPv4 ACL: Not Configured; VLAN: 50; Central Switching: ENABLED.",
+      "why": "IPv4 ACL: Not Configured; VLAN: 50; Central Switching: ENABLED; Mobility Anchor: Export Anchor ENABLED (mobility anchor, no IP, on the anchor).",
       "approx": true
      },
      "leg": 3,
@@ -45484,6 +46605,10 @@
        "QoS Data"
       ],
       [
+       "Duration",
+       "44 µs"
+      ],
+      [
        "DS",
        "ToDS=1 FromDS=0"
       ],
@@ -45500,11 +46625,21 @@
        "MAC of 192.168.50.1 (DMZ) (DA: next L2 hop)"
       ],
       [
+       "Seq ctrl",
+       "seq 1024 · frag 0"
+      ],
+      [
+       "QoS ctrl",
+       "TID 0 (UP 0, best effort)"
+      ],
+      [
        "Protected",
        "0"
       ]
      ],
      "approx": [
+      "Duration",
+      "Seq ctrl",
       "Addr1"
      ],
      "desc": [
@@ -45921,6 +47056,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -45937,11 +47076,21 @@
          "MAC of 192.168.50.1 (DMZ) (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "desc": [
@@ -46044,6 +47193,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -46060,11 +47213,21 @@
          "MAC of 192.168.50.1 (DMZ) (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "desc": [
@@ -46198,8 +47361,16 @@
        "group": "CAPWAP · AP-2 → WLC-1",
        "fields": [
         [
+         "HLEN",
+         "2 (8-byte header)"
+        ],
+        [
          "T",
          "1 (native 802.11 frame)"
+        ],
+        [
+         "F/K",
+         "F=0 K=0 (not fragmented, no keep-alive)"
         ],
         [
          "WBID",
@@ -46221,6 +47392,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -46237,11 +47412,21 @@
          "MAC of 192.168.50.1 (DMZ) (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "desc": [
@@ -46325,7 +47510,7 @@
      "check": {
       "on": "Dist-1",
       "cmd": "show ip cef 10.1.99.10",
-      "why": "10.1.99.10: attached, Vlan99 (WLC-1's management VLAN, on Te1/0/10).",
+      "why": "10.1.99.10: attached, Vlan99 (WLC-1's management VLAN, tagged on Te1/0/10).",
       "approx": true
      },
      "leg": 1,
@@ -46375,8 +47560,16 @@
        "group": "CAPWAP · AP-2 → WLC-1",
        "fields": [
         [
+         "HLEN",
+         "2 (8-byte header)"
+        ],
+        [
          "T",
          "1 (native 802.11 frame)"
+        ],
+        [
+         "F/K",
+         "F=0 K=0 (not fragmented, no keep-alive)"
         ],
         [
          "WBID",
@@ -46398,6 +47591,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -46414,11 +47611,21 @@
          "MAC of 192.168.50.1 (DMZ) (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "desc": [
@@ -46513,6 +47720,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -46529,11 +47740,21 @@
          "MAC of 192.168.50.1 (DMZ) (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "desc": [
@@ -46640,6 +47861,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -46656,11 +47881,21 @@
          "MAC of 192.168.50.1 (DMZ) (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "desc": [
@@ -47384,6 +48619,10 @@
        "QoS Data"
       ],
       [
+       "Duration",
+       "44 µs"
+      ],
+      [
        "DS",
        "ToDS=1 FromDS=0"
       ],
@@ -47400,11 +48639,21 @@
        "MAC of 192.168.50.1 (DMZ) (DA: next L2 hop)"
       ],
       [
+       "Seq ctrl",
+       "seq 1024 · frag 0"
+      ],
+      [
+       "QoS ctrl",
+       "TID 0 (UP 0, best effort)"
+      ],
+      [
        "Protected",
        "0"
       ]
      ],
      "approx": [
+      "Duration",
+      "Seq ctrl",
       "Addr1"
      ],
      "desc": [
@@ -47813,6 +49062,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -47829,11 +49082,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -47934,6 +49197,10 @@
          "QoS Data"
         ],
         [
+         "Duration",
+         "44 µs"
+        ],
+        [
          "DS",
          "ToDS=1 FromDS=0"
         ],
@@ -47950,11 +49217,21 @@
          "0000.0c9f.f00a (DA: next L2 hop)"
         ],
         [
+         "Seq ctrl",
+         "seq 1024 · frag 0"
+        ],
+        [
+         "QoS ctrl",
+         "TID 0 (UP 0, best effort)"
+        ],
+        [
          "Protected",
          "0"
         ]
        ],
        "approx": [
+        "Duration",
+        "Seq ctrl",
         "Addr1"
        ],
        "read": [
@@ -48067,6 +49344,10 @@
        "QoS Data"
       ],
       [
+       "Duration",
+       "44 µs"
+      ],
+      [
        "DS",
        "ToDS=1 FromDS=0"
       ],
@@ -48083,11 +49364,21 @@
        "0000.0c9f.f00a (DA: next L2 hop)"
       ],
       [
+       "Seq ctrl",
+       "seq 1024 · frag 0"
+      ],
+      [
+       "QoS ctrl",
+       "TID 0 (UP 0, best effort)"
+      ],
+      [
        "Protected",
        "0"
       ]
      ],
      "approx": [
+      "Duration",
+      "Seq ctrl",
       "Addr1"
      ]
     },

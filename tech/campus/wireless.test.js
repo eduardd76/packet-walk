@@ -91,6 +91,24 @@ test("Printer-1 → Laptop-1 (downstream): the wired walk to WLC-1, then 802.3 �
   assert.deepEqual(layers(step(run, "assoc")), ["dot11","ccmp","llc","ip","l4"]);
   assert.equal(field(step(run, "deliver"), "dot11", "Protected"), "1");
   assert.equal(run.host, "Laptop-1");
+  // The router rewrites to the client's MAC: the WLC is an L2 bridge, never the next hop.
+  assert.match(step(run, "rewrite").detail, /destination = Laptop-1's MAC/);
+  assert.doesNotMatch(step(run, "rewrite").detail, /WLC-1's MAC/);
+  assert.match(step(run, "mac-3").detail, /Out trunk Te1\/0\/10 toward WLC-1/);
+  assert.doesNotMatch(step(run, "mac-3").detail, /access port/);
+  assert.equal(step(run, "uplink").title, "Out Te1/0/10 tagged VLAN 10 to WLC-1");
+  assert.deepEqual(step(run, "uplink").facts.find(([k]) => k === "Toward"), ["Toward","Laptop-1 · 8c85.9001.0001 (behind WLC-1)"]);
+});
+
+test("x-ray detail: 802.11 QoS header fields, the CCMP header and MIC, CAPWAP HLEN and F/K; the WMI VLAN is tagged on an unused native", () => {
+  const run = walk({source:"laptop1", destination:"prn1"});
+  const keys = (stack, id) => stack.find((l) => l.id === id).fields.map(([k]) => k);
+  assert.deepEqual(keys(run.packet, "dot11"), ["type","Duration","DS","Addr1","Addr2","Addr3","Seq ctrl","QoS ctrl","Protected"]);
+  assert.deepEqual(keys(run.packet, "ccmp"), ["header","PN","KeyID","cipher","key","MIC"]);
+  assert.deepEqual(keys(step(run, "capwap-encap").packet, "capwap"), ["HLEN","T","F/K","WBID","radio ID"]);
+  assert.match(field({packet:run.packet}, "dot11", "QoS ctrl"), /^TID 0/);
+  assert.match(step(run, "bridge").check.why, /Native vlan 999; Vlans allowed on trunk 10,20,99/);
+  assert.equal(cfg.wlcs[0].native, 999);
 });
 
 test("Laptop-1 → Printer-1 with WLC-1 down: the local-mode AP drops its clients (stop on AP-1, unreachable)", () => {
