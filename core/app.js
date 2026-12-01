@@ -440,7 +440,8 @@ function presetButton(preset) {
     button.dataset.outcome="na";
     label.textContent=preset.label.replace(/ ?\{protocol\}\/\{port\}/,"");
     out.textContent="unavailable";
-    button.title="Not available: this trace needs objects that are missing from your configuration.";
+    // A pack may say why (e.g. a design this vendor does not use); otherwise the trace needs missing objects.
+    button.title="Not available: "+(UC.unavailableReason?.(preset,configuration)??"this trace needs objects that are missing from your configuration.");
   }
   button.append(mark,label,out);
   button.addEventListener("click",()=>runPreset(preset));
