@@ -119,6 +119,16 @@ topology: {
                                           // EVPN's vPC peer-link "peer-link Po1 · VIP 10.0.0.34"
                                           // [a, b, {kind:"control"}]: a control-plane session (thin, dashed,
                                           // dim), never part of the packet path, e.g. SD-WAN edge ↔ vSmart
+                                          // [a, b, {kind:"blocked"|"down", label}]: an STP-blocked or failed link
+                                          // [endpoint, device, {kind:"radio", label}]: an endpoint on the air
+                                          // (cyan dots, wave arcs at the device end; the label is drawn at the
+                                          // midpoint unless it equals the endpoint's port label, which is still
+                                          // drawn on its first link), e.g. a Wi-Fi client ↔ its AP
+                                          // [a, b, {kind:"tunnel", label}]: a logical tunnel between two devices
+                                          // (thin violet dash-dot, lifted above the floor, label at the midpoint,
+                                          // faint toward a compact node), never the packet's path: the packet
+                                          // still moves by transit, via and hop. E.g. CAPWAP AP ↔ WLC.
+                                          // core/contract.test.js rejects any other kind.
   steps: [{
     id,                                   // unique in the run
     label, title, detail,                 // block label, heading, the explanation

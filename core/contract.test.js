@@ -13,6 +13,9 @@ for (const dir of fs.readdirSync(techDir)) {
   if (fs.existsSync(file)) require(file);
 }
 
+// The styled links the scene draws ([a, b, {kind, label}]): see docs/TECH-PACK.md.
+const LINK_KINDS = ["peer", "control", "blocked", "down", "radio", "tunnel"];
+
 // What the scene and the app need from any run. Branches (optional): step.from names an earlier step
 // (the copy leaves that step's node), step.to an Endpoint linked to the step's node (the copy is handed to it),
 // step.result the result line for that step.
@@ -22,7 +25,10 @@ function sceneContract(run) {
   for (const [id, node] of Object.entries(run.nodes)) {
     assert.ok(node.label && Array.isArray(node.xyz) && node.xyz.length === 3, id + " needs a label and xyz");
   }
-  for (const [a, b] of run.links) assert.ok(run.nodes[a] && run.nodes[b], "link " + a + "-" + b + " uses known nodes");
+  for (const [a, b, style] of run.links) {
+    assert.ok(run.nodes[a] && run.nodes[b], "link " + a + "-" + b + " uses known nodes");
+    if (style !== undefined) assert.ok(LINK_KINDS.includes(style?.kind), "link " + a + "-" + b + ": kind " + style?.kind + " is one of " + LINK_KINDS.join(", "));
+  }
   assert.ok(run.steps.length > 0);
   assert.equal(new Set(run.steps.map((s) => s.id)).size, run.steps.length, "step IDs are unique");
   run.steps.forEach((s, i) => {
@@ -58,6 +64,15 @@ test("the contract rejects broken branches", () => {
   assert.throws(() => sceneContract(broken((s) => { s[0].to = "web"; })), /no to on ingress/);
   assert.throws(() => sceneContract(broken((s) => { s[4].id = "transit"; s[4].to = "rcv-b"; })), /no to on transit/);
   assert.doesNotThrow(() => sceneContract(broken((s) => { s[4].from = undefined; s[5].result = undefined; s[5].to = undefined; })), "undefined fields are absent");
+});
+test("styled links: a known kind between known nodes", () => {
+  const run = branchFixture();
+  const withLink = (link) => ({...run, links: [...run.links, link]});
+  const [a, b] = run.links[0];
+  for (const kind of LINK_KINDS) assert.doesNotThrow(() => sceneContract(withLink([a, b, {kind, label: "x"}])), kind);
+  assert.throws(() => sceneContract(withLink([a, b, {kind: "wormhole"}])), /kind wormhole is one of/);
+  assert.throws(() => sceneContract(withLink([a, b, {label: "no kind"}])), /kind undefined/);
+  assert.throws(() => sceneContract(withLink([a, "nowhere", {kind: "tunnel"}])), /uses known nodes/);
 });
 test("prior follows the branch: the second copy continues from the replicating step", () => {
   const run = branchFixture();

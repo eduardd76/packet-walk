@@ -427,6 +427,33 @@ function createScene(canvas, onSelect) {
           put("✕ "+(style.label??"link down"),[mid[0],mid[1]+.35,mid[2]],"#f39b9b",small?8:10,3,{alts:[[mid[0],mid[1]+.7,mid[2]]]});
           continue;
         }
+        // A radio link ({kind:"radio", label}, an endpoint on the air): cyan dots and three small wave arcs at the device
+        // end, opening toward the endpoint. The label sits at the midpoint unless the endpoint's port label already says it.
+        if (style?.kind==="radio") {
+          const [pa,pb]=run.nodes[a]?.type==="Endpoint"||run.nodes[b]?.type!=="Endpoint"?[xyz(a),xyz(b)]:[xyz(b),xyz(a)];
+          line(pa,pb,faint?"rgba(92,200,230,.25)":"rgba(92,200,230,.75)",1.4,[1.5,4]);
+          const tip=project(pb.map((v,i)=>v+(pa[i]-v)*.12)), from=project(pa), dir=Math.atan2(from.y-tip.y,from.x-tip.x);
+          ctx.strokeStyle=faint?"rgba(92,200,230,.3)":"rgba(92,200,230,.85)"; ctx.lineWidth=1.3;
+          for (const r of [5,9,13]) { ctx.beginPath(); ctx.arc(tip.x,tip.y,r*Math.min(camera.zoom,2),dir-.55,dir+.55); ctx.stroke(); }
+          if (style.label&&!faint&&!small&&![a,b].some((id)=>run.nodes[id]?.port===style.label)) {
+            const mid=pa.map((v,i)=>(v+pb[i])/2);
+            put(style.label,[mid[0],mid[1]+.3,mid[2]],"#8fdcf0",10,6,{alts:[[mid[0],mid[1]+.6,mid[2]]],optional:true,maxWidth:scale*3.8});
+          }
+          continue;
+        }
+        // A logical tunnel ({kind:"tunnel", label}, e.g. a control or data tunnel between two devices): a thin violet
+        // dash-dot line lifted above the floor, label at its midpoint. Never the packet's path (transit, via and hop are).
+        if (style?.kind==="tunnel") {
+          const lift=.55, pa=xyz(a), pb=xyz(b), ua=[pa[0],pa[1]+lift,pa[2]], ub=[pb[0],pb[1]+lift,pb[2]];
+          const color=down?"rgba(178,140,255,.25)":faint?"rgba(178,140,255,.22)":"rgba(178,140,255,.7)";
+          line(ua,ub,color,1.1,[8,3,2,3]);
+          for (const [p,u] of [[pa,ua],[pb,ub]]) line(p,u,color,1,[2,3]);
+          if (style.label&&!faint&&!small) {
+            const at=(t)=>[ua[0]+(ub[0]-ua[0])*t,ua[1]+.2,ua[2]+(ub[2]-ua[2])*t];
+            put(style.label,at(.5),down?"#8d7aa8":"#cdb6ff",10,6,{alts:[at(.65),at(.35)],optional:true,maxWidth:scale*5});
+          }
+          continue;
+        }
         if (style?.kind==="peer") {
           const [ax,ay,az]=xyz(a), [bx,by,bz]=xyz(b), accent=accents[run.nodes[a]?.accent]??accents[run.nodes[b]?.accent];
           const color=down?"#805361":faint?(accent?.faint??"rgba(214,168,92,.35)"):accent?.link??"#d6a85c";
