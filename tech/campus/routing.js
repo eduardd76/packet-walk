@@ -660,6 +660,7 @@ const CampusRouting = (() => {
   const flavor={id:"routing",label:"Routing (OSPF · BGP)",title:"Campus routing: OSPF and BGP path selection",
     tagline:"Follow a packet router by router and see why each one chose its route: longest match, administrative distance, OSPF route type and cost, and the BGP best-path step that decided.",
     sample,validate,trace,packs,schema,typeLabels:{rhosts:"Host",rtargets:"Outside host",routers:"Router",rlinks:"Link",bgpRoutes:"BGP route"},available,resolveFlow,entitiesFor,
+    ports:[["rlinks","aIf","a"],["rlinks","bIf","b"],["networks","interface","router"],["extLinks","interface","router"]],
     endpoints:(cfg)=>[...(cfg.rhosts??[]).map((h)=>[h.id,h.name+" ("+h.ip+")"]),...(cfg.rtargets??[]).map((t)=>[t.id,t.name+" ("+t.ip+")"])],
     summary:(cfg)=>({title:cfg.name+" · OSPF + BGP AS "+cfg.bgpAs+" · "+(cfg.routers??[]).length+" routers",
       cards:(cfg.routers??[]).map((r)=>({title:r.name,info:"Router ID "+r.rid+(r.redistStatic?" · redistributes static as "+r.redistStatic.type:"")+(r.defaultInfo?" · originates a default ("+r.defaultInfo.type+")":"")}))}),

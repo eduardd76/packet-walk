@@ -12,3 +12,66 @@ test("IOS XE output (every preset of every flavor, and the texts the app shows) 
   assert.deepEqual(Object.keys(now), Object.keys(base));
   for (const k of Object.keys(base)) assert.deepEqual(now[k], base[k], k);
 });
+
+const PacketWalk = require("../../core/registry.js");
+const D = require("./dialects.js");
+const C = require("./config.js");
+require("./pack.js");
+
+test("the Campus pack offers Cisco IOS XE and HPE Aruba AOS-CX, IOS XE first, and every flavor in both", () => {
+  assert.deepEqual(PacketWalk.dialects("campus"), [["iosxe","Cisco IOS XE","Cisco"],["aoscx","HPE Aruba AOS-CX","HPE Aruba"]]);
+  assert.deepEqual(PacketWalk.vendorsOf("campus"), ["Cisco","HPE Aruba"]);
+  assert.ok(PacketWalk.techsFor("HPE Aruba").some((t) => t.id === "campus"));
+  assert.equal(PacketWalk.dialectFor("campus","HPE Aruba"), "aoscx");
+  assert.equal(PacketWalk.vendorOfDialect("aoscx"), "HPE Aruba");
+  assert.equal(PacketWalk.vendorOfDialect("hpearuba"), "HPE Aruba");
+  assert.equal(PacketWalk.tech("campus").dialect, "iosxe");
+  for (const [f] of PacketWalk.flavors("campus")) {
+    const cx = PacketWalk.tech("campus","aoscx",f), xe = PacketWalk.tech("campus","iosxe",f);
+    assert.equal(cx.dialect, "aoscx"); assert.equal(cx.flavor, f);
+    assert.equal(cx.sample, xe.sample);
+    assert.deepEqual(cx.flavors.map(([id]) => id), xe.flavors.map(([id]) => id));
+    assert.deepEqual(PacketWalk.flavors("campus","aoscx"), cx.flavors, "flavor labels come from the AOS-CX variant");
+  }
+  assert.equal(PacketWalk.tech("campus","aoscx","routing").flavor, "routing");
+});
+
+test("cxPort: Catalyst and router names → AOS-CX member/slot/port, LAG, VLAN and loopback interfaces", () => {
+  const table = [["Gi1/0/5","1/1/5"],["GigabitEthernet1/0/5","1/1/5"],["Te1/0/24","1/1/24"],["Te1/1/1","1/1/49"],["Te2/1/2","2/1/50"],
+    ["Gi0/0/0","1/1/1"],["Gi0/0/3","1/1/4"],["Po10","lag10"],["Port-channel10","lag10"],["Vlan10","vlan10"],["Loopback0","loopback0"],
+    ["Null0","Null0"],["Gi0/1","Gi0/1"],["Te1/2/1","Te1/2/1"],["mgmt","mgmt"],[undefined,undefined]];
+  for (const [xe, cx] of table) assert.equal(D.cxPort(xe), cx, String(xe));
+  assert.equal(D.cxText("show interface Te1/1/1 and Po10 on Vlan10"), "show interface 1/1/49 and lag10 on vlan10");
+});
+
+test("labFor renames the interfaces every flavor declares, on a revalidated copy; the lab itself is untouched", () => {
+  const cfg = JSON.parse(JSON.stringify(C.demo)), index = C.validate(cfg);
+  assert.deepEqual(D.labFor("iosxe", cfg, index), {cfg, index});
+  const lab = D.labFor("aoscx", cfg, index);
+  assert.notEqual(lab.cfg, cfg);
+  assert.equal(D.labFor("aoscx", cfg, index), lab, "cached per lab");
+  assert.equal(lab.cfg.hosts.find((h) => h.id === "pc1").port, "1/1/5");
+  assert.equal(lab.cfg.trunks.find((t) => t.id === "acc1-dist1").aPort, "1/1/49");
+  assert.equal(lab.cfg.rlinks.find((l) => l.id === "core1-edge1").bIf, "1/1/1");
+  assert.equal(lab.cfg.networks.find((n) => n.id === "users-10").interface, "vlan10");
+  assert.equal(lab.cfg.extLinks.find((x) => x.id === "e2-isp-a").interface, "1/1/5");
+  assert.equal(lab.index.switching.hosts.get("pc1").port, "1/1/5");
+  assert.equal(cfg.hosts.find((h) => h.id === "pc1").port, "Gi1/0/5");
+});
+
+test("labFor keeps the lab's own names when two of them become one name on a switch", () => {
+  const cfg = JSON.parse(JSON.stringify(C.demo));
+  cfg.hosts.find((h) => h.id === "pc1").port = "Gi1/0/49";   // Acc-1 Te1/1/1 is 1/1/49 too
+  const index = C.validate(cfg), lab = D.labFor("aoscx", cfg, index);
+  assert.equal(lab.cfg, cfg); assert.equal(lab.index, index);
+  assert.equal(D.cxConfig(cfg), null);
+});
+
+test("an AOS-CX walk runs on the renamed lab; resolved verify lines and endpoints use AOS-CX names", () => {
+  const tech = PacketWalk.tech("campus","aoscx","switching"), cfg = tech.sample, index = tech.validate(cfg);
+  const run = tech.trace(cfg, index, tech.useCases.resolveFlow(tech.useCases.packs[0].presets[0], cfg));
+  assert.match(run.nodes.web.port, /^1\/1\/5 /);
+  assert.equal(tech.useCases.resolve("{hosts.pc1.port} {trunks.acc1-dist1.aPort}", cfg), "1/1/5 1/1/49");
+  assert.equal(PacketWalk.tech("campus","iosxe","switching").useCases.resolve("{hosts.pc1.port}", cfg), "Gi1/0/5");
+  assert.ok(tech.ui.failable.choices(cfg).some(([, label]) => /1\/1\/49/.test(label)));
+});

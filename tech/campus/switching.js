@@ -52,7 +52,7 @@ const CampusSwitching = (() => {
     const check=(t,m)=>{if(!t)throw new Error(m);};
     const isId=(v)=>typeof v==="string"&&/^[a-zA-Z][\w-]{0,31}$/.test(v);
     const isName=(v)=>typeof v==="string"&&v.trim()&&v.length<=40;
-    const isPort=(v)=>typeof v==="string"&&/^[A-Za-z][\w./-]{1,31}$/.test(v);
+    const isPort=(v)=>typeof v==="string"&&/^(?:[A-Za-z][\w./-]{1,31}|\d{1,2}\/\d{1,2}\/\d{1,3})$/.test(v);   // Gi1/0/5, lag10, or AOS-CX 1/1/5
     const limits={switches:16,vlans:64,trunks:64,hosts:64,svis:128,hsrp:64,stp:256};
     for (const [key,max] of Object.entries(limits)) check(Array.isArray(cfg[key])&&cfg[key].length<=max,"Campus switching: "+key+" is a list (at most "+max+").");
     const uniqueIds=(key,label)=>{const seen=new Set();for (const x of cfg[key]) {check(x&&isId(x.id),label+" IDs start with a letter (letters, digits, - and _; at most 32).");check(!seen.has(x.id),"Duplicate "+label+" ID "+x.id+".");seen.add(x.id);}};
@@ -643,6 +643,7 @@ const CampusSwitching = (() => {
   const flavor={id:"switching",label:"Switching (VLAN · STP · HSRP)",title:"Campus switching: VLANs, spanning tree, HSRP",
     tagline:"Follow a frame through an access/distribution block: access port and VLAN, 802.1Q trunks, the per-VLAN spanning tree that blocks one uplink, and the HSRP active that routes between VLANs.",
     sample,validate,trace,packs,schema,typeLabels,available,resolveFlow,entitiesFor,
+    ports:[["trunks","aPort","a"],["trunks","bPort","b"],["hosts","port","switch"]],
     endpoints:(cfg)=>cfg.hosts.map(({id,name,vlan})=>[id,name+" (VLAN "+vlan+")"]),
     summary,focusTargets:(cfg)=>cfg.switches.map(({id,name})=>[id,name]),
     failable:{label:"Unavailable switch or trunk",choices:(cfg)=>[...cfg.switches.filter((s)=>s.role==="distribution").map(({id,name})=>[id,name]),
