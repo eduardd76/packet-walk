@@ -50,6 +50,44 @@ test("Call 2: SR Linux floods by ingress replication, never to a group", () => {
   const glean = M.trace(demo, index, {source: "web1", destination: "app1", protocol: "TCP", dstPort: 8080, learned: false, dialect: "srl"});
   assert.match(step(glean, "lookup").detail, /by that VNI’s replication \(ingress replication\)/);
 });
+// ---- Call 3: symmetric IRB as Type-5 host routes (EVPN IFL) ----
+const clone = (cfg) => JSON.parse(JSON.stringify(cfg));
+// NX-OS packets as SR Linux prints them: the same headers, MACs in colon form.
+const colonPackets = (stack) => stack && stack.map((l) => ({...l, fields: l.fields.map(([k, v]) => [k, PacketWalk.net.colonMacs(v)])}));
+const kit = P.forDialect("srl");
+const presetOf = (path) => { const [u, p] = path.split("/"); return kit.packs.find((x) => x.id === u).presets.find((x) => x.id === p); };
+const runPreset = (path, dialect, cfg = demo) => M.trace(cfg, C.validate(cfg), {...P.resolveFlow(presetOf(path), cfg), dialect});
+// A lab without the shared-VTEP pair and with a routed host on Leaf-4, so a routed flow reaches the ES host by aliasing.
+const lab3 = clone(demo);
+delete lab3.vpcPairs;
+for (const ep of lab3.endpoints) delete ep.vpc;
+lab3.endpoints.push({id: "app3", name: "App-3", vni: "v20", leaf: "leaf4", ip: "192.168.20.23", mac: "0050.0000.2023", port: "Eth1/7"});
+const TWO = /two VNIs|two labels|its two labels/;
+test("Call 3: routed lookups name Type-5 host routes, not two-label Type-2 routes", () => {
+  const runs = [...["routing/route", "routing/return", "routing/alternate", "silent/after", "border/inbound"].map((p) => [p, runPreset(p, "srl"), runPreset(p, "nxos"), true]),
+    ...[{}, {unavailableSpine: "es-link:leaf1"}].map((x) => ["alias" + JSON.stringify(x), ...["srl", "nxos"].map((d) =>
+      M.trace(lab3, C.validate(lab3), {source: "app3", destination: "web6", protocol: "TCP", dstPort: 8080, ...x, dialect: d})), true]),
+    ["esi-local", ...["srl", "nxos"].map((d) => M.trace(demo, index, {source: "app1", destination: "web6", protocol: "TCP", dstPort: 8080, dialect: d})), false]];
+  for (const [id, r, nx, remote] of runs) {
+    for (const s of r.steps) for (const t of [s.title, s.detail, ...s.facts.flat().map(String)]) assert.doesNotMatch(t, TWO, id + " " + s.id + ": " + t);
+    if (remote) assert.match(step(r, "lookup").detail, /Type-5/, id);
+    assert.deepEqual(r.steps.map((s) => s.packet), nx.steps.map((s) => colonPackets(s.packet)), id);
+    assert.deepEqual(ids(r), ids(nx), id);
+  }
+  const route = runPreset("routing/route", "srl");
+  assert.equal(fact(step(route, "lookup"), "Labels"), "L3VNI 50001 (Type-5 IP prefix route)");
+  assert.match(step(route, "lookup").detail, /ipv4 arp host-route populate dynamic/);
+  assert.equal(fact(step(runPreset("border/inbound", "srl"), "lookup"), "EVPN route"), "Type-5 IP prefix (/32 host route)");
+  const alias = M.trace(lab3, C.validate(lab3), {source: "app3", destination: "web6", protocol: "TCP", dstPort: 8080, dialect: "srl"});
+  assert.match(step(alias, "lookup").detail, /ECMP, ≈/);
+  const glean = runPreset("silent/first", "srl");
+  assert.match(step(glean, "lookup").detail, /a Type-5 host route/);
+  assert.doesNotMatch(step(glean, "stop").detail, /Type-2/);
+});
+test("NX-OS keeps the Type-2 symmetric IRB wording", () => {
+  assert.match(step(runPreset("routing/route", "nxos"), "lookup").detail, /That route carries two VNIs/);
+  assert.equal(fact(step(runPreset("border/inbound", "nxos"), "lookup"), "EVPN route"), "Type-2 MAC/IP");
+});
 test("irOnly is inert without the term", () => {
   const nx = M.trace(demo, index, {source: "app2", destination: "app1", traffic: "arp", dialect: "nxos"});
   assert.equal(step(nx, "transit").label, "Replicate");

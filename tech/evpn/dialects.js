@@ -596,6 +596,20 @@ const EvpnDialects = (() => {
   const SRL={
     noPairs:true, irOnly:true, macText:(m)=>colon(m), lagWord:"LAG", islWord:"pair link", islLabel:"Pair link",
     groupNote:(vni)=>" The lab’s group "+vni.replication+" is not used: SR Linux has no underlay multicast for VXLAN BUM and replicates at the ingress VTEP.",
+    rt5Hosts:{
+      routed:(owner,ingress,vrf,dstVni)=>"finds a /32 host route. "+owner+" has the host’s ARP entry on "+srlIrb(dstVni.vlan)+", turns it into a host route (ipv4 arp host-route populate dynamic) and advertises it from ip-vrf "+vrf.name+
+        " as a Type-5 IP prefix route with the L3VNI "+vrf.l3vni+" and its router MAC in the EVPN Router’s MAC extended community; "+ingress+" imports it into "+vrf.name+" by its route-target and resolves it to a VXLAN tunnel to "+owner+" with VNI "+vrf.l3vni+
+        ". The Type-2 MAC/IP route "+srlMacvrf(dstVni.vlan)+" advertises for the host (ipv4 arp evpn advertise dynamic) carries only the L2VNI "+dstVni.vni+": SR Linux routes symmetric IRB as the EVPN interface-less model (RFC 9136). ",
+      aliasRouted:(learner,peer,ingress,vrf,dstVni,vteps,shown)=>vteps.length>1?
+        learner+" learned the host; "+peer+" installs the same ARP entry on "+srlIrb(dstVni.vlan)+" from "+learner+"’s Type-2 MAC/IP route, which carries the segment’s ESI. Both leaves turn the entry into a host route and advertise the /32 from ip-vrf "+vrf.name+
+          " as a Type-5 route with the L3VNI "+vrf.l3vni+" and their own router MAC, so "+ingress+" imports both by route-target and has a path to each VTEP ("+vteps.join(" and ")+", ECMP, ≈); the flow hash picks one, and the twin shows "+shown.vtep+" with "+shown.name+"’s router MAC "+shown.rmac+". ":
+        learner+" advertises the /32 from ip-vrf "+vrf.name+" as a Type-5 route with the L3VNI "+vrf.l3vni+" and its router MAC; the other leaf of the segment has withdrawn its own, so "+ingress+" has one path, via "+vteps[0]+". ",
+      labels:(dstVni,vrf)=>"L3VNI "+vrf.l3vni+" (Type-5 IP prefix route)",
+      secondPath:(learner)=>"Type-5 /32 from the other ES leaf too (≈: its ARP entry comes from "+learner+"’s MAC/IP route)",
+      advertised:"a Type-5 host route (from its ARP entry on the irb0 subinterface)", short:"Type-5 host route",
+      inbound:(border,compute,vni,vrf,ip)=>border+" looks up "+ip+" in "+vrf.name+" and finds a /32 Type-5 host route that "+compute+" advertised from its ARP entry on "+srlIrb(vni.vlan)+", with the L3VNI "+vrf.l3vni+" and "+compute+"’s router MAC. ",
+      inboundFact:"Type-5 IP prefix (/32 host route)",
+    },
     esiPort:(es,ips)=>"ES destination "+es.esi+" → vteps "+ips,
     dfShare:(es,vlan)=>" SR Linux elects per EVI (each mac-vrf"+(vlan!==undefined?"; here evi "+vlan+" = VLAN "+vlan:"")+"), so the members share BUM across mac-vrfs.",
     pair:"shared-VTEP pair", member:"pair member", memberWord:"member", orphanParen:" (single-homed)", members:"pair members", pairOf:(n)=>"the lab’s shared-VTEP pair "+n, peerLink:"pair link",
