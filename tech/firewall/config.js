@@ -122,6 +122,59 @@ const FirewallConfig = (() => {
       staticEnabled:false,
       // What the "Policy on the public address" and "Proxy-ARP removed" options change.
       mistakes:{publicIp:{policy:"inbound-web1",destination:["WEB1-PUBLIC"]},noProxyArp:true}
+    },
+    // The same network on a Check Point gateway (the Check Point dialect; the other vendors ignore it). interfaces maps each
+    // interface ID above to its Gaia name; topology is each interface's Leads To. Objects carry their automatic NAT; the
+    // automatic NAT rules are derived from them (never stored). layers: ordered layers in policy order, then inline layers.
+    checkpoint:{
+      name:"CP-GW", platform:"Quantum · Gaia R81.20", management:"SMS-1",
+      interfaces:{inside:"eth1",dmz:"eth2",outside:"eth0"},
+      topology:{outside:{leadsTo:"external"},inside:{leadsTo:"specific",objects:["LAN-NET"]},dmz:{leadsTo:"this-network"}},
+      antiSpoofing:{outside:"prevent",inside:"prevent",dmz:"prevent"},
+      objects:[
+        {id:"LAN-NET",type:"network",value:"10.1.1.0/24",nat:{method:"hide",behind:"gateway"}},
+        {id:"DMZ-NET",type:"network",value:"172.16.1.0/24",nat:{method:"hide",behind:"gateway"}},
+        {id:"Web-1",type:"host",value:"172.16.1.10",nat:{method:"static",address:"203.0.113.10"}},
+        {id:"Web-1-Public",type:"host",value:"203.0.113.10"},
+        {id:"VPN-NET",type:"network",value:"192.168.50.0/24"},
+        {id:"CP-GW",type:"gateway"}],
+      // Services beyond the predefined ones (http, https, ssh, telnet, domain-udp, echo-request, FW1, CPD).
+      services:[],
+      layers:[
+        {id:"Network",type:"ordered",implicitCleanup:"drop",rules:[
+          {no:1,name:"Stealth",source:["Any"],destination:["CP-GW"],service:["Any"],action:"drop"},
+          {no:2,name:"VPN partner",source:["LAN-NET"],destination:["VPN-NET"],service:["https"],action:"accept"},
+          {no:3,name:"DMZ",source:["Any"],destination:["DMZ-NET","Web-1"],service:["Any"],action:{inline:"DMZ-Inline"}},
+          {no:4,name:"DMZ to LAN",source:["DMZ-NET"],destination:["LAN-NET"],service:["Any"],action:"drop"},
+          {no:5,name:"LAN web out",source:["LAN-NET"],destination:["Any"],service:["http","https"],action:"accept"},
+          {no:6,name:"DMZ web out",source:["DMZ-NET"],destination:["Any"],service:["http","https"],action:"accept"},
+          {no:7,name:"Cleanup",source:["Any"],destination:["Any"],service:["Any"],action:"drop"}]},
+        {id:"Egress-Control",type:"ordered",implicitCleanup:"accept",rules:[
+          {no:1,name:"No clear-text web from DMZ",source:["DMZ-NET"],destination:["Any"],service:["http"],action:"drop"},
+          {no:2,name:"Cleanup",source:["Any"],destination:["Any"],service:["Any"],action:"accept"}]},
+        {id:"DMZ-Inline",type:"inline",rules:[
+          {no:1,name:"Web published",source:["Any"],destination:["Web-1"],service:["https"],action:"accept"},
+          {no:2,name:"Admin SSH",source:["LAN-NET"],destination:["Web-1"],service:["ssh"],action:"accept"},
+          {no:3,name:"Inline cleanup",source:["Any"],destination:["Any"],service:["Any"],action:"drop"}]}],
+      // Implied rules (Global Properties > Firewall): only these two are modelled, at their positions in the first layer.
+      implied:[{name:"Accept control connections",position:"first",services:["FW1","CPD"]},{name:"Accept ICMP requests",position:"before-last",services:["echo-request"]}],
+      // Manual NAT rules (top: before the automatic rules, bottom: after them). translated: original or an object.
+      nat:{
+        manual:[
+          {no:1,position:"top",original:{source:"LAN-NET",destination:"VPN-NET",service:"Any"},translated:{source:"original",destination:"original",service:"original"}},
+          {no:2,position:"top",original:{source:"LAN-NET",destination:"DMZ-NET",service:"Any"},translated:{source:"original",destination:"original",service:"original"}}],
+        clientSide:true,automaticArp:true,mergeManualArp:true,bidirectional:true},
+      // Gaia manual proxy ARP entries (address answered on interface with the MAC of real).
+      proxyArp:[],
+      secureXL:{enabled:true,acceptTemplates:true,natTemplates:true},
+      stateful:{dropOutOfStateTcp:true},
+      // What the "Manual NAT for Web-1", "Proxy ARP added" and "Rule names Web-1-Public" options change.
+      mistakes:{
+        manualNat:{object:"Web-1",rules:[
+          {no:3,position:"top",original:{source:"Web-1",destination:"Any",service:"Any"},translated:{source:{object:"Web-1-Public",method:"static"},destination:"original",service:"original"}},
+          {no:4,position:"top",original:{source:"Any",destination:"Web-1-Public",service:"Any"},translated:{source:"original",destination:{object:"Web-1"},service:"original"}}],
+          proxyArp:{address:"203.0.113.10",interface:"outside",real:"203.0.113.1"}},
+        publicInRule:{layer:"Network",rules:["3","3.1"],add:"Web-1-Public"}}
     }
   };
 
