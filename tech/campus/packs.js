@@ -2,7 +2,8 @@
 // Campus use cases: each flavor brings its own (and may bring schema and preset rules); forFlavor builds its kit, in a
 // dialect. A flavor's block for that dialect (aoscx:{…}) may retitle use cases (packs:{<packId>:{title, summary, verify}}),
 // relabel the mapping form (typeLabels, schemaLabels:{<type>:{<key>:label}}) and make presets unavailable with a reason
-// (unavailable:{<presetId>:reason} or (preset,cfg)=>reason). Verify lines resolve against the lab as that dialect names it.
+// (unavailable:{<presetId>:reason} or (preset,cfg)=>reason). Verify lines resolve against the lab as that dialect names it
+// (AOS-CX: interface names and MACs in colon form).
 const CampusPacks = (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const Flavors = typeof CampusFlavors!=="undefined" ? CampusFlavors : require("./flavors.js");
@@ -24,7 +25,7 @@ const CampusPacks = (() => {
     const kit=Core.useCaseKit({schema,typeLabels:{...f.typeLabels,...d.typeLabels},
       packs:(f.packs??[]).map((p)=>({...p,...d.packs?.[p.id],flavor:f.id})),available:reason?(p,cfg)=>!reason(p,cfg)&&base(p,cfg):base,
       resolveFlow:f.resolveFlow??resolveFlow,entitiesFor:f.entitiesFor??entitiesFor,...(unavailableReason?{unavailableReason}:{})});
-    if (dialect!=="iosxe") { const resolve=kit.resolve; kit.resolve=(template,cfg)=>resolve(template,Dialects.labFor(dialect,cfg).cfg); }
+    if (dialect!=="iosxe") { const resolve=kit.resolve; kit.resolve=(template,cfg)=>Dialects.cxMac(resolve(template,Dialects.labFor(dialect,cfg).cfg)); }
     kits.set(key,kit);
     return kit;
   }

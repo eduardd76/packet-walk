@@ -2,7 +2,7 @@
 // Campus technology pack: one enterprise network, walked as Switching (VLAN · STP · HSRP) or Routing (OSPF · BGP), in
 // Cisco IOS XE (the default) or HPE Aruba AOS-CX. Each flavor is its own file registered in flavors.js; this file
 // builds the variants: make(dialect) → a variant per flavor. A flavor's texts for a dialect come from its block named
-// after the dialect (aoscx:{label, title, tagline, viewLabel, notes, links, options, failable, flowFacts, mapperIntro,
+// after the dialect (aoscx:{label, title, tagline, viewLabel, summary, endpoints, notes, links, options, failable, flowFacts, mapperIntro,
 // editorIntro, packs, unavailable, typeLabels, schemaLabels}); whatever it leaves out keeps the flavor's own (IOS XE) value.
 (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
@@ -22,7 +22,7 @@
       return {id:"campus",dialect,dialects:Dialects.list,name:"Campus",title:d.title??f.title??"Campus network",sample:Config.demo,validate:Config.validate,
         flavor:f.id,flavorLabel:d.label??f.label,flavors,forFlavor:variant,
         trace:(cfg,index,flow)=>Lab.trace(cfg,index,{...flow,flavor:f.id,dialect}),useCases:Packs.forFlavor(f.id,dialect),
-        ui:{viewLabel:d.viewLabel??"CAMPUS NETWORK",tagline:d.tagline??f.tagline??"",summary:onLab(f.summary),focusTargets:onLab(f.focusTargets),endpoints:onLab(f.endpoints),
+        ui:{viewLabel:d.viewLabel??"CAMPUS NETWORK",tagline:d.tagline??f.tagline??"",summary:onLab(d.summary??f.summary),focusTargets:onLab(f.focusTargets),endpoints:onLab(d.endpoints??f.endpoints),
           options:d.options??f.options??[],failable:failable&&dialect!=="iosxe"?{...failable,choices:onLab(failable.choices)}:failable,
           flowFacts:d.flowFacts??f.flowFacts??(()=>[]),traffic:f.traffic,noPorts:f.noPorts,checkFlow:f.checkFlow,
           choices:(of,cfg)=>(cfg[of]??[]).map(({id,name})=>[id,name??id]),notes:d.notes??f.notes??[],links:d.links??f.links??[],

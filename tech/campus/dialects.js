@@ -25,6 +25,10 @@ const CampusDialects = (() => {
   const IF_TEXT=new RegExp("\\b(?:(?:"+PHYS+")\\d+/\\d+/\\d+|(?:Port-channel|Po|Vlan|Vl|Loopback|Lo)\\d+)\\b","gi");
   const cxText=(text)=>typeof text==="string"?text.replace(IF_TEXT,(m)=>cxPort(m)):text;
 
+  // MACs as AOS-CX prints them: 70d3.7901.0001 → 70:d3:79:01:00:01 (in a MAC or in free text).
+  const MAC=/\b([0-9a-f]{4})\.([0-9a-f]{4})\.([0-9a-f]{4})\b/gi;
+  const cxMac=(text)=>typeof text==="string"?text.replace(MAC,(m,a,b,c)=>(a+b+c).toLowerCase().replace(/(..)(?=.)/g,"$1:")):text;
+
   const Flavors=()=>typeof CampusFlavors!=="undefined"?CampusFlavors:require("./flavors.js");
   const portsOf=()=>Flavors().list().flatMap((f)=>f.ports??[]);
   // The lab with AOS-CX names, or null when two names on one device would become one (Gi1/0/49 and Te1/1/1).
@@ -53,7 +57,7 @@ const CampusDialects = (() => {
     const lab=cache.get(cfg);
     return lab.cfg===cfg?{cfg,index:index??lab.index}:lab;
   }
-  return {list,cxPort,cxText,cxConfig,labFor};
+  return {list,cxPort,cxText,cxMac,cxConfig,labFor};
 })();
 
 if (typeof module!=="undefined") module.exports=CampusDialects;

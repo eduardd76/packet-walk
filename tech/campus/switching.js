@@ -1,5 +1,6 @@
 "use strict";
-// Campus flavor Switching (VLAN · STP · HSRP), Cisco IOS XE on Catalyst. Registers itself in flavors.js.
+// Campus flavor Switching (VLAN · STP · HSRP), Cisco IOS XE on Catalyst; in HPE Aruba AOS-CX (flow.dialect "aoscx") the
+// same walks with RPVST+ and VRRP words and commands (the aoscx block below). Registers itself in flavors.js.
 //
 // What it models:
 // - VLANs and 802.1Q trunks: an access port puts an untagged frame in its VLAN; a trunk carries a VLAN when it is in the
@@ -19,8 +20,13 @@ const CampusSwitching = (() => {
   const Xray = typeof PacketXray!=="undefined" ? PacketXray : require("../../core/xray.js");
   const net=Core.net;
   const BCAST="ffff.ffff.ffff", ORIG="Original packet", DEFAULT_PRIO=32768, HOST_TTL=64;
-  const standbyAcc=["Access port","STP","MAC lookup","Trunk"], standbyDist=["HSRP","Route","ARP","MAC lookup"];
+  const standbyAcc=["Access port","STP","MAC lookup","Trunk"], standbyDist=["HSRP","Route","ARP","MAC lookup"], standbyAgg=["VRRP","Route","ARP","MAC lookup"];
   const vmacOf=(group)=>"0000.0c9f.f"+group.toString(16).padStart(3,"0");
+  // AOS-CX reads the lab's HSRP groups as VRRP: VRID = group, virtual MAC 00:00:5e:00:01:XX (RFC 5798).
+  const vrrpMacOf=(vrid)=>"0000.5e00.01"+vrid.toString(16).padStart(2,"0");
+  const colon=(mac)=>String(mac).replace(/\./g,"").replace(/(..)(?=.)/g,"$1:");
+  // VRRPv3 master down interval: 3 × advertisement interval + skew time ((256 − priority) × interval / 256), in seconds.
+  const downInterval=(adv,prio)=>Math.round((3*adv+(256-prio)*adv/256)*100)/100;
   const ipOf=(cidr)=>String(cidr).split("/")[0];
   const portNo=(port)=>Number(/(\d+)\s*$/.exec(port)?.[1]??0);
   // Te1/1/2 → TenGigabitEthernet1/1/2, as show spanning-tree interface … detail prints it.
@@ -216,12 +222,13 @@ const CampusSwitching = (() => {
   }
 
   // HSRP (or a plain SVI) for a VLAN: the gateway hosts use, and who answers for it with this failure.
-  function gatewayFor(cfg,I,vlan,fail) {
+  function gatewayFor(cfg,I,vlan,fail,cx) {
     const g=I.hsrpByVlan.get(vlan), all=cfg.svis.filter((s)=>s.vlan===vlan);
     if (!g) return all.length?{vip:ipOf(all[0].ip),vmac:I.switches.get(all[0].switch).mac,active:all[0].switch===fail.sw?null:all[0],plain:true}:null;
     const ranked=all.map((s)=>({s,prio:s.hsrpPriority??100,ip:net.ipNumber(ipOf(s.ip))})).sort((a,b)=>b.prio-a.prio||b.ip-a.ip);
     const alive=ranked.filter(({s})=>s.switch!==fail.sw);
-    return {g,vip:g.vip,vmac:vmacOf(g.group),active:alive[0]?.s??null,standby:alive[1]?.s??null,first:ranked[0].s,hello:g.hello??3,hold:g.hold??10};
+    // AOS-CX (VRRP): the lab's hello is the advertisement interval (default 1 s); the hold time does not exist.
+    return {g,vip:g.vip,vmac:cx?vrrpMacOf(g.group):vmacOf(g.group),active:alive[0]?.s??null,standby:alive[1]?.s??null,first:ranked[0].s,hello:g.hello??(cx?1:3),hold:g.hold??10};
   }
 
   // ---- Packet x-ray layers ----
@@ -235,7 +242,13 @@ const CampusSwitching = (() => {
   const swapL=(stack,layer)=>stack.map((l)=>l.id===layer.id?layer:l);
 
   function trace(cfg,index,flow) {
-    const I=index.switching, {protocol="TCP",dstPort=443}=flow, srcPort=flow.srcPort??51000, legacy=Boolean(flow.legacyStp);
+    const cx=flow.dialect==="aoscx", dx=(xe,aoscx)=>cx?aoscx:xe;
+    const I=index.switching, {protocol="TCP",dstPort=443}=flow, srcPort=flow.srcPort??51000, legacy=!cx&&Boolean(flow.legacyStp);
+    // Words that differ by dialect (MACs in colon form on AOS-CX; the packets keep the lab's values).
+    const M=(mac)=>cx?colon(mac):mac, T=cx?{fhrp:"VRRP",act:"master",Act:"Master",sby:"backup",Sby:"Backup",grp:"VRID",dist:"aggregation",rstp:"RPVST+",vl:(v)=>"vlan"+v,svi:(v)=>"interface vlan "+v}:
+      {fhrp:"HSRP",act:"active",Act:"Active",sby:"standby",Sby:"Standby",grp:"group",dist:"distribution",rstp:"Rapid PVST+",vl:(v)=>"Vlan"+v,svi:(v)=>"SVI Vlan"+v};
+    const roleName=(role)=>cx?{Root:"Root",Desg:"Designated",Altn:"Alternate"}[role]??role:role, stateName=(role)=>cx?(role==="Altn"?"Blocking":"Forwarding"):role==="Altn"?"BLK":"FWD";
+    const gwFor=(v,f)=>gatewayFor(cfg,I,v,f,cx);
     const fail=failureOf(I,flow.unavailableSpine);
     const src=I.hosts.get(flow.source), dst=I.hosts.get(flow.destination);
     if (!src||!dst) throw new Error("Pick a source and a destination host.");
@@ -246,9 +259,9 @@ const CampusSwitching = (() => {
     const baseTree=(v)=>{if (!bases.has(v)) bases.set(v,stp(cfg,I,v,{}));return bases.get(v);};
     const routed=src.vlan!==dst.vlan;
     const failText=fail.trunk?"Trunk "+N(I.trunks.get(fail.trunk).a)+" "+I.trunks.get(fail.trunk).aPort+" – "+N(I.trunks.get(fail.trunk).b)+" "+I.trunks.get(fail.trunk).bPort:fail.sw?N(fail.sw)+" down":"None";
-    const bidText=(t,id)=>N(id)+" · "+t.prio(id)+" · "+S(id).mac;
+    const bidText=(t,id)=>N(id)+" · "+t.prio(id)+" · "+M(S(id).mac);
     const roleOf=(t,trunkId,sw)=>t.roles.get(trunkId)?.[sw];
-    const state=(role)=>role==="Altn"?"BLK":"FWD";
+    const state=stateName;
     const ck=(cmd,why,approx=false)=>({cmd,why,approx});
 
     // ---- Steps: each records the stack after it (packet x-ray) ----
@@ -281,7 +294,7 @@ const CampusSwitching = (() => {
         for (const sw of [tr.a,tr.b]) if (before?.[sw]==="Altn"&&after[sw]==="Desg") { changes.push(N(sw)+" "+(sw===tr.a?tr.aPort:tr.bPort)+": alternate → designated"); indirect=true; }
       }
       if (!changes.length) return {text:"none: VLAN "+v+"'s tree did not change",seconds:0,changes};
-      if (!legacy) return {seconds:.5,changes,text:"< 1 s (Rapid PVST+: "+(direct?"the alternate port becomes the root port and forwards at once":"proposal/agreement on point-to-point links")+")"};
+      if (!legacy) return {seconds:.5,changes,text:"< 1 s ("+T.rstp+": "+(direct?"the alternate port becomes the root port and forwards at once":"proposal/agreement on point-to-point links")+")"};
       const seconds=indirect?50:30;
       return {seconds,changes,text:"≈ "+seconds+" s (802.1D: "+(indirect?"max age 20 s + ":"")+"listening 15 s + learning 15 s)",
         tcn:" A TCN goes to the root; for forward delay (15 s) the switches age MAC entries out after 15 s instead of 300 s."};
@@ -296,27 +309,33 @@ const CampusSwitching = (() => {
       const name=VL(v).name;
       const altText=alts.length?alts.map(({port,nb})=>port+" → "+N(nb)).join(", "):"none";
       const altWhy=alts.map(({tr,port,nb})=>port+" (to "+N(nb)+"): "+N(nb)+" is designated on that link ("+t.why.get(tr.id)+"), so "+port+" is the alternate port and discards").join("; ");
+      // AOS-CX configures the priority as a multiplier of 4096 (0–15): spanning-tree vlan 10 priority 6 = 24576.
+      const cxPrio=(id)=>{const p=t.prio(id)-v;return I.prio.has(id+"|"+v)?"spanning-tree vlan "+v+" priority "+p/4096+" ("+p/4096+" × 4096 = "+p+")":"default priority 8 (8 × 4096 = "+p+")";};
       const changed=conv&&conv.changes.some((c)=>c.startsWith(N(sw)+":"));
       const detail=(alone?"No BPDU for VLAN "+v+" reaches "+N(sw)+": none of its trunks carries VLAN "+v+", so it is the root of its own VLAN "+v+" tree, cut off from the rest of the network.":
-        root===sw?N(sw)+" is the root bridge for VLAN "+v+" ("+name+"): its bridge ID "+t.prio(sw)+" (priority "+(t.prio(sw)-v)+" + VLAN "+v+") · "+S(sw).mac+" is the lowest in the VLAN. Every port of the root is designated and forwarding.":
-        (legacy?"PVST+ (802.1D) runs one tree per VLAN. ":"Rapid PVST+ runs one tree per VLAN. ")+"VLAN "+v+"'s root is the lowest bridge ID (priority + VLAN ID, then MAC): "+bidText(t,root)+". "+
+        root===sw?N(sw)+" is the root bridge for VLAN "+v+" ("+name+"): its bridge ID "+t.prio(sw)+" (priority "+(t.prio(sw)-v)+dx(""," = "+cxPrio(sw).replace(/ \(.*$/,"")+" × 4096,")+" + VLAN "+v+") · "+M(S(sw).mac)+" is the lowest in the VLAN. Every port of the root is designated and forwarding.":
+        (legacy?"PVST+ (802.1D) runs one tree per VLAN. ":dx("Rapid PVST+ runs one tree per VLAN. ","RPVST+ (spanning-tree mode rpvst; the AOS-CX default is MSTP) runs one tree per VLAN. "))+"VLAN "+v+"'s root is the lowest bridge ID (priority + VLAN ID, then MAC): "+bidText(t,root)+". "+
         N(sw)+"'s root port is its lowest-cost path to the root: "+rp.port+" toward "+N(rp.nb)+", root path cost "+rp.cost+"."+(altWhy?" "+altWhy+".":" No port of "+N(sw)+" blocks in VLAN "+v+"."))+
         (conv&&conv.changes.length?" After the failure ("+failText+"): "+conv.changes.join("; ")+". Convergence "+conv.text+"."+
           (legacy?" Until then the port forwards nothing in VLAN "+v+"."+(conv.tcn??""):" The switch that changed sends BPDUs with the TC flag, and every switch flushes the MAC addresses it learned on its other non-edge ports, so the tables relearn the new path."):"");
       const facts=[["Root bridge",bidText(t,root)],["Root path cost",String(t.rpc.get(sw))],
-        ["Root port",rp?rp.port+" → "+N(rp.nb)+" (cost "+rp.cost+")":"none: this switch is the root"],["Alternate (BLK)",altText],
-        ...(conv?[["Convergence",conv.text]]:[])];
-      const cmd=changed&&rp?"show spanning-tree interface "+rp.port+" detail":"show spanning-tree vlan "+v;
-      const why=changed&&rp?"Port "+portNo(rp.port)+" ("+longName(rp.port)+") of VLAN"+String(v).padStart(4,"0")+" is root forwarding; the number of transitions to forwarding state went up by one (the port number ≈, it depends on the platform).":
+        ["Root port",rp?rp.port+" → "+N(rp.nb)+" (cost "+rp.cost+")":"none: this switch is the root"],[dx("Alternate (BLK)","Alternate (blocking)"),altText],
+        ...(cx?[["Root priority",cxPrio(root)]]:[]),...(conv?[["Convergence",conv.text]]:[])];
+      const cmd=changed&&rp&&!cx?"show spanning-tree interface "+rp.port+" detail":"show spanning-tree vlan "+v;
+      const why=cx?(changed&&rp?"VLAN "+v+": "+rp.port+" is now the Root port, Forwarding; the topology change count went up by one.":
+          alone?"VLAN "+v+": the root bridge ID is this switch's own, and only access ports are listed: no trunk carries the VLAN.":
+          root===sw?"VLAN "+v+": the root bridge ID ("+t.prio(sw)+", "+M(S(sw).mac)+") is this switch's own; every port Designated, Forwarding.":
+          "VLAN "+v+": root priority "+t.prio(root)+", MAC "+M(S(root).mac)+"; "+rp.port+" Root Forwarding"+(alts.length?", "+alts.map((a)=>a.port).join(", ")+" Alternate Blocking":"")+"."):
+        changed&&rp?"Port "+portNo(rp.port)+" ("+longName(rp.port)+") of VLAN"+String(v).padStart(4,"0")+" is root forwarding; the number of transitions to forwarding state went up by one (the port number ≈, it depends on the platform).":
         alone?"VLAN"+String(v).padStart(4,"0")+": \"This bridge is the root\", with only access ports in the list: no trunk carries the VLAN.":
         root===sw?"VLAN"+String(v).padStart(4,"0")+": \"This bridge is the root\"; every port Desg FWD.":
         "VLAN"+String(v).padStart(4,"0")+": Root ID priority "+t.prio(root)+", address "+S(root).mac+"; "+rp.port+" Root FWD"+(alts.length?", "+alts.map((a)=>a.port).join(", ")+" Altn BLK":"")+".";
-      add(sw,id,"STP","VLAN "+v+" tree: "+(alone?"isolated":root===sw?"this switch is root":"root "+N(root)+", root port "+rp.port),detail,facts,ck(cmd,why,Boolean(changed&&rp)),{x:{}});
+      add(sw,id,"STP","VLAN "+v+" tree: "+(alone?"isolated":root===sw?"this switch is root":"root "+N(root)+", root port "+rp.port),detail,facts,ck(cmd,why,cx||Boolean(changed&&rp)),{x:{}});
     }
 
     // Send the frame hop by hop along VLAN v's tree, from path[0] to path.at(-1). opening: the source switch's own steps.
     function forward(v,path,dstMac,opening,finalPort,vmacOwner) {
-      const t=tree(v), gw=gatewayFor(cfg,I,v,fail);
+      const t=tree(v), gw=gwFor(v,fail);
       for (let i=0;i<path.length;i++) {
         const sw=path[i], next=path[i+1], prev=path[i-1];
         if (!next&&finalPort===null) return;   // the gateway: its own steps follow
@@ -326,18 +345,21 @@ const CampusSwitching = (() => {
         const role=out?roleOf(t,out.tr.id,sw):null;
         const egressTag=out&&out.tr.native!==v?v:null;
         const learnedVmac=dstMac===gw?.vmac&&!gw.plain;
-        const macWhy=out?(learnedVmac?"learned from the HSRP hellos "+vmacOwner+" sends with the virtual MAC as source":"learned from frames that came in on it"):"the host's access port";
-        const table="VLAN "+v+" · "+dstMac+" → "+outText;
+        const macWhy=out?(learnedVmac?dx("learned from the HSRP hellos ","learned from the VRRP advertisements ")+vmacOwner+" sends with the virtual MAC as source":"learned from frames that came in on it"):"the host's access port";
+        const table="VLAN "+v+" · "+M(dstMac)+" → "+outText;
         if (i===0&&opening) {
-          add(sw,"lookup","MAC lookup",(dstMac===BCAST?"Broadcast":"MAC "+dstMac)+" → "+outText,
-            N(sw)+" looks up "+dstMac+(learnedVmac?" (the HSRP virtual MAC of group "+gw.g.group+")":"")+" in VLAN "+v+"'s MAC address table: "+outText+(out?", its "+(role==="Root"?"root port":"designated port")+" toward "+N(next)+" ("+macWhy+").":", "+macWhy+"."),
-            [["Destination MAC",dstMac+(learnedVmac?" (HSRP group "+gw.g.group+")":"")],["MAC table",table],...(out?[["Port role",role+" "+state(role)]]:[])],
-            ck("show mac address-table address "+dstMac,"Vlan "+v+" · "+dstMac+" · DYNAMIC · "+outText+"."),{x:{read:{eth:["dst"]}}});
+          add(sw,"lookup","MAC lookup",(dstMac===BCAST?"Broadcast":"MAC "+M(dstMac))+" → "+outText,
+            N(sw)+" looks up "+M(dstMac)+(learnedVmac?dx(" (the HSRP virtual MAC of group "+gw.g.group+")"," (VRRP VRID "+gw.g.group+"'s virtual MAC)"):"")+" in VLAN "+v+"'s MAC address table: "+outText+(out?", its "+(role==="Root"?"root port":"designated port")+" toward "+N(next)+" ("+macWhy+").":", "+macWhy+"."),
+            [["Destination MAC",M(dstMac)+(learnedVmac?" ("+T.fhrp+" "+T.grp+" "+gw.g.group+")":"")],["MAC table",table],...(out?[["Port role",roleName(role)+" "+state(role)]]:[])],
+            dx(ck("show mac address-table address "+dstMac,"Vlan "+v+" · "+dstMac+" · DYNAMIC · "+outText+"."),
+              ck("show mac-address-table address "+M(dstMac),M(dstMac)+" · VLAN "+v+" · dynamic · "+outText+".",true)),{x:{read:{eth:["dst"]}}});
           if (out) add(sw,"trunk","Trunk","Out "+out.port+(egressTag?" tagged VLAN "+v:" untagged (native VLAN)"),
-            out.port+" is an 802.1Q trunk to "+N(next)+" (allowed "+vlanText(I.allowed.get(out.tr.id))+", native VLAN "+out.tr.native+"). "+(egressTag?"VLAN "+v+" is not the native VLAN, so "+N(sw)+" inserts a 4-byte 802.1Q tag with VLAN ID "+v+": the far end reads the tag to put the frame back in VLAN "+v+".":
+            out.port+dx(" is an 802.1Q trunk to "+N(next)+" (allowed "+vlanText(I.allowed.get(out.tr.id))+", native VLAN "+out.tr.native+"). ",
+              " is an 802.1Q trunk to "+N(next)+" (vlan trunk native "+out.tr.native+", vlan trunk allowed "+vlanText(I.allowed.get(out.tr.id))+"). ")+(egressTag?"VLAN "+v+" is not the native VLAN, so "+N(sw)+" inserts a 4-byte 802.1Q tag with VLAN ID "+v+": the far end reads the tag to put the frame back in VLAN "+v+".":
               "VLAN "+v+" is this trunk's native VLAN, so the frame is sent untagged; the far end must use the same native VLAN or the frame lands in the wrong VLAN."),
             [["Trunk",out.port+" → "+N(next)+" "+out.far],["Allowed",vlanText(I.allowed.get(out.tr.id))],["Native VLAN",String(out.tr.native)],["Tag",egressTag?"802.1Q VLAN "+v:"none (native)"]],
-            ck("show interfaces trunk",out.port+": trunking, native vlan "+out.tr.native+"; VLAN "+v+" is in \"Vlans allowed and active in management domain\" and in \"Vlans in spanning tree forwarding state and not pruned\"."),
+            dx(ck("show interfaces trunk",out.port+": trunking, native vlan "+out.tr.native+"; VLAN "+v+" is in \"Vlans allowed and active in management domain\" and in \"Vlans in spanning tree forwarding state and not pruned\"."),
+              ck("show interface "+out.port,"VLAN Mode: native-untagged; Native VLAN: "+out.tr.native+"; Allowed VLAN List: "+vlanText(I.allowed.get(out.tr.id))+" (VLAN "+v+" included).",true)),
             {x:{stack:withTag(cur,egressTag)}});
           continue;
         }
@@ -345,25 +367,28 @@ const CampusSwitching = (() => {
         const isRoot=t.comp.get(sw)===sw;
         const standbyHere=learnedVmac&&S(sw).role==="distribution"&&gw.active?.switch!==sw&&cfg.svis.some((s)=>s.switch===sw&&s.vlan===v);
         const sideNote=S(sw).role==="distribution"&&out&&!isRoot?t.edges.filter((tr)=>(tr.a===sw||tr.b===sw)&&roleOf(t,tr.id,sw)==="Desg"&&roleOf(t,tr.id,tr.a===sw?tr.b:tr.a)==="Altn"&&(tr.a===sw?tr.b:tr.a)===path.at(-1))
-          .map((tr)=>" "+(tr.a===sw?tr.aPort:tr.bPort)+" to "+N(tr.a===sw?tr.b:tr.a)+" is designated and forwarding on this side, but "+N(tr.a===sw?tr.b:tr.a)+"'s end is the VLAN "+v+" alternate port: nothing crosses that link in VLAN "+v+", so "+dstMac+" was learned on "+out.port+".").join(""):"";
-        const detail=N(sw)+" receives the frame"+(inPort?" on "+inPort:"")+" in VLAN "+v+(inPort?"":" (routed into it)")+" and looks up "+dstMac+": "+outText+"."+
-          (standbyHere?" "+N(sw)+" is only the HSRP standby for group "+gw.g.group+": it does not own "+dstMac+", so it bridges the frame on toward the active, "+N(gw.active.switch)+". The frame crosses the distribution interlink because VLAN "+v+"'s root and its HSRP active are different switches.":"")+
+          .map((tr)=>" "+(tr.a===sw?tr.aPort:tr.bPort)+" to "+N(tr.a===sw?tr.b:tr.a)+" is designated and forwarding on this side, but "+N(tr.a===sw?tr.b:tr.a)+"'s end is the VLAN "+v+" alternate port: nothing crosses that link in VLAN "+v+", so "+M(dstMac)+" was learned on "+out.port+".").join(""):"";
+        const detail=N(sw)+" receives the frame"+(inPort?" on "+inPort:"")+" in VLAN "+v+(inPort?"":" (routed into it)")+" and looks up "+M(dstMac)+": "+outText+"."+
+          (standbyHere?" "+N(sw)+" is only the "+T.fhrp+" "+T.sby+" for "+T.grp+" "+gw.g.group+": it does not own "+M(dstMac)+", so it bridges the frame on toward the "+T.act+", "+N(gw.active.switch)+". The frame crosses the "+T.dist+" interlink because VLAN "+v+"'s root and its "+T.fhrp+" "+T.act+" are different switches.":"")+
           (isRoot?" "+N(sw)+" is the root bridge for VLAN "+v+": all its ports are designated and forwarding.":"")+sideNote+
-          (out?" Out "+out.port+" ("+role+" "+state(role)+") toward "+N(next)+(egressTag?", tagged VLAN "+v:", untagged (native VLAN)")+".":" Out the access port "+finalPort+".");
-        const facts=[["In",(inPort??"SVI Vlan"+v)+" · VLAN "+v],["MAC table",table],...(out?[["Out",out.port+" · "+role+" "+state(role)]]:[]),
-          ...(standbyHere?[["HSRP","Standby for group "+gw.g.group+" · does not own "+dstMac]]:[]),...(isRoot?[["STP","Root bridge for VLAN "+v]]:[])];
+          (out?" Out "+out.port+" ("+roleName(role)+" "+state(role)+") toward "+N(next)+(egressTag?", tagged VLAN "+v:", untagged (native VLAN)")+".":" Out the access port "+finalPort+".");
+        const facts=[["In",(inPort??T.svi(v))+" · VLAN "+v],["MAC table",table],...(out?[["Out",out.port+" · "+roleName(role)+" "+state(role)]]:[]),
+          ...(standbyHere?[[T.fhrp,T.Sby+" for "+T.grp+" "+gw.g.group+" · does not own "+M(dstMac)]]:[]),...(isRoot?[["STP","Root bridge for VLAN "+v]]:[])];
         const mySvi=standbyHere?cfg.svis.find((s)=>s.switch===sw&&s.vlan===v):null;
-        const check=standbyHere?ck("show standby brief","Vl"+v+" "+gw.g.group+" "+(mySvi.hsrpPriority??100)+(mySvi.preempt?" P":"")+" Standby, Active "+ipOf(gw.active.ip)+", Standby local, Virtual IP "+gw.vip+"."):
+        const check=cx?(standbyHere?ck("show vrrp brief","vlan"+v+" · VRID "+gw.g.group+" · Backup · priority "+(mySvi.hsrpPriority??100)+" · virtual IP "+gw.vip+"; the master is "+ipOf(gw.active.ip)+".",true):
+          isRoot?ck("show spanning-tree vlan "+v,"VLAN "+v+": the root bridge ID ("+t.prio(sw)+", "+M(S(sw).mac)+") is this switch's own. The MAC lookup then sends the frame out "+outText+".",true):
+          ck("show mac-address-table address "+M(dstMac),M(dstMac)+" · VLAN "+v+" · dynamic · "+outText+".",true)):
+          standbyHere?ck("show standby brief","Vl"+v+" "+gw.g.group+" "+(mySvi.hsrpPriority??100)+(mySvi.preempt?" P":"")+" Standby, Active "+ipOf(gw.active.ip)+", Standby local, Virtual IP "+gw.vip+"."):
           isRoot?ck("show spanning-tree root","VLAN"+String(v).padStart(4,"0")+" Root ID "+t.prio(sw)+" "+S(sw).mac+", Root Port empty: this bridge is the root. The MAC lookup then sends the frame out "+outText+"."):
           ck("show mac address-table address "+dstMac,"Vlan "+v+" · "+dstMac+" · DYNAMIC · "+outText+".");
-        add(sw,id,standbyHere?"HSRP standby":"MAC lookup",standbyHere?"Standby: bridge toward the active":"MAC "+dstMac+" → "+outText,detail,facts,check,
+        add(sw,id,standbyHere?T.fhrp+" "+T.sby:"MAC lookup",standbyHere?T.Sby+": bridge toward the "+T.act:"MAC "+M(dstMac)+" → "+outText,detail,facts,check,
           {x:{stack:out?withTag(cur,egressTag):cur,read:{eth:["dst"],dot1q:["VLAN"]}}});
       }
     }
 
     // ---- The walk ----
     const srcSw=src.switch, dstSw=dst.switch, srcVlan=VL(src.vlan), dstVlan=VL(dst.vlan);
-    const gw=routed?gatewayFor(cfg,I,src.vlan,fail):null, baseGw=routed?gatewayFor(cfg,I,src.vlan,{}):null;
+    const gw=routed?gwFor(src.vlan,fail):null, baseGw=routed?gwFor(src.vlan,{}):null;
     const t1=tree(src.vlan);
     const target=routed?gw?.active?.switch:dstSw;
     const reach=Boolean(target)&&t1.members.has(srcSw)&&t1.comp.get(srcSw)===t1.comp.get(target);
@@ -380,14 +405,15 @@ const CampusSwitching = (() => {
     };
 
     if (srcSw===fail.sw) {
-      stop(srcSw,N(srcSw)+" is down",N(srcSw)+" is down: "+src.name+"'s access port has no link.",[["Failure",failText]],ck("show interfaces status","On the host side: the port is notconnect."),N(srcSw)+" is down","switch down");
+      stop(srcSw,N(srcSw)+" is down",N(srcSw)+" is down: "+src.name+"'s access port has no link.",[["Failure",failText]],dx(ck("show interfaces status","On the host side: the port is notconnect."),ck("show interface brief","On the host side: the port is down.",true)),N(srcSw)+" is down","switch down");
     } else {
       add(srcSw,"ingress","Access port","Access port "+src.port+" · VLAN "+src.vlan,
-        src.name+" sends the frame untagged into "+src.port+", an access port in VLAN "+src.vlan+" ("+srcVlan.name+"). "+N(srcSw)+" learns "+src.mac+" on "+src.port+" in VLAN "+src.vlan+
+        src.name+" sends the frame untagged into "+src.port+", an access port in VLAN "+src.vlan+" ("+srcVlan.name+dx(")",", vlan access "+src.vlan+")")+". "+N(srcSw)+" learns "+M(src.mac)+" on "+src.port+" in VLAN "+src.vlan+
           "; from here on the frame belongs to VLAN "+src.vlan+" and may only leave on ports that carry it."+(arp?" "+src.name+" has no ARP entry for "+(routed?"its gateway "+(gw?.vip??""):dst.ip)+" yet, so the first frame is an ARP request, a broadcast.":
-          routed?" "+dst.ip+" is outside "+srcVlan.subnet+", so "+src.name+" sends it to its default gateway "+gw.vip+": the destination MAC is "+gw.vmac+(gw.plain?" (the SVI's MAC)":", HSRP group "+gw.g.group+"'s virtual MAC")+".":""),
-        [["Port",src.port+" (access)"],["VLAN",src.vlan+" · "+srcVlan.name],["Learned",src.mac+" → "+src.port]],
-        ck("show vlan brief","VLAN "+src.vlan+" "+srcVlan.name+" active, with "+src.port+" in its port list."),{x:{read:{eth:["src"]}}});
+          routed?" "+dst.ip+" is outside "+srcVlan.subnet+", so "+src.name+" sends it to its default gateway "+gw.vip+": the destination MAC is "+M(gw.vmac)+(gw.plain?dx(" (the SVI's MAC)"," (the "+T.vl(src.vlan)+" interface's MAC)"):", "+T.fhrp+" "+T.grp+" "+gw.g.group+"'s virtual MAC")+".":""),
+        [["Port",src.port+" (access)"],["VLAN",src.vlan+" · "+srcVlan.name],["Learned",M(src.mac)+" → "+src.port]],
+        dx(ck("show vlan brief","VLAN "+src.vlan+" "+srcVlan.name+" active, with "+src.port+" in its port list."),
+          ck("show vlan "+src.vlan,"VLAN "+src.vlan+" "+srcVlan.name+" up, with "+src.port+" among its interfaces (access).",true)),{x:{read:{eth:["src"]}}});
       const lone=srcSw===target&&!routed;
       if (!lone) {
         stpStep("stp",srcSw,src.vlan);
@@ -400,22 +426,26 @@ const CampusSwitching = (() => {
           "An ARP request is a broadcast: "+N(srcSw)+" floods it to every forwarding port in VLAN "+src.vlan+" except "+src.port+". "+(part.length>1?"It reaches "+part.map(N).join(", ")+", ":"No trunk of "+N(srcSw)+" forwards VLAN "+src.vlan+", ")+
             "and none of them leads to "+(routed?gw?.active?N(gw.active.switch)+", the gateway":"a gateway":dst.name)+".",
           [["Frame","ARP request (broadcast)"],["Flood to",part.length>1?part.filter((id)=>id!==srcSw).map(N).join(", "):"no trunk carries VLAN "+src.vlan]],
-          ck("show mac address-table vlan "+src.vlan,"Only local entries such as "+src.mac+" on "+src.port+": nothing in VLAN "+src.vlan+" was ever learned on an uplink."),{x:{read:{eth:["dst"]}}});
+          dx(ck("show mac address-table vlan "+src.vlan,"Only local entries such as "+src.mac+" on "+src.port+": nothing in VLAN "+src.vlan+" was ever learned on an uplink."),
+            ck("show mac-address-table vlan "+src.vlan,"Only local entries such as "+M(src.mac)+" on "+src.port+": nothing in VLAN "+src.vlan+" was ever learned on an uplink.",true)),{x:{read:{eth:["dst"]}}});
         const mine=cfg.trunks.filter((tr)=>tr.a===srcSw||tr.b===srcSw);
         const reason=(tr)=>{
           const other=tr.a===srcSw?tr.b:tr.a;
           if (trunkDown(tr)) return "down";
           if (!I.allowed.get(tr.id).has(src.vlan)) return "VLAN "+src.vlan+" not allowed (allowed "+vlanText(I.allowed.get(tr.id))+")";
           if (!I.vlanSets.get(other).has(src.vlan)) return "VLAN "+src.vlan+" not in "+N(other)+"'s VLAN database";
-          return roleOf(t1,tr.id,srcSw)==="Altn"?"alternate (BLK)":"forwarding";
+          return roleOf(t1,tr.id,srcSw)==="Altn"?dx("alternate (BLK)","alternate (blocking)"):"forwarding";
         };
         const facts=mine.map((tr)=>[(tr.a===srcSw?tr.aPort:tr.bPort)+" → "+N(tr.a===srcSw?tr.b:tr.a),reason(tr)]);
         const notAllowed=mine.filter((tr)=>!trunkDown(tr)&&!I.allowed.get(tr.id).has(src.vlan));
-        const missing=!target?"no switch answers for "+(routed?"the gateway "+(gw?.vip??"")+" (no active HSRP router or SVI)":dst.name):(routed?N(target)+", the gateway,":N(target))+" is not in "+src.name+"'s part of VLAN "+src.vlan;
+        const missing=!target?"no switch answers for "+(routed?"the gateway "+(gw?.vip??"")+dx(" (no active HSRP router or SVI)"," (no VRRP master or VLAN interface)"):dst.name):(routed?N(target)+", the gateway,":N(target))+" is not in "+src.name+"'s part of VLAN "+src.vlan;
         stop(srcSw,notAllowed.length?"VLAN "+src.vlan+" not allowed on the trunks":"No path in VLAN "+src.vlan,
-          "The broadcast goes nowhere useful: "+missing+". "+facts.map(([k,v])=>k+": "+v).join("; ")+"."+(notAllowed.length?" Add it on both ends: switchport trunk allowed vlan add "+src.vlan+" (never without add: that would replace the list).":"")+
+          "The broadcast goes nowhere useful: "+missing+". "+facts.map(([k,v])=>k+": "+v).join("; ")+"."+(notAllowed.length?dx(" Add it on both ends: switchport trunk allowed vlan add "+src.vlan+" (never without add: that would replace the list).",
+            " Add it on both ends: vlan trunk allowed "+src.vlan+" (on AOS-CX this adds the VLAN to the list; no vlan trunk allowed "+src.vlan+" removes it)."):"")+
             " "+src.name+" never learns the MAC it needs, so the packet is never sent.",
           [...facts,["Result","ARP unanswered → unreachable"]],
+          cx?(notAllowed.length?ck("show interface "+(notAllowed[0].a===srcSw?notAllowed[0].aPort:notAllowed[0].bPort),"Allowed VLAN List: "+vlanText(I.allowed.get(notAllowed[0].id))+", without "+src.vlan+(notAllowed.length>1?" (the same on "+notAllowed.slice(1).map((tr)=>(tr.a===srcSw?tr.aPort:tr.bPort)).join(", ")+")":"")+".",true):
+            ck("show spanning-tree vlan "+src.vlan,"No uplink toward "+(target?N(target):"the gateway")+" is Forwarding in VLAN "+src.vlan+".",true)):
           ck("show interfaces trunk",notAllowed.length?notAllowed.map((tr)=>(tr.a===srcSw?tr.aPort:tr.bPort)).join(", ")+": \"Vlans allowed on trunk\" "+vlanText(I.allowed.get(notAllowed[0].id))+", without "+src.vlan+".":"VLAN "+src.vlan+" is missing from \"Vlans in spanning tree forwarding state and not pruned\" on every uplink toward "+(target?N(target):"the gateway")+"."),
           notAllowed.length?"Dropped on "+N(srcSw)+": VLAN "+src.vlan+" is not allowed on its trunks":"Unreachable: no path in VLAN "+src.vlan,notAllowed.length?"VLAN "+src.vlan+" not allowed":"no path");
       } else {
@@ -425,7 +455,20 @@ const CampusSwitching = (() => {
           const R=gw.active.switch, hsrp=!gw.plain;
           const prioOf=(s)=>s.hsrpPriority??100;
           const failover=hsrp&&baseGw.active&&baseGw.active.switch!==R;
-          add(R,"gateway","HSRP active",(hsrp?"HSRP active for group "+gw.g.group:"Gateway SVI Vlan"+src.vlan)+": frame for the router",
+          const down=cx&&hsrp?downInterval(gw.hello,prioOf(gw.active)):0, downText=cx?"3 × "+gw.hello+" s + skew "+Math.round((down-3*gw.hello)*100)/100+" s":"";
+          if (cx) add(R,"gateway","VRRP master",(hsrp?"VRRP master for VRID "+gw.g.group:"Gateway interface vlan "+src.vlan)+": frame for the router",
+            (hsrp?"The destination MAC "+M(gw.vmac)+" is VRRP VRID "+gw.g.group+"'s virtual MAC, and "+N(R)+" is the master"+
+              (failover?": "+N(baseGw.active.switch)+" is down, so "+N(R)+", the backup, stopped receiving its advertisements and became master when the master down interval ran out ("+downText+" = "+down+" s; the skew time lets the highest-priority backup take over first). It now answers for "+gw.vip+" and "+M(gw.vmac)+", sends advertisements from the virtual MAC and a gratuitous ARP, so every switch relearns that MAC on the new path; hosts keep their ARP entry, because the virtual MAC did not change. When "+N(baseGw.active.switch)+" returns with priority "+prioOf(baseGw.active)+(baseGw.active.preempt?" and preempt (on by default), it takes the role back (preempt delay minimum <s> under vrrp "+gw.g.group+" address-family ipv4 lets STP and routing settle first)":" but with no preempt, "+N(R)+" stays master")+".":
+                " (priority "+prioOf(gw.active)+(gw.standby?" beats "+N(gw.standby.switch)+"'s "+prioOf(gw.standby):"")+(gw.active.preempt?"; preempt lets it take the role back after a reload":"")+"), so it owns that MAC and the virtual IP "+gw.vip+".")+
+              " The frame is addressed to the router: "+N(R)+" removes the Ethernet header and routes the IP packet.":
+              "The destination MAC is "+N(R)+"'s own interface vlan "+src.vlan+" MAC: the frame is for the router (no first-hop redundancy on VLAN "+src.vlan+")."),
+            hsrp?[["Virtual IP",gw.vip],["Virtual MAC",M(gw.vmac)+" (VRRP v3, VRID "+gw.g.group+")"],["Master",N(R)+" · priority "+prioOf(gw.active)+(gw.active.preempt?", preempt":"")],
+              ["Backup",gw.standby?N(gw.standby.switch)+" · priority "+prioOf(gw.standby):"none"],["Timers","advertisement interval "+gw.hello+" s"],
+              ...(failover?[["Failover","≈ "+down+" s (master down interval: "+downText+")"]]:[])]:[["Gateway",gw.vip+" on "+N(R)]],
+            hsrp?ck("show vrrp detail","vlan"+src.vlan+" · VRID "+gw.g.group+" · state Master · virtual IP "+gw.vip+" · virtual MAC "+M(gw.vmac)+" · priority "+prioOf(gw.active)+" · advertisement interval "+gw.hello+" s"+(gw.standby?"":" · no backup heard")+".",true):
+              ck("show interface vlan"+src.vlan,"interface vlan"+src.vlan+" up, IPv4 address "+gw.active.ip+", MAC "+M(S(R).mac)+".",true),
+            {badge:{text:(hsrp?"VRRP master · VRID "+gw.g.group:"gateway"),tone:"permit"},x:{read:{eth:["dst"]}}});
+          else add(R,"gateway","HSRP active",(hsrp?"HSRP active for group "+gw.g.group:"Gateway SVI Vlan"+src.vlan)+": frame for the router",
             (hsrp?"The destination MAC "+gw.vmac+" is HSRP group "+gw.g.group+"'s virtual MAC, and "+N(R)+" is the active router"+
               (failover?": "+N(baseGw.active.switch)+" is down, so "+N(R)+", the standby, stopped hearing its hellos and became active when the hold time ("+gw.hold+" s) ran out. It now answers for "+gw.vip+" and "+gw.vmac+" and sends hellos and a gratuitous ARP from the virtual MAC, so every switch relearns that MAC on the new path; hosts keep their ARP entry, because the virtual MAC did not change. When "+N(baseGw.active.switch)+" returns with priority "+prioOf(baseGw.active)+(baseGw.active.preempt?" and preempt, it takes the role back (add standby "+gw.g.group+" preempt delay minimum <s> so STP and routing settle first)":" but without preempt, "+N(R)+" stays active")+".":
                 " (priority "+prioOf(gw.active)+(gw.standby?" beats "+N(gw.standby.switch)+"'s "+prioOf(gw.standby):"")+(gw.active.preempt?"; preempt lets it take the role back after a reload":"")+"), so it owns that MAC and the virtual IP "+gw.vip+".")+
@@ -440,10 +483,14 @@ const CampusSwitching = (() => {
           leg=2;
           const outSvi=cfg.svis.find((s)=>s.switch===R&&s.vlan===dst.vlan);
           if (!outSvi) {
-            stop(R,"No route to "+dst.ip,N(R)+" has no SVI in VLAN "+dst.vlan+", so "+dstVlan.subnet+" is not a connected route here (routing protocols are the Routing flavor's walk).",
-              [["Route","none for "+dst.ip]],ck("show ip route connected","No C entry for "+dstVlan.subnet+"."),"Unreachable: "+N(R)+" has no route to "+dst.ip,"no route");
+            stop(R,"No route to "+dst.ip,N(R)+dx(" has no SVI in VLAN "," has no interface vlan ")+dst.vlan+", so "+dstVlan.subnet+" is not a connected route here (routing protocols are the Routing flavor's walk).",
+              [["Route","none for "+dst.ip]],dx(ck("show ip route connected","No C entry for "+dstVlan.subnet+"."),ck("show ip route "+dstVlan.subnet,"No connected route for "+dstVlan.subnet+".",true)),"Unreachable: "+N(R)+" has no route to "+dst.ip,"no route");
           } else {
-            add(R,"route","Route","Route "+dst.ip+": connected on Vlan"+dst.vlan,
+            if (cx) add(R,"route","Route","Route "+dst.ip+": connected on vlan"+dst.vlan,
+              N(R)+" looks up "+dst.ip+": "+dstVlan.subnet+" is directly connected on vlan"+dst.vlan+" (its address "+outSvi.ip+"). Every aggregation switch with an interface in the VLAN has this route; the VRRP role only decides who receives the hosts' frames.",
+              [["Destination",dst.ip],["Route","connected "+dstVlan.subnet+" · vlan"+dst.vlan],["Interface","vlan"+dst.vlan+" · "+outSvi.ip]],
+              ck("show ip route "+dstVlan.subnet,dstVlan.subnet+" via vlan"+dst.vlan+", connected, distance 0.",true),{x:{read:{ip:["dst"]}}});
+            else add(R,"route","Route","Route "+dst.ip+": connected on Vlan"+dst.vlan,
               N(R)+" looks up "+dst.ip+": "+dstVlan.subnet+" is directly connected on interface Vlan"+dst.vlan+" (its SVI "+outSvi.ip+"). Every distribution switch with an SVI in the VLAN has this route; the HSRP role only decides who receives the hosts' frames.",
               [["Destination",dst.ip],["Route","C "+dstVlan.subnet+" · Vlan"+dst.vlan],["SVI",outSvi.ip]],
               ck("show ip route connected","C "+dstVlan.subnet+" is directly connected, Vlan"+dst.vlan+"."),{x:{read:{ip:["dst"]}}});
@@ -451,16 +498,16 @@ const CampusSwitching = (() => {
             const reach2=t2.members.has(R)&&t2.members.has(dstSw)&&t2.comp.get(R)===t2.comp.get(dstSw);
             if (!reach2) {
               stop(R,"ARP for "+dst.ip+" unanswered",N(R)+" sends an ARP request for "+dst.ip+" in VLAN "+dst.vlan+", but no path in VLAN "+dst.vlan+"'s tree leads from "+N(R)+" to "+N(dstSw)+": the entry stays Incomplete and the packet is dropped.",
-                [["ARP",dst.ip+" · Incomplete"]],ck("show ip arp "+dst.ip,"Internet "+dst.ip+" … Incomplete ARPA."),"Unreachable: no path in VLAN "+dst.vlan,"ARP incomplete");
+                [["ARP",dst.ip+dx(" · Incomplete"," · unresolved")]],dx(ck("show ip arp "+dst.ip,"Internet "+dst.ip+" … Incomplete ARPA."),ck("show arp","No resolved entry for "+dst.ip+" on vlan"+dst.vlan+".",true)),"Unreachable: no path in VLAN "+dst.vlan,dx("ARP incomplete","ARP unresolved"));
             } else {
               const ttl=HOST_TTL-1;
               const out2=treePath(t2,R,dstSw)[1];
               const via=out2?(t2.rp.get(R)?.nb===out2?I.trunks.get(t2.rp.get(R).trunk):I.trunks.get(t2.rp.get(out2).trunk)):null;
               const tag2=via&&via.native!==dst.vlan?dst.vlan:null;
-              add(R,"rewrite","Rewrite","ARP "+dst.ip+" → "+dst.mac+"; new MACs, TTL "+ttl,
-                N(R)+"'s ARP cache has "+dst.ip+" at "+dst.mac+" (Vlan"+dst.vlan+"). It rewrites the Ethernet header: source = its own Vlan"+dst.vlan+" MAC "+S(R).mac+" (the SVI's real MAC: the virtual MAC only answers for the gateway), destination = "+dst.name+"'s MAC; and it decrements the IP TTL. The frame now belongs to VLAN "+dst.vlan+".",
-                [["ARP",dst.ip+" → "+dst.mac],["Source MAC",S(R).mac+" (Vlan"+dst.vlan+")"],["TTL",HOST_TTL+" → "+ttl+" (≈ host start value)"]],
-                ck("show ip arp "+dst.ip,"Internet "+dst.ip+" · "+dst.mac+" · ARPA · Vlan"+dst.vlan+"."),
+              add(R,"rewrite","Rewrite","ARP "+dst.ip+" → "+M(dst.mac)+"; new MACs, TTL "+ttl,
+                N(R)+"'s ARP cache has "+dst.ip+" at "+M(dst.mac)+" ("+T.vl(dst.vlan)+"). It rewrites the Ethernet header: source = its own "+T.vl(dst.vlan)+" MAC "+M(S(R).mac)+dx(" (the SVI's real MAC: the virtual MAC only answers for the gateway)"," (the interface's real MAC: the virtual MAC only answers for the gateway)")+", destination = "+dst.name+"'s MAC; and it decrements the IP TTL. The frame now belongs to VLAN "+dst.vlan+".",
+                [["ARP",dst.ip+" → "+M(dst.mac)],["Source MAC",M(S(R).mac)+" ("+T.vl(dst.vlan)+")"],["TTL",HOST_TTL+" → "+ttl+" (≈ host start value)"]],
+                dx(ck("show ip arp "+dst.ip,"Internet "+dst.ip+" · "+dst.mac+" · ARPA · Vlan"+dst.vlan+"."),ck("show arp",dst.ip+" · "+M(dst.mac)+" · vlan"+dst.vlan+" · reachable.",true)),
                 {badge:{text:"TTL "+ttl+" · VLAN "+dst.vlan,tone:"rewrite"},x:{stack:withTag(swapL(swapL(cur,eth(S(R).mac,dst.mac)),ipL(src.ip,dst.ip,ttl)),cur.some((l)=>l.id==="dot1q")||tag2?dst.vlan:null)}});
               stpStep("stp-2",R,dst.vlan);
               forward(dst.vlan,treePath(t2,R,dstSw),dst.mac,false,dst.port,null);
@@ -470,8 +517,9 @@ const CampusSwitching = (() => {
         if (outcome==="deliver") {
           add(dstSw,"deliver","Deliver","Out "+dst.port+" to "+dst.name,
             N(dstSw)+(cur.some((l)=>l.id==="dot1q")?" removes the 802.1Q tag and":"")+" sends the frame out "+dst.port+", the access port in VLAN "+dst.vlan+", to "+dst.name+" ("+dst.ip+").",
-            [["Port",dst.port+" (access, VLAN "+dst.vlan+")"],["Host",dst.name+" · "+dst.mac]],
-            ck("show interfaces "+dst.port+" switchport","Administrative Mode: static access; Access Mode VLAN: "+dst.vlan+" ("+dstVlan.name+")."),{x:{stack:withTag(cur,null)}});
+            [["Port",dst.port+" (access, VLAN "+dst.vlan+")"],["Host",dst.name+" · "+M(dst.mac)]],
+            dx(ck("show interfaces "+dst.port+" switchport","Administrative Mode: static access; Access Mode VLAN: "+dst.vlan+" ("+dstVlan.name+")."),
+              ck("show vlan port "+dst.port,"VLAN "+dst.vlan+" "+dstVlan.name+", mode access (vlan access "+dst.vlan+").",true)),{x:{stack:withTag(cur,null)}});
         }
       }
     }
@@ -484,8 +532,8 @@ const CampusSwitching = (() => {
     const walked=[...new Set([src.vlan,...(routed?[dst.vlan]:[])])];
     const tagOf=(id)=>{
       const parts=walked.filter((v)=>tree(v).comp.get(id)===id&&tree(v).edges.some((tr)=>tr.a===id||tr.b===id)).map((v)=>"root V"+v);
-      const g=routed?gatewayFor(cfg,I,src.vlan,fail):null;
-      if (g&&!g.plain&&g.active?.switch===id) parts.push("active V"+src.vlan);
+      const g=routed?gwFor(src.vlan,fail):null;
+      if (g&&!g.plain&&g.active?.switch===id) parts.push(T.act+" V"+src.vlan);
       return parts.join(" · ");
     };
     const nodes={};
@@ -493,7 +541,7 @@ const CampusSwitching = (() => {
       const down=s.id===fail.sw, compact=plan.compact.has(s.id)&&!used.includes(s.id);
       const tag=down?"":tagOf(s.id);
       nodes[s.id]={type:"Switch",label:s.name,xyz:plan.xyz[s.id],...(tag?{tag}:{}),
-        ...(down?{}:compact?{compact:true}:{pipeline:true,standby:s.role==="access"?standbyAcc:standbyDist})};
+        ...(down?{}:compact?{compact:true}:{pipeline:true,standby:s.role==="access"?standbyAcc:cx?standbyAgg:standbyDist})};
     }
     const same=srcSw===dstSw, hostX=(sw,side)=>plan.xyz[sw][0]+(same?side*1.5:0);
     nodes.web={type:"Endpoint",label:src.name,port:src.port+" · VLAN "+src.vlan,xyz:[hostX(srcSw,-1),0,3.5]};
@@ -505,11 +553,11 @@ const CampusSwitching = (() => {
       const alt=walked.filter((v)=>Object.values(tree(v).roles.get(tr.id)??{}).includes("Altn"));
       links.push(alt.length?[tr.a,tr.b,{kind:"blocked",label:"VLAN "+alt.join(" · ")+" alternate"}]:[tr.a,tr.b]);
     }
-    const hsrpConv=routed&&gw&&!gw.plain&&baseGw.active&&gw.active&&baseGw.active.switch!==gw.active.switch?gw.hold:0;
+    const hsrpConv=routed&&gw&&!gw.plain&&baseGw.active&&gw.active&&baseGw.active.switch!==gw.active.switch?(cx?downInterval(gw.hello,gw.active.hsrpPriority??100):gw.hold):0;
     const context=[["VLAN",routed?src.vlan+" ("+srcVlan.name+") → "+dst.vlan+" ("+dstVlan.name+")":src.vlan+" ("+srcVlan.name+")"],
       ["STP root",walked.map((v)=>"V"+v+" "+(tree(v).members.has(srcSw)||tree(v).members.has(dstSw)?N(tree(v).comp.get(tree(v).members.has(srcSw)?srcSw:dstSw)):"—")).join(" · ")],
-      ...(routed?[["Gateway",gw?(gw.vip+(gw.active?" · "+(gw.plain?"SVI on ":"HSRP active ")+N(gw.active.switch):" · no active router")):"none"]]:[]),
-      ["Failure",failText],...(convFact?[["STP convergence",convFact.text]]:[]),...(hsrpConv?[["HSRP failover","≈ "+hsrpConv+" s (hold time)"]]:[])];
+      ...(routed?[["Gateway",gw?(gw.vip+(gw.active?" · "+(gw.plain?dx("SVI on ","VLAN interface on "):T.fhrp+" "+T.act+" ")+N(gw.active.switch):dx(" · no active router"," · no master"))):"none"]]:[]),
+      ["Failure",failText],...(convFact?[["STP convergence",convFact.text]]:[]),...(hsrpConv?[[T.fhrp+" failover","≈ "+hsrpConv+dx(" s (hold time)"," s (master down interval)")]]:[])];
     return {nodes,links,steps,packet:arrival,outcome,source:src.name,destination:dst.name,protocol,dstPort,srcPort,host:dst.name,
       ...(fail.sw?{unavailableSpine:fail.sw}:{}),...(stopText?{stopText}:{}),...(legs?{legs}:{}),context};
   }
@@ -631,15 +679,72 @@ const CampusSwitching = (() => {
     stp:[{key:"priority",label:"Bridge priority",type:"int"}]};
   const typeLabels={hosts:"Host",switches:"Switch",trunks:"Trunk",vlans:"VLAN",svis:"SVI",hsrp:"HSRP group",stp:"STP priority"};
 
-  const summary=(cfg,index)=>{
+  const summaryIn=(cx)=>(cfg,index)=>{
     const I=index.switching, name=(id)=>I.switches.get(id)?.name??id;
     return {title:cfg.switches.length+" switches · "+cfg.vlans.length+" VLANs",
       cards:cfg.vlans.map((v)=>{
-        const t=stp(cfg,I,v.vlan,{}), roots=[...new Set(t.comp.values())].filter((r)=>t.edges.some((e)=>e.a===r||e.b===r)), g=gatewayFor(cfg,I,v.vlan,{});
-        return {title:"VLAN "+v.vlan+" · "+v.name,info:v.subnet+" · STP root "+(roots.map(name).join(", ")||"none")+" · "+(g?(g.plain?"SVI ":"HSRP active ")+(g.active?name(g.active.switch):"none")+" ("+g.vip+")":"no gateway")};
+        const t=stp(cfg,I,v.vlan,{}), roots=[...new Set(t.comp.values())].filter((r)=>t.edges.some((e)=>e.a===r||e.b===r)), g=gatewayFor(cfg,I,v.vlan,{},cx);
+        return {title:"VLAN "+v.vlan+" · "+v.name,info:v.subnet+" · STP root "+(roots.map(name).join(", ")||"none")+" · "+(g?(g.plain?(cx?"VLAN interface ":"SVI "):(cx?"VRRP master ":"HSRP active "))+(g.active?name(g.active.switch):"none")+" ("+g.vip+")":"no gateway")};
       })};
   };
+  const summary=summaryIn(false);
 
+  // ---- HPE Aruba AOS-CX: the same block on CX 6300 access and CX 8360 aggregation switches ----
+  const aoscx={label:"Switching (VLAN · STP · VRRP)",title:"Campus switching: VLANs, spanning tree, VRRP",
+    tagline:"Follow a frame through an access/aggregation block of AOS-CX switches: access port and VLAN, 802.1Q trunks, the per-VLAN spanning tree (RPVST+) that blocks one uplink, and the VRRP master that routes between VLANs.",
+    summary:summaryIn(true),options:[],
+    unavailable:{legacy:"AOS-CX runs MSTP (the default) or RPVST+, not 802.1D: a port falls back to 802.1D only toward a legacy neighbour, so the legacy-timer comparison is not walked on AOS-CX."},
+    typeLabels:{svis:"VLAN interface",hsrp:"VRRP group",stp:"STP priority"},
+    schemaLabels:{svis:{ip:"Interface address/len",hsrpPriority:"VRRP priority"},hsrp:{group:"VRID",vip:"Virtual IP"},stp:{priority:"Bridge priority (4096 × 0–15)"}},
+    packs:{
+      "vlan-l2":{summary:"PC-1 (Acc-1) and PC-2 (Acc-2) share VLAN 10. The frame enters untagged on an access port (vlan access 10), crosses the 802.1Q trunks tagged VLAN 10, and follows VLAN 10's spanning tree up to the root, Dist-1, and down to Acc-2: no router involved, only MAC address tables.",
+        verify:["show vlan {vlans.v10.vlan}  ({switches.acc1.name}: VLAN {vlans.v10.vlan} {vlans.v10.name} up, {hosts.pc1.port} access)",
+          "show interface {trunks.acc1-dist1.aPort}  ({switches.acc1.name}: VLAN Mode native-untagged, Native VLAN {trunks.acc1-dist1.native}, Allowed VLAN List {trunks.acc1-dist1.allowed})",
+          "show mac-address-table address {hosts.pc2.mac}  (on every switch on the path: the port toward {hosts.pc2.name})"]},
+      "vlan-allowed":{summary:"VLAN 30 exists on Acc-2 (PC-3's port is up) but Acc-2's uplinks allow only 10 and 20. PC-3's ARP request for its gateway is flooded in VLAN 30 and has nowhere to go: Acc-2 even believes it is VLAN 30's root bridge, because no BPDU for VLAN 30 ever reaches it.",
+        verify:["show vlan port {trunks.acc2-dist1.aPort}  ({switches.acc2.name}: VLANs {trunks.acc2-dist1.allowed}, no {vlans.v30.vlan})",
+          "show spanning-tree vlan {vlans.v30.vlan}  ({switches.acc2.name}: this switch is the root, only {hosts.pc3.port} listed)",
+          "arp -a on {hosts.pc3.name}  (no entry for {hsrp.g30.vip})",
+          "show arp  ({switches.dist1.name}: nothing learned from {switches.acc2.name} in VLAN {vlans.v30.vlan})"]},
+      "stp-roles":{summary:"With spanning-tree mode rpvst, AOS-CX elects a root per VLAN from priority + VLAN ID, then MAC: Dist-1 (spanning-tree vlan 10 priority 6, 24576 + 10) for VLAN 10, Dist-2 for VLAN 20. Each access switch keeps the uplink toward the root and discards on the other one (alternate), so every VLAN has a loop-free tree and both uplinks are used across VLANs. (The AOS-CX default is MSTP, where every VLAN shares one tree.)",
+        verify:["show spanning-tree summary root  (any switch: the root of VLAN {vlans.v10.vlan} is {switches.dist1.mac}, of VLAN {vlans.v20.vlan} {switches.dist2.mac})",
+          "show spanning-tree vlan {vlans.v10.vlan}  ({switches.acc2.name}: {trunks.acc2-dist1.aPort} Root Forwarding, {trunks.acc2-dist2.aPort} Alternate Blocking)",
+          "show spanning-tree vlan {vlans.v20.vlan}  ({switches.acc2.name}: the opposite: the uplink to {switches.dist2.name} is the root port)"]},
+      "stp-uplink":{title:"Uplink failure: RPVST+ convergence",
+        summary:"Acc-1's root-port uplink to Dist-1 fails. With RPVST+ the alternate port becomes the root port and forwards at once (well under a second). AOS-CX does not run 802.1D, so the legacy-timer comparison is a Cisco-only preset.",
+        verify:["show spanning-tree vlan {vlans.v10.vlan}  ({switches.acc1.name}: {trunks.acc1-dist2.aPort} is now the Root port, Forwarding)",
+          "show spanning-tree summary root  ({switches.acc1.name}: the root of VLAN {vlans.v10.vlan} is unchanged)",
+          "show events -r  (the link-down event for {trunks.acc1-dist1.aPort} and the topology change)"]},
+      "stp-root-down":{summary:"Dist-1, root for VLAN 10, goes down. The next lowest bridge ID, Dist-2 (spanning-tree vlan 10 priority 7, 28672 + 10), becomes root; each access switch's alternate uplink becomes its root port. Same-VLAN traffic now turns at Dist-2.",
+        verify:["show spanning-tree vlan {vlans.v10.vlan}  ({switches.dist2.name}: this switch is the root)",
+          "show spanning-tree detail  (the topology change count and where it came from)"]},
+      "fhrp-active":{title:"Inter-VLAN routing via the VRRP master",
+        summary:"PC-1 (VLAN 10) sends to Printer-1 (VLAN 20) through its gateway 10.1.10.1. Dist-1 is VRRP master (priority 110) and owns the virtual MAC 00:00:5e:00:01:0a, so it routes: new MACs, TTL − 1. In VLAN 20 Dist-1 is not the root (Dist-2 is), so the frame goes Dist-1 → Dist-2 → Acc-2: the extra interlink hop.",
+        verify:["show vrrp brief  ({switches.dist1.name}: vlan{vlans.v10.vlan} VRID {hsrp.g10.group} Master, priority {svis.dist1-v10.hsrpPriority}, virtual IP {hsrp.g10.vip})",
+          "show vrrp detail  (virtual MAC 00:00:5e:00:01:0a, advertisement interval)",
+          "show arp  ({switches.dist1.name}: {hosts.prn1.ip} at {hosts.prn1.mac} on vlan{vlans.v20.vlan})",
+          "show ip route {vlans.v20.subnet}  (connected, via vlan{vlans.v20.vlan})"]},
+      "fhrp-misaligned":{title:"STP root ≠ VRRP master: the interlink detour",
+        summary:"VLAN 20's root is Dist-2, but Dist-1 is its VRRP master. Printer-1's frames to the gateway climb Acc-2's root port to Dist-2, which is only backup and bridges them across the interlink to Dist-1. Align them: make the VLAN's root bridge its VRRP master (or the reverse).",
+        verify:["show vrrp brief  ({switches.dist2.name}: vlan{vlans.v20.vlan} Backup, master {switches.dist1.name})",
+          "show spanning-tree vlan {vlans.v20.vlan}  ({switches.dist2.name}: this switch is the root)",
+          "show mac-address-table address 00:00:5e:00:01:14  ({switches.dist2.name}: the interlink {trunks.dist1-dist2.bPort})"]},
+      "fhrp-failover":{title:"VRRP failover when Dist-1 fails",
+        summary:"Dist-1 is down. Dist-2 stops receiving its advertisements and becomes master when the master down interval runs out: 3 × the advertisement interval + a skew time ((256 − 100) / 256 × the interval), ≈ 3.6 s with the 1 s default (both groups here). Hosts keep the same gateway MAC; the switches relearn it toward Dist-2. VLAN 10's root moves to Dist-2 too.",
+        verify:["show vrrp brief  ({switches.dist2.name}: Master for every VRID)",
+          "show vrrp detail  ({switches.dist2.name}: master down interval, advertisement interval)",
+          "show events -r  (the VRRP state change of VRID {hsrp.g10.group} on vlan{vlans.v10.vlan} to master)"]}},
+    notes:["In HPE Aruba AOS-CX mode the same block is shown with AOS-CX words and commands, as on CX 6300 access and CX 8360 aggregation switches: the access switches are L2, the aggregation switches hold the VLAN interfaces (interface vlan 10). "+
+      "An access port (vlan access 10) puts the host's untagged frame in its VLAN; an 802.1Q trunk (vlan trunk native 999, vlan trunk allowed 10,20,30) carries a VLAN when it is allowed and in the VLAN table of both ends, tagged unless it is the native VLAN. On AOS-CX vlan trunk allowed adds to the list. MAC address tables and ARP entries are assumed learned (steady state); MACs are shown as xx:xx:xx:xx:xx:xx (the packet x-ray keeps the lab's values).",
+      "Spanning tree: AOS-CX runs MSTP by default, where every VLAN shares one tree (the CIST) unless MST instances are configured. This lab needs a root per VLAN, so the twin walks spanning-tree mode rpvst (RPVST+): one tree per VLAN, root = lowest bridge ID (priority + VLAN ID, then the switch MAC). The priority is configured as a multiplier of 4096 from 0 to 15: spanning-tree vlan 10 priority 6 is 24576 (the default is 8, 32768). With one MST instance the root-versus-gateway mismatch of the misaligned use case cannot exist (one root for every VLAN). "+
+      "Port costs are the lab's values (short method); AOS-CX uses the 802.1t long method by default (10G = 2000). After a failure an alternate port that becomes the root port forwards at once; a port that must become designated syncs with proposal/agreement. AOS-CX falls back to 802.1D only per port toward a legacy neighbour, so the legacy-timer preset is not walked. admin-edge-port and bpdu-guard on host ports are assumed.",
+      "First-hop redundancy is VRRP (AOS-CX does not run Cisco's first-hop protocol); the lab's first-hop groups are read as VRRP groups (router vrrp enable, then under interface vlan 10: vrrp 10 address-family ipv4, address 10.1.10.1 primary, priority 110, no shutdown), modelled as version 3 (configure version 3 if the release defaults to version 2): VRID = the group number (1–255), virtual MAC 00:00:5e:00:01:XX (the VRID in hex), master = highest priority, then highest primary address; preempt is on by default. The master routes between its VLAN interfaces, rewriting the source MAC to its own and decrementing the TTL; a backup bridges frames for the virtual MAC on toward the master. "+
+      "A failed master is replaced when the backup's master down interval runs out: 3 × the advertisement interval + skew time ((256 − priority) / 256 × the interval). The lab's hello is used as the advertisement interval (default 1 s); its hold time has no VRRP equivalent and is ignored. The VLAN interface MAC is shown as the switch MAC (simplified). "+
+      "The usual Aruba design for this block is different: the two aggregation switches form a VSX pair, each access switch has one multi-chassis LAG to both, and active-gateway (the same virtual IP and MAC on both members) routes on both at once, with no blocked uplink and no VRRP. The twin walks VRRP and spanning tree here so the same lab compares with the Cisco walk; VSX in the campus is not modelled yet.",
+      "Not modelled: VSX and active-gateway, MSTP instances, LACP/LAG, loop-protect, root-guard, UDLD, storm control, private VLANs, native VLAN mismatch, unknown-unicast flooding after MAC aging, routing protocols (see the Routing flavor), QoS and multicast. Commands follow AOS-CX 10.x; output differs between releases, and commands marked ≈ quote their output from memory."],
+    links:[["RFC 5798: Virtual Router Redundancy Protocol (VRRP) Version 3","https://www.rfc-editor.org/rfc/rfc5798"],["HPE Aruba Networking AOS-CX documentation","https://arubanetworking.hpe.com/techdocs/AOS-CX/help_portal/Content/home.htm"]],
+    editorIntro:"Switching keys: switches (role access or distribution, the latter shown as aggregation; MAC; VLAN table), vlans (ID, name, subnet), trunks (two switches and ports, allowed VLANs, native VLAN, STP cost), hosts (access switch, port, VLAN, IP, MAC), svis (aggregation switch, VLAN, interface address, VRRP priority in hsrpPriority, preempt), hsrp (one VRRP group per VLAN: VRID in group, virtual IP, optional hello as the advertisement interval) and stp (bridge priority per switch and VLAN, as a number: 24576 for priority 6). Interface names are AOS-CX (1/1/5); a lab written with another vendor's names is shown with AOS-CX names.",
+    mapperIntro:"Map the sample to your block: host ports and addresses, trunk ports and allowed lists, bridge priorities and VRRP. IDs stay; the walks follow your values."};
   const flavor={id:"switching",label:"Switching (VLAN · STP · HSRP)",title:"Campus switching: VLANs, spanning tree, HSRP",
     tagline:"Follow a frame through an access/distribution block: access port and VLAN, 802.1Q trunks, the per-VLAN spanning tree that blocks one uplink, and the HSRP active that routes between VLANs.",
     sample,validate,trace,packs,schema,typeLabels,available,resolveFlow,entitiesFor,
@@ -660,9 +765,10 @@ const CampusSwitching = (() => {
     links:[["RFC 2281: Cisco Hot Standby Router Protocol (HSRP)","https://www.rfc-editor.org/rfc/rfc2281"]],
     editorIntro:"Switching keys: switches (role access or distribution, MAC, VLAN database), vlans (ID, name, subnet), trunks (two switches and ports, allowed VLANs, native VLAN, STP cost), hosts (access switch, port, VLAN, IP, MAC), svis (distribution switch, VLAN, address, HSRP priority, preempt), hsrp (one group per VLAN, virtual IP, optional hello/hold) and stp (bridge priority per switch and VLAN).",
     mapperIntro:"Map the sample to your block: host ports and addresses, trunk ports and allowed lists, bridge priorities and HSRP. IDs stay; the walks follow your values.",
+    aoscx,
   };
   Flavors.add(flavor);
-  return {...flavor,lib:{stp,vlanSet,vlanText,gatewayFor,vmacOf}};
+  return {...flavor,lib:{stp,vlanSet,vlanText,gatewayFor,vmacOf,vrrpMacOf,downInterval}};
 })();
 
 if (typeof module!=="undefined") module.exports=CampusSwitching;
