@@ -45,7 +45,7 @@ const sameAsBaseline = (dialect, env) => {
 test("IOS XR output (every preset of every flavor, and the use-case texts) is unchanged by the dialect work", () => sameAsBaseline("iosxr", "MPLS_BASELINE"));
 test("EOS output (every preset of every flavor, and the use-case texts) is unchanged by the Junos work", () => sameAsBaseline("eos", "EOS_BASELINE"));
 test("Junos output (every preset of every flavor, and the use-case texts) is pinned after the JNCIE-SP review", () => sameAsBaseline("junos", "JUNOS_BASELINE"));
-test.skip("SR OS output (every preset of every flavor, and the use-case texts) is pinned after the SR OS review", () => sameAsBaseline("sros", "SROS_BASELINE"));
+test("SR OS output (every preset of every flavor, and the use-case texts) is pinned after the SR OS review", () => sameAsBaseline("sros", "SROS_BASELINE"));
 
 test("the MPLS pack offers Cisco IOS XR, Arista EOS, Juniper Junos and Nokia SR OS, IOS XR first, and every flavor in each", () => {
   assert.deepEqual(PacketWalk.dialects("mpls").map(([d]) => d), ["iosxr", "eos", "junos", "sros"]);
