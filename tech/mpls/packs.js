@@ -202,14 +202,21 @@ const MplsPacks = (() => {
   for (const p of packs) p.flavor="l3vpn";
   const base=Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,entitiesFor});
   const kits=new Map([["l3vpn",base]]);
+  // Mapper labels a dialect words its own way: typeLabels {type: label}, schemaLabels {type: {key: label}}.
+  const relabel=(kit,texts)=>({typeLabels:{...kit.typeLabels,...(texts.typeLabels??{})},
+    schema:Object.fromEntries(Object.entries(kit.schema).map(([type,fields])=>[type,fields.map((x)=>({...x,label:texts.schemaLabels?.[type]?.[x.key]??x.label}))]))});
+  // SR OS names for the shared mapper labels (every flavor): Epipe and VPLS services, the system address, SAPs, vc-ids, colon MACs.
+  const srosLabels={typeLabels:{xconnects:"Epipe",bridgeDomains:"VPLS service"},
+    schemaLabels:{routers:{loopback:"System address (/32)",sidIndex:"Node-SID index"},sites:{interface:"PE port or SAP"},
+      xconnects:{pwId:"vc-id"},bridgeDomains:{pwId:"vc-id"},l2hosts:{mac:"MAC (00:50:56:00:01:01)"}}};
   function dialectKit(id,kit,texts,mapCfg,macs=(t)=>t) {
-    const why=texts.unavailable??(()=>undefined);
+    const why=texts.unavailable??(()=>undefined), {typeLabels,schema}=relabel(kit,texts);
     const dPacks=kit.packs.map((u)=>{
       const o=texts.packs?.[u.id]??{};
       return {...u,title:o.title??u.title,summary:o.summary??u.summary,verify:o.verify??u.verify,presets:u.presets.map((p)=>({...p,label:o.labels?.[p.id]??p.label}))};
     });
     const available=(preset,cfg)=>!why(preset,cfg)&&kit.available(preset,cfg);
-    const dKit=Core.useCaseKit({schema:kit.schema,typeLabels:kit.typeLabels,packs:dPacks,available,resolveFlow:kit.resolveFlow,
+    const dKit=Core.useCaseKit({schema,typeLabels,packs:dPacks,available,resolveFlow:kit.resolveFlow,
       entitiesFor:kit.entitiesFor,unavailableReason:(preset,cfg)=>why(preset,cfg)});
     // Verify lines name interfaces and tunnels the dialect's way (Gi0/0/0/1 → Ethernet1 or ge-0/0/1.0), like the walk itself,
     // and MACs the Junos way (colon form; EOS keeps the dotted form).
@@ -223,7 +230,10 @@ const MplsPacks = (() => {
     let kit;
     if (dialect==="eos") kit=dialectKit(id,forFlavor(id),f?f.eos??{}:{packs:eos},Dialects.eosConfig);
     else if (dialect==="junos") kit=dialectKit(id,forFlavor(id),f?f.junos??{}:{packs:junos},Dialects.junosConfig,Core.net.colonMacs);
-    else if (dialect==="sros") kit=dialectKit(id,forFlavor(id),f?f.sros??{}:{packs:sros},Dialects.srosConfig,Core.net.colonMacs);
+    else if (dialect==="sros") {
+      const t=f?f.sros??{}:{packs:sros};
+      kit=dialectKit(id,forFlavor(id),{...t,typeLabels:{...srosLabels.typeLabels,...(t.typeLabels??{})},schemaLabels:{...srosLabels.schemaLabels,...(t.schemaLabels??{})}},Dialects.srosConfig,Core.net.colonMacs);
+    }
     else if (!f) return base;
     else kit=Core.useCaseKit({schema:{...schema,...(f.schema??{})},typeLabels:{...typeLabels,...(f.typeLabels??{})},
       packs:(f.packs??[]).map((p)=>({...p,flavor:id})),available:f.available??available,resolveFlow:f.resolveFlow??resolveFlow,entitiesFor:f.entitiesFor??entitiesFor});
