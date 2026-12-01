@@ -38,11 +38,13 @@ const MplsConfig = (() => {
     sites:[
       {id:"a1",name:"CUST-A site 1",vrf:"a-pe1",interface:"Gi0/0/0/1",prefix:"172.16.1.0/24"},
       {id:"a2",name:"CUST-A site 2",vrf:"a-pe2",interface:"Gi0/0/0/1",prefix:"172.16.2.0/24"},
-      {id:"a3",name:"CUST-A site 3",vrf:"a-pe3",interface:"Gi0/0/0/1",prefix:"172.16.3.0/24"},
+      {id:"a3",name:"CUST-A site 3",vrf:"a-pe3",interface:"Gi0/0/0/1",prefix:"172.16.3.0/24",color:200},
       {id:"b1",name:"CUST-B site 1",vrf:"b-pe1",interface:"Gi0/0/0/2",prefix:"172.16.1.0/24"},
       {id:"b2",name:"CUST-B site 2",vrf:"b-pe2",interface:"Gi0/0/0/2",prefix:"172.16.2.0/24"},
       {id:"c1",name:"CUST-C site 1",vrf:"c-pe1",interface:"Gi0/0/0/3",prefix:"10.30.1.0/24"},
-      {id:"c2",name:"CUST-C site 2",vrf:"c-pe2",interface:"Gi0/0/0/3",prefix:"10.30.2.0/24"}],
+      {id:"c2",name:"CUST-C site 2",vrf:"c-pe2",interface:"Gi0/0/0/3",prefix:"10.30.2.0/24"},
+      // SR-TE: a site's optional color is the BGP color extended community its PE attaches to the VPNv4 route.
+      {id:"b2v",name:"CUST-B site 2 voice",vrf:"b-pe2",interface:"Gi0/0/0/4",prefix:"172.16.20.0/24",color:100}],
     hosts:[
       {id:"ha1",name:"A1",site:"a1",ip:"172.16.1.10"},
       {id:"ha2",name:"A2",site:"a2",ip:"172.16.2.10"},
@@ -50,7 +52,13 @@ const MplsConfig = (() => {
       {id:"hb1",name:"B1",site:"b1",ip:"172.16.1.10"},
       {id:"hb2",name:"B2",site:"b2",ip:"172.16.2.10"},
       {id:"hc1",name:"C1",site:"c1",ip:"10.30.1.10"},
-      {id:"hc2",name:"C2",site:"c2",ip:"10.30.2.10"}]
+      {id:"hc2",name:"C2",site:"c2",ip:"10.30.2.10"},
+      {id:"hb2v",name:"B2-voice",site:"b2v",ip:"172.16.20.10"}],
+    // SR-TE policies (optional): a VPN route whose site color matches a policy from its ingress PE (headend) to its
+    // egress PE (endpoint) is steered into it. Segments: a router (its prefix-SID) or {adj:[a,b]} (a's adjacency SID to b).
+    policies:[
+      {id:"avoid-p1",name:"AVOID-P1",headend:"pe1",endpoint:"pe2",color:100,segments:[{adj:["pe1","p2"]},"pe2"]},
+      {id:"pe3-adj",name:"TO-PE3",headend:"pe1",endpoint:"pe3",color:200,segments:["p3",{adj:["p3","pe3"]}]}]
   };
 
   // A route distinguisher or route target: ASN:nn (2-byte ASN with a 32-bit number, or 4-byte ASN with a 16-bit one)
