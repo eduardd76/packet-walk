@@ -194,6 +194,8 @@ const MplsLab = (() => {
         if (!r) return ck("show route table "+table+" "+c.dstIp,"Nothing is listed: no route in "+table+" covers "+c.dstIp+".");
         if (c.local) return ck("show route table "+table+" "+c.dstIp,"The route to "+r.prefix+" is the CE's, out of "+r.site.interface+": the packet never enters the core.");
         if (c.nhDown) return ck(hidden(r),"The path from "+r.nh+" is hidden: Next hop type: Unusable, because its protocol next hop "+r.nh+" no longer resolves in inet.3 (its lo0.0 left the IGP, so the LSP is gone); once the BGP session to "+r.nh+" drops the route is withdrawn altogether. Nothing for "+r.prefix+" is active in "+table+".");
+        if (c.noLabel) return ck("show route table "+table+" "+c.dstIp+" hidden detail",r.prefix+" from "+r.nh+" is listed only with hidden: Route Distinguisher: "+r.rd+", Protocol next hop "+r.nh+", Next hop type: Unusable, VPN Label: "+r.label+", Communities: "+jnRt(r.export)+
+          ". BGP resolves the protocol next hop in inet.3 only, and there is no LSP to "+r.nh+" (next step), so show route table "+table+" "+c.dstIp+" lists nothing.");
         return ck("show route table "+table+" "+c.dstIp+" detail",r.prefix+" *[BGP/170] from "+r.nh+": Route Distinguisher: "+r.rd+", Protocol next hop "+r.nh+", VPN Label: "+r.label+", Communities: "+jnRt(r.export)+", Primary Routing Table bgp.l3vpn.0 (show route table bgp.l3vpn.0 lists it as "+r.rd+":"+r.prefix+"). "+
           "BGP resolves the protocol next hop in inet.3 only (next step): without an LSP to "+r.nh+" the route would stay hidden.");
       case "resolve":
@@ -262,9 +264,11 @@ const MplsLab = (() => {
     if (flow.flavor&&flow.flavor!=="l3vpn") {
       const Flavors=typeof MplsFlavors!=="undefined"?MplsFlavors:require("./flavors.js"), f=Flavors.get(flow.flavor);
       if (!f) throw new Error("Unknown MPLS flavor "+flow.flavor+".");
-      return f.trace(cfg,index,flow);
+      const run=f.trace(cfg,index,flow);
+      return flow.dialect==="junos"?Dialects.junosRun(run):run;
     }
-    return traceL3vpn(cfg,index,flow);
+    const run=traceL3vpn(cfg,index,flow);
+    return flow.dialect==="junos"?Dialects.junosRun(run):run;
   }
   function traceL3vpn(cfg,index,flow) {
     const {protocol="TCP",dstPort=443,unavailableSpine}=flow;
@@ -384,15 +388,18 @@ const MplsLab = (() => {
       const rtWhy=route.export.filter((rt)=>vrf.import.includes(rt));
       inStep("lookup","VRF lookup",nhDown?lookupTitle:"VPNv4 route "+route.prefix,
         dstIp+" matches "+route.prefix+" in VRF "+vrf.name+". "+route.pe.name+" advertised it in MP-BGP as VPNv4 route "+route.rd+":"+route.prefix+" with RT "+route.export.join(", ")+", next hop its loopback "+route.nh+", and VPN label "+route.label+". "+
-        "It is in this VRF because RT "+rtWhy.join(", ")+" is in the import list; the RD only keeps "+route.prefix+" apart from other customers' copies of the same prefix. "+
+        (junos?"vrf-import accepts it (target:"+rtWhy.join(", target:")+"); the route distinguisher only keeps "+route.prefix+" apart from other customers' copies of the same prefix. ":
+          "It is in this VRF because RT "+rtWhy.join(", ")+" is in the import list; the RD only keeps "+route.prefix+" apart from other customers' copies of the same prefix. ")+
         (nhDown?"But the next hop "+route.nh+" is unreachable: "+(route.pe.id===down?route.pe.name+" is down":"no IGP path leads to it")+dx(", so BGP marks the path inaccessible and the route is not used.",", so BGP marks the path inaccessible and the route is not used.",
             ", so its protocol next hop no longer resolves in inet.3: the route is hidden (Next hop type: Unusable) and is not active in "+vrf.name+".inet.0.")+"":
-          dx("","","The route sits in bgp.l3vpn.0 and is copied into "+vrf.name+".inet.0 because vrf-import accepts it; BGP resolves its protocol next hop "+route.nh+" in inet.3 only. ")+"The ingress PE decrements the IP TTL; inside the core only label TTLs are decremented."),
+          dx("","",remote&&!hasLabel?"But BGP resolves its protocol next hop "+route.nh+" in inet.3 only, and there is no LSP to it (next step): the route stays hidden in bgp.l3vpn.0 (Next hop type: Unusable) and nothing is active in "+vrf.name+".inet.0. ":
+            "The route sits in bgp.l3vpn.0 and is active in "+vrf.name+".inet.0 once its protocol next hop "+route.nh+" resolves in inet.3 (next step). ")+"The ingress PE decrements the IP TTL; inside the core only label TTLs are decremented."),
         [["VRF",vrf.name],["Destination",dstIp],["Route",route.prefix],["RD",route.rd],["Route target",route.export.join(", ")],["Next hop",route.nh+" ("+route.pe.name+")"],
           ["VPN label",route.label+" (illustrative)"],["Learned via",viaBgp]]);
       if (nhDown) {
         inStep("stop","NH down","Dropped: next hop "+route.nh+" unreachable",
-          srcPe.name+" drops the packet: the only path to "+route.prefix+" is via "+route.nh+", which is no longer in the IGP. "+(route.pe.id===down?"With "+route.pe.name+" down its VPNv4 routes are withdrawn; a second PE advertising the same site (multihoming) would take over. ":"")+"An IGP summary or default route covering the loopbacks would keep "+route.nh+" looking reachable and black-hole the traffic instead.",
+          srcPe.name+" drops the packet: the only path to "+route.prefix+" is via "+route.nh+", which is no longer in the IGP. "+(route.pe.id===down?"With "+route.pe.name+" down its VPNv4 routes are withdrawn; a second PE advertising the same site (multihoming) would take over. ":"")+dx("An IGP summary or default route covering the loopbacks would keep "+route.nh+" looking reachable and black-hole the traffic instead.","An IGP summary or default route covering the loopbacks would keep "+route.nh+" looking reachable and black-hole the traffic instead.",
+            "An IGP summary or default route in inet.0 changes nothing here: BGP resolves VPN next hops in inet.3 only, so the route stays hidden until an LSP to "+route.nh+" returns."),
           [["Next hop",route.nh],["Result","Next hop unreachable → drop"]],{badge:{text:"next hop "+route.nh+" down",tone:"deny"}});
         return result({stopText:"Next hop "+route.nh+" unreachable"});
       }

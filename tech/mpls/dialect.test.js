@@ -30,9 +30,9 @@ const snapshot = (dialect) => Object.fromEntries(FLAVORS.flatMap((f) => {
   return [...runsOf(tech, false), ["ui/" + f, uiOf(tech)]];
 }).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))]));
 
-// One pinned snapshot per dialect: <dialect>-baseline.json (MPLS_BASELINE=write rewrites IOS XR, EOS_BASELINE=write EOS).
+// One pinned snapshot per dialect: <dialect>-baseline.json (MPLS_BASELINE=write rewrites IOS XR, EOS_BASELINE=write EOS, JUNOS_BASELINE=write Junos).
 const baselineFile = (dialect) => path.join(__dirname, dialect + "-baseline.json");
-const pinned = [["iosxr", "IOS XR", "MPLS_BASELINE"], ["eos", "EOS", "EOS_BASELINE"]];
+const pinned = [["iosxr", "IOS XR", "MPLS_BASELINE"], ["eos", "EOS", "EOS_BASELINE"], ["junos", "Junos", "JUNOS_BASELINE"]];
 for (const [dialect, , env] of pinned) if (process.env[env] === "write") fs.writeFileSync(baselineFile(dialect), JSON.stringify(snapshot(dialect), null, 1) + "\n");
 const sameAsBaseline = (dialect, env) => {
   const file = baselineFile(dialect);
@@ -44,6 +44,7 @@ const sameAsBaseline = (dialect, env) => {
 
 test("IOS XR output (every preset of every flavor, and the use-case texts) is unchanged by the dialect work", () => sameAsBaseline("iosxr", "MPLS_BASELINE"));
 test("EOS output (every preset of every flavor, and the use-case texts) is unchanged by the Junos work", () => sameAsBaseline("eos", "EOS_BASELINE"));
+test("Junos output (every preset of every flavor, and the use-case texts) is pinned after the JNCIE-SP review", () => sameAsBaseline("junos", "JUNOS_BASELINE"));
 
 test("the MPLS pack offers Cisco IOS XR and Arista EOS (and Juniper Junos), IOS XR first, and every flavor in each", () => {
   assert.deepEqual(PacketWalk.dialects("mpls").map(([d]) => d), ["iosxr", "eos", "junos"]);

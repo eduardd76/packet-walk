@@ -53,7 +53,7 @@
     useCases:Packs.forFlavor("l3vpn",dialect),
     ui:{
       viewLabel:"PROVIDER CORE",
-      tagline:"Follow a customer packet across a provider core: the VRF, the VPNv4 route and its route targets, the two labels the ingress PE pushes, the swaps, PHP, and the VPN label the egress PE reads.",
+      tagline:junos?"Follow a customer packet across a provider core: the routing instance, the VPN route (inet-vpn) in bgp.l3vpn.0 and its targets, the two labels the ingress PE pushes, the swaps, PHP, and the VPN label the egress PE reads.":"Follow a customer packet across a provider core: the VRF, the VPNv4 route and its route targets, the two labels the ingress PE pushes, the swaps, PHP, and the VPN label the egress PE reads.",
       summary:(cfg)=>({title:cfg.name+" · AS "+cfg.asn+" · "+cfg.routers.length+" routers",
         cards:[...new Set(cfg.vrfs.map((v)=>v.name))].map((name)=>({title:"VRF "+name,
           info:cfg.vrfs.filter((v)=>v.name===name).map((v)=>(cfg.routers.find((r)=>r.id===v.pe)?.name??v.pe)+" RD "+v.rd+" "+

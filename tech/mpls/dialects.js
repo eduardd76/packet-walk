@@ -44,6 +44,25 @@ const MplsDialects = (() => {
   }
   const junosPhysical=(name)=>{ const j=junosInterface(name); return typeof j==="string"?j.replace(/\.\d+$/,""):j; };
   const junosText=(text)=>typeof text==="string"?text.replace(IF_TEXT,(m)=>junosInterface(m)):text;
+  // Junos vocabulary in the shared step prose: inet-vpn routes in bgp.l3vpn.0 and target: communities (not VPNv4 and
+  // RT), VPLS instances (not bridge domains). Commands are written per dialect; this only touches the words they share.
+  const target=(list)=>list.split(", ").map((rt)=>"target:"+rt).join(", ");
+  const junosWords=(text)=>typeof text!=="string"?text:text
+    .replace(/\bImport RT\b/g,"Import targets").replace(/\bin VPNv4\b/g,"as an inet-vpn route").replace(/\bVPNv4 routes?\b/g,(m)=>m.replace("VPNv4","VPN")+" (inet-vpn)").replace(/\bVPNv4\b/g,"inet-vpn")
+    .replace(/\bRTs? (\d+:\d+(?:, \d+:\d+)*)(?: ≠ (\d+:\d+))?/g,(m,l,r)=>target(l)+(r?" ≠ target:"+r:""))
+    .replace(/\bimports only (\d+:\d+(?:, \d+:\d+)*)/g,(m,l)=>"imports only "+target(l))
+    .replace(/\b[Bb]ridge domain\b/g,(m)=>m[0]==="B"?"VPLS instance":"VPLS instance");
+  // A Junos run with those words in every step's prose, facts and badges (the check text is Junos already).
+  function junosRun(run) {
+    for (const s of run.steps) {
+      for (const k of ["label","title","detail"]) s[k]=junosWords(s[k]);
+      s.facts=s.facts.map(([k,v])=>[junosWords(k),junosWords(v)]);
+      if (s.badge) s.badge={...s.badge,text:junosWords(s.badge.text)};
+      if (s.check) s.check={...s.check,why:junosWords(s.check.why)};
+    }
+    for (const k of ["stopText","deliverText"]) if (run[k]) run[k]=junosWords(run[k]);
+    return run;
+  }
   // An LSP is named after its routers: PE1-to-PE2, then PE1-to-PE2-2, -3 … for later tunnels between the same two.
   function junosLsp(t,cfg) {
     const name=(id)=>cfg.routers.find((r)=>r.id===id)?.name??id;
@@ -80,7 +99,7 @@ const MplsDialects = (() => {
     }
     return cache.get(cfg);
   }
-  return {list,picker,eosInterface,eosText,eosTunnel,eosConfig,junosInterface,junosPhysical,junosText,junosLsp,junosConfig,labFor};
+  return {list,picker,eosInterface,eosText,eosTunnel,eosConfig,junosInterface,junosPhysical,junosText,junosWords,junosRun,junosLsp,junosConfig,labFor};
 })();
 
 if (typeof module!=="undefined") module.exports=MplsDialects;

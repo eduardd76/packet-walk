@@ -41,6 +41,8 @@ const FORBIDDEN_JUNOS = [/show mpls forwarding/, /show cef/, /show bgp vpnv4/, /
   /bridge group/i, /\bpw-id\b/, /Loopback0/, /vrf forwarding/,
   /\bEOS\b/, /Arista/, /show mpls lfib/, /show patch panel/, /show bgp vpn-ipv4/, /show ip route/, /\bEthernet\d/, /Port-Channel/, /tunnel-RIB/, /\bTE\d+\b/,
   /show traffic-engineering/, /show isis segment-routing/, /show isis ti-lfa/,
+  // Junos words after the JNCIE-SP review: inet-vpn and targets, not VPNv4 and RT; instances, not bridge domains; the TI-LFA view.
+  /VPNv4/, /\bRTs? \d/, /\bbridge domain\b/, /show isis backup label-switched-path/, /\)\.[A-Z]/,
   /NX-OS/, /\[junos\?\]/, /undefined/];
 const leaks = (text) => FORBIDDEN_JUNOS.filter((re) => re.test(text)).map(String);
 const runTexts = (run) => [run.stopText, run.deliverText, run.host, run.tunnel, run.service, run.pwText, run.transport, run.steering, run.phase,
@@ -333,6 +335,51 @@ describe("Junos RSVP-TE + FRR", () => {
     assert.equal(kit.packs.find((u) => u.id === "rsvp-explicit").presets.find((p) => p.id === "te1").label, "A1 → A2 (PE1-to-PE2)");
   });
 });
+describe("Junos review fixes (JNCIE-SP)", () => {
+  test("a route with no inet.3 entry is hidden at the lookup step too: never quoted as active in the routing instance", () => {
+    const cases = [["l3vpn", {source: "ha1", destination: "ha3", ldp: true}], ["l3vpn", {source: "ha1", destination: "ha3"}],
+      ["te", {source: "ha2", destination: "ha3"}]];
+    for (const [f, flow] of cases) {
+      const r = jn(f, flow), look = step(r, "lookup");
+      assert.equal(look.check.cmd, "show route table CUST-A.inet.0 172.16.3.10 hidden detail", f + JSON.stringify(flow));
+      assert.doesNotMatch(look.check.why, /\*\[BGP\/170\]/);
+      assert.match(look.check.why, /Unusable/);
+      assert.doesNotMatch(look.detail, /copied into|is in this VRF/);
+      assert.match(look.detail, /hidden/);
+    }
+    // A route that resolves is still quoted as active.
+    assert.match(step(jn("l3vpn", {source: "ha1", destination: "ha2"}), "lookup").check.why, /\*\[BGP\/170\]/);
+  });
+  test("PE2 down: an inet.0 summary or default would not help on Junos (inet.3 only)", () => {
+    const r = jn("l3vpn", {source: "ha1", destination: "ha2", unavailableSpine: "pe2"});
+    assert.match(step(r, "stop").detail, /inet\.3 only/);
+    assert.doesNotMatch(step(r, "stop").detail, /black-hole/);
+  });
+  test("TI-LFA points at show isis backup spf results and show route … extensive", () => {
+    const rp = step(jn("te", {source: "ha1", destination: "ha2", unavailableSpine: "link:p1-p2"}), "repair").check.why;
+    assert.match(rp, /show isis backup spf results/);
+    const lines = uiOf(variant("junos", "te")).packs.flatMap((u) => u.verify).join("\n");
+    assert.match(lines, /show isis backup spf results/);
+    assert.match(lines, /show route 10\.0\.0\.4 extensive/);
+    assert.match(variant("junos", "te").ui.notes.join(" "), /show isis backup spf results/);
+  });
+  test("vlan-ccc signals Ethernet VLAN (type 4) by default; the lab's untagged PW needs encapsulation-type ethernet", () => {
+    const r = jn("l2vpn", {source: "e1", destination: "e2"});
+    assert.match(step(r, "ingress").detail, /type 4/);
+    assert.match(step(r, "ingress").check.why, /encapsulation-type ethernet/);
+    assert.match(variant("junos", "l2vpn").ui.notes.join(" "), /Ethernet VLAN \(type 4\)/);
+  });
+  test("Junos text says inet-vpn and target:, and VPLS instance", () => {
+    const a = jn("l3vpn", {source: "ha1", destination: "ha2"});
+    assert.match(step(a, "lookup").detail, /target:65000:100/);
+    const typo = jn("l3vpn", {source: "hc1", destination: "hc2"});
+    assert.match(step(typo, "stop").detail, /target:65000:300/);
+    const flood = jn("l2vpn", {source: "r1", destination: "r2", learned: false});
+    assert.match(step(flood, "flood").detail, /flood\)\. Copies/);
+    assert.match(step(flood, "flood").detail, /remote PE of the VPLS instance/);
+  });
+});
+
 describe("Junos L2VPN", () => {
   test("every available preset walks like IOS XR (outcome, steps, packets), VPLS included", () => sameAsXr("l2vpn"));
   test("every step has a Junos command, and no Junos text uses another vendor's word", () => noLeaks("l2vpn"));
