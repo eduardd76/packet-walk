@@ -201,3 +201,47 @@ test("irOnly is inert without the term", () => {
   assert.equal(step(nx, "transit").label, "Replicate");
   assert.equal(fact(step(nx, "encap"), "Outer destination"), "239.1.1.20");
 });
+
+// ---- Importer: show tunnel vxlan-tunnel all ----
+const base = (({vpcPairs, ...rest}) => ({...rest, leaves: rest.leaves.slice(0, 2), links: rest.links.filter(([l]) => l === "leaf1" || l === "leaf2"),
+  endpoints: rest.endpoints.filter((e) => e.leaf === "leaf1" || e.leaf === "leaf2")}))(demo);
+const srlOutput = `--------------------------------------------------------------------------------------------------------
+Show report for vxlan-tunnels
+--------------------------------------------------------------------------------------------------------
++--------------+--------------+------------------+--------------------------+
+| VTEP Address |    Index     | Number of Bridge |       Last Change        |
+|              |              |    Instances     |                          |
++==============+==============+==================+==========================+
+| 10.0.0.2     | 160078821962 | 1                | 2024-06-10T09:12:31.000Z |
+| 10.0.0.3     | 160078821963 | 1                | 2024-06-10T09:12:31.000Z |
+| 10.0.0.4     | 160078821964 | 1                | 2024-06-10T09:12:32.000Z |
++--------------+--------------+------------------+--------------------------+
+3 VXLAN tunnels, 3 active, 0 inactive
+`;
+test("the SR Linux importer adds remote VTEPs as leaves linked to every spine", () => {
+  const r = Topo.parseVxlanTunnels(srlOutput, base);
+  assert.deepEqual(r.leaves.map((l) => [l.id, l.vtep]), [["leaf1", "10.0.0.1"], ["leaf2", "10.0.0.2"], ["leaf3", "10.0.0.3"], ["leaf4", "10.0.0.4"]]);
+  assert.equal(r.links.length, 8);
+  assert.deepEqual(r.spines, base.spines);
+  assert.match(r.notes[0], /3 peers: 2 new leaves/);
+  C.validate({...base, ...r});
+});
+test("the SR Linux importer never adds a pair's shared VTEP as a leaf", () => {
+  const r = Topo.parseVxlanTunnels(srlOutput.replace("| 10.0.0.3     |", "| 10.0.0.34    |"), demo);
+  assert.ok(!r.leaves.some((l) => l.vtep === "10.0.0.34"));
+  assert.ok(r.notes.some((n) => /10\.0\.0\.34 is the shared VTEP/.test(n)));
+});
+test("the SR Linux importer rejects NX-OS, EOS, Junos and AOS-CX output, and garbage", () => {
+  const nx = "Interface Peer-IP          State LearnType Uptime   Router-Mac\nnve1      10.0.0.3         Up    CP        01:15:09 5254.0003.0003";
+  const eos = "Remote VTEPS for Vxlan1:\n\nVTEP           Learned Via         MAC Address Learning       Tunnel Type(s)\n-------------- ------------------- -------------------------- --------------\n10.0.0.3       control plane       control plane              unicast, flood";
+  const junos = "Logical System Name       Id  SVTEP-IP         IFL   L3-Idx\n<default>                 0   10.0.0.1         lo0.0    0\n RVTEP-IP         IFL-Idx   Interface    NH-Id\n 10.0.0.2         586       vtep.32769   1752";
+  const cx = "Source          Destination     Origin      Status          VNI      VLAN   VRF\n10.0.0.1        10.0.0.2        evpn        operational     10010    10     --";
+  for (const text of [nx, eos, junos, cx, "hello world", "| VTEP Address | Index |", ""]) assert.throws(() => Topo.parseVxlanTunnels(text, base), /VXLAN tunnel|VTEP|Paste/);
+  assert.throws(() => Topo.parseVxlanTunnels("x".repeat(524289), base), /512 KB/);
+});
+test("the SR Linux variant imports with parseVxlanTunnels", () => {
+  const imp = PacketWalk.tech("evpn", "srl").ui.topology.importers;
+  assert.equal(imp.length, 1);
+  assert.equal(imp[0].parse, Topo.parseVxlanTunnels);
+  assert.ok(Topo.parseVxlanTunnels(imp[0].placeholder, base).leaves.length > base.leaves.length);
+});

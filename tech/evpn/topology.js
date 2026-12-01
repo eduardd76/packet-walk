@@ -1,6 +1,6 @@
 "use strict";
 // VXLAN EVPN switch editor hooks: the leaf fields, smart defaults for new switches, and the
-// "show nve peers" (NX-OS), "show vxlan vtep" (Arista EOS), "show ethernet-switching vxlan-tunnel-end-point remote" (Junos) and "show interface vxlan vteps" (AOS-CX) imports. Pure functions, wired into the core's Switches dialog through ui.topology.
+// "show nve peers" (NX-OS), "show vxlan vtep" (Arista EOS), "show ethernet-switching vxlan-tunnel-end-point remote" (Junos) and "show interface vxlan vteps" (AOS-CX) and "show tunnel vxlan-tunnel all" (SR Linux) imports. Pure functions, wired into the core's Switches dialog through ui.topology.
 const EvpnTopology = (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const {next}=Core.topology, net=Core.net;
@@ -99,6 +99,23 @@ const EvpnTopology = (() => {
       "show interface vxlan vteps has no router MACs: new leaves get the next one in the lab’s pattern. Take the real one from show bgp l2vpn evpn (the Router MAC of a leaf’s routes) and edit it."]);
   }
 
+  // text: SR Linux "show tunnel vxlan-tunnel all" output, a bordered table with one row per remote VTEP:
+  // "| <VTEP address> | <index> | <bridge instances> | <last change> |". Only bordered rows count, so other vendors' output is
+  // rejected. The local VTEP (system0.0) is not listed, and there are no router MACs: new leaves get the next one in the lab's pattern.
+  function parseVxlanTunnels(text,cfg) {
+    if (typeof text!=="string"||!text.trim()) throw new Error("Paste the output of show tunnel vxlan-tunnel all first.");
+    if (text.length>524288) throw new Error("Paste under 512 KB of switch output.");
+    if (!/VTEP Address/i.test(text)&&!/\bVXLAN tunnels\b/i.test(text)) throw new Error("No VXLAN tunnel table found. Paste the output of show tunnel vxlan-tunnel all (SR Linux).");
+    const peers=new Map();
+    for (const line of text.split(/\r?\n/)) {
+      const m=/^\s*\|\s*(\d{1,3}(?:\.\d{1,3}){3})\s*\|/.exec(line);
+      if (m&&net.ipNumber(m[1])!==null) peers.set(m[1],{ip:m[1],state:"up"});
+    }
+    if (!peers.size) throw new Error("No VTEPs found. Paste rows like \"| 10.0.0.2 | 160078821962 | 1 | …\" from show tunnel vxlan-tunnel all.");
+    return addPeers(peers,cfg,["The leaf you ran the command on is not listed: add it if it is missing. Spines are not in this output, so they stay as they are.",
+      "show tunnel vxlan-tunnel all has no router MACs: new leaves get the next one in the lab’s pattern. Take the real one from show network-instance default protocols bgp routes evpn route-type 5 detail (Router MAC) and edit it."]);
+  }
+
   function addPeers(peers,cfg,extraNotes) {
     // A vPC/MLAG pair is listed by its shared VTEP, not by its members: never a new leaf.
     const shared=[];
@@ -120,7 +137,7 @@ const EvpnTopology = (() => {
     return {leaves,spines:cfg.spines.map((s)=>({...s})),links,notes};
   }
 
-  return {limits,nextRmac,newLeaf,newSpine,parseNvePeers,parseVxlanVtep,parseRemoteVteps,parseVxlanVteps};
+  return {limits,nextRmac,newLeaf,newSpine,parseNvePeers,parseVxlanVtep,parseRemoteVteps,parseVxlanVteps,parseVxlanTunnels};
 })();
 
 if (typeof module!=="undefined") module.exports=EvpnTopology;
