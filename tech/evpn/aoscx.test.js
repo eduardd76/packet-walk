@@ -31,8 +31,8 @@ const leaks = (t) => FORBIDDEN.filter((re) => re.test(t)).map(String);
 const texts = (r) => [r.stopText, r.deliverText, r.host, ...Object.values(r.nodes).flatMap((n) => [n.label, n.port]),
   ...r.links.map((l) => l[2]?.label), ...r.steps.flatMap((s) => [s.label, s.title, s.detail, s.check?.cmd, s.check?.why, ...s.facts.flat().map(String)])].filter(Boolean);
 
-test("the EVPN pack offers HPE Aruba AOS-CX, vendor HPE Aruba, last in the list", () => {
-  assert.deepEqual(PacketWalk.dialects("evpn").at(-1), ["aoscx", "HPE Aruba AOS-CX", "HPE Aruba"]);
+test("the EVPN pack offers HPE Aruba AOS-CX, vendor HPE Aruba", () => {
+  assert.deepEqual(PacketWalk.dialects("evpn").find(([d]) => d === "aoscx"), ["aoscx", "HPE Aruba AOS-CX", "HPE Aruba"]);
   assert.ok(PacketWalk.vendorsOf("evpn").includes("HPE Aruba"));
   assert.equal(PacketWalk.dialectFor("evpn", "HPE Aruba"), "aoscx");
   for (const v of ["aoscx", "hpearuba", "HPE Aruba", "aruba"]) assert.equal(PacketWalk.vendorOfDialect(v), "HPE Aruba", v);

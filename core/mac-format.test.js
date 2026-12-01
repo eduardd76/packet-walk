@@ -1,5 +1,5 @@
 "use strict";
-// MAC notation per vendor: Cisco and Arista print 0050.5600.0101; Juniper, HPE Aruba, Palo Alto and Fortinet print
+// MAC notation per vendor: Cisco and Arista print 0050.5600.0101; Juniper, HPE Aruba, Nokia, Palo Alto and Fortinet print
 // 00:50:56:00:01:01. Every variant of a non-Cisco, non-Arista vendor must show colon MACs everywhere the learner reads
 // one: step prose and facts, the switch commands, the x-ray headers and the outcome texts.
 const test = require("node:test");
