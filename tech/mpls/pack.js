@@ -87,7 +87,7 @@
       flowFacts:(run)=>[["VRF",run.vrfName+" on "+run.srcPeName+" · RD "+run.rd],["Route targets","import "+run.importRts+" · export "+run.exportRts],
         ["Transport",run.transport],["Destination",run.host]],
       choices:(of,cfg)=>(cfg[of]??[]).map(({id,name})=>[id,name??id]),
-      mapperIntro:"Replace the sample values with your own: host addresses, site prefixes and PE interfaces, RDs and route targets, router loopbacks and prefix-SID indexes. "+
+      mapperIntro:"Replace the sample values with your own: host addresses, site prefixes and PE interfaces, RDs and route targets, "+(sros?"system addresses and node-SID indexes. ":"router loopbacks and prefix-SID indexes. ")+
         "Only the objects this use case uses are listed. Their IDs stay the same, so the traces keep working.",
       editorIntro:"Import a Packet Walk MPLS JSON file or edit it below: asn, srgb (base, size), routers (role PE or P, loopback, prefix-SID index, ldp), IS-IS links with metrics, "+
         "vrfs (one VRF on one PE: name, rd, import and export route targets, labelMode per-prefix or per-vrf), sites (VRF, PE interface, prefix) and hosts. Valid configurations are saved in this browser.",
@@ -121,7 +121,7 @@
       texts=eos?f.eos:junos?f.junos:sros?f.sros:null;
     const endpoints=f.endpoints&&named?(cfg,index)=>f.endpoints(cfg,index).map(([k,label])=>[k,named(label)]):f.endpoints??base.ui.endpoints;
     const links=f.links?[...vendorLinks,...f.links]:base.ui.links;
-    const ui={...base.ui,tagline:f.tagline??base.ui.tagline,notes:texts?.notes??f.notes??base.ui.notes,links,
+    const ui={...base.ui,tagline:texts?.tagline??f.tagline??base.ui.tagline,notes:texts?.notes??f.notes??base.ui.notes,links,
       options:texts?.options??f.options??[],failable:f.failable??base.ui.failable,flowFacts:f.flowFacts??(()=>[]),endpoints};
     return {...base,flavor:id,flavorLabel:f.label,title:f.title??base.title,flavors,forFlavor:variant,ui,
       trace:(cfg,index,flow)=>Lab.trace(cfg,index,{...flow,flavor:id,dialect}),useCases:Packs.forFlavor(id,dialect)};

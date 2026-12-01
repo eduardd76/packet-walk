@@ -664,6 +664,7 @@ const MplsL2vpn = (() => {
     // Nokia SR OS (7750 SR, MD-CLI, SR OS 24.x): a VPWS is an Epipe (a SAP and a spoke-SDP), a VPLS service has mesh-SDPs; every use case stays.
     // Service IDs follow the twin's numbering (an Epipe or VPLS is 1000 + its vc-id); SDP IDs the last octet of the far end's system address.
     sros:{
+      tagline:"Follow a customer's Ethernet frame across a provider core: the SAP, the Epipe's spoke-SDP that targeted LDP signals, the control word, service label and transport label the ingress PE pushes, MAC learning and flooding in a VPLS, and split horizon among its mesh-SDPs.",
       typeLabels:{xconnects:"Epipe",bridgeDomains:"VPLS service"},
       options:[
         {key:"learned",label:"Destination MAC learned (VPLS)",default:true,title:"Off: the destination MAC is not in the VPLS service's FDB yet, so the ingress PE floods the frame (unknown unicast)"},

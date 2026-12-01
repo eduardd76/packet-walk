@@ -114,7 +114,7 @@ const MplsDialects = (() => {
     .replace(/\bImport RT\b/g,"Import targets").replace(/\bVPNv4\b/g,"VPN-IPv4")
     .replace(/\bRTs? (\d+:\d+(?:, \d+:\d+)*)(?: ≠ (\d+:\d+))?/g,(m,l,r)=>target(l)+(r?" ≠ target:"+r:""))
     .replace(/\bimports only (\d+:\d+(?:, \d+:\d+)*)/g,(m,l)=>"imports only "+target(l))
-    .replace(/\b[Bb]ridge domain\b/g,"VPLS service").replace(/\bloopback\b/g,"system address");
+    .replace(/\b[Bb]ridge domain\b/g,"VPLS service").replace(/\bloopback(s?)\b/g,(m,pl)=>pl?"system addresses":"system address").replace(/\bPW ID\b/g,"vc-id");
   function srosRun(run) {
     for (const s of run.steps) {
       for (const k of ["label","title","detail"]) s[k]=srosWords(s[k]);
