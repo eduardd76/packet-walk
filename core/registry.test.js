@@ -63,3 +63,9 @@ test("tech(id, dialect, flavor) returns the flavor variant, falling back to the 
   assert.deepEqual(PacketWalk.flavors("acme-only"), []);
   assert.equal(PacketWalk.tech("acme-only", undefined, "f2").id, "acme-only");
 });
+
+test("a vendor name matches without spaces (?vendor=paloalto)", () => {
+  PacketWalk.registerTech({id:"space-fixture",name:"S",vendor:"Palo Fixture",sample:{},validate:()=>({}),trace:()=>({}),useCases:{packs:[]}});
+  assert.equal(PacketWalk.vendorOfDialect("palofixture"), "Palo Fixture");
+  assert.equal(PacketWalk.vendorOfDialect("Palo Fixture"), "Palo Fixture");
+});

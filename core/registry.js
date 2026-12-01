@@ -205,9 +205,9 @@ const PacketWalk = (() => {
     // A ?vendor= value: a dialect ID (eos) or a vendor name in any case (arista) → the vendor name.
     vendorOfDialect: (value) => {
       if (!value) return undefined;
-      const v = String(value).toLowerCase(), all = [...techs.values()];
+      const v = String(value).toLowerCase().replace(/\s+/g,""), all = [...techs.values()];
       return all.flatMap((t)=>t.dialects??[]).find((d)=>d[0]===v&&d[2])?.[2] ??
-        all.flatMap((t)=>PacketWalk.vendorsOf(t.id)).find((name)=>name.toLowerCase()===v);
+        all.flatMap((t)=>PacketWalk.vendorsOf(t.id)).find((name)=>name.toLowerCase().replace(/\s+/g,"")===v);
     },
     techs: () => [...techs.values()],
     layout: {clos, fabric},
