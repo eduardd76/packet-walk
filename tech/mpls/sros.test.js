@@ -263,3 +263,201 @@ describe("SR OS everywhere", () => {
     }
   });
 });
+
+describe("SR OS SR-TE + TI-LFA", () => {
+  test("every available preset walks like IOS XR (outcome, steps, packets)", () => sameAsXr("te"));
+  test("every step has an SR OS command, and no SR OS text uses another vendor's word", () => noLeaks("te"));
+  test("voice: the colored route resolves to static SR policy AVOID-P1, owner sr-policy in the tunnel table", () => {
+    const run = sr("te", {source: "hb1", destination: "hb2v"});
+    assert.equal(run.nodes.web.port, "1/1/c2/1 · vprn CUST-B");
+    const steer = step(run, "steer");
+    assert.equal(steer.check.cmd, "show router segment-routing sr-policies static color 100 end-point 10.0.0.4");
+    assert.equal(steer.check.on, "PE1");
+    assert.match(steer.check.why, /static-policy "AVOID-P1" color 100 endpoint 10\.0\.0\.4/);
+    assert.match(steer.check.why, /owner sr-policy/);
+    assert.match(steer.check.why, /resolution-filter .*sr-policy true/);
+    assert.match(steer.check.why, /reserved label block/);
+    assert.equal(step(run, "ingress").check.cmd, "show service id 200 base");
+    assert.match(step(run, "ingress").check.why, /sap 1\/1\/c2\/1/);
+    assert.match(step(run, "ingress").check.why, /interface "to-ce-b1"/);
+    assert.match(step(run, "lookup").check.cmd, /^show router bgp routes vpn-ipv4 172\.16\.20\.0\/24/);
+    assert.match(step(run, "lookup").check.why, /color:00:100/);
+    assert.match(step(run, "impose").check.cmd, /^show router fp-tunnel-table 1/);
+    assert.equal(step(run, "deliver").check.cmd, "show router 200 arp");
+    assert.match(variant("sros", "te").ui.notes.join(" "), /p2p-sr-te/);
+    assert.doesNotMatch(all(run), /routing instance|inet\.3/);
+  });
+  test("te-adj: P3 pops its own adjacency SID and sends on the link to PE3", () => {
+    const run = sr("te", {source: "ha1", destination: "ha3"});
+    assert.equal(step(run, "steer").check.cmd, "show router segment-routing sr-policies static color 200 end-point 10.0.0.5");
+    const pop = run.steps.find((s) => s.at === "p3");
+    assert.equal(pop.check.cmd, "show router isis adjacency detail");
+    assert.match(pop.check.why, /adjacency SID/i);
+    assert.match(pop.check.why, /PE3/);
+    assert.equal(step(run, "pop-1").check.cmd, "show router isis prefix-sids");
+  });
+  test("tilfa-link: P1's backup NHLFE from the fp-tunnel-table, with the repair stack", () => {
+    const run = sr("te", {source: "ha1", destination: "ha2", unavailableSpine: "link:p1-p2"}), rep = step(run, "repair");
+    assert.equal(rep.check.cmd, "show router fp-tunnel-table 1 10.0.0.4/32");
+    assert.equal(rep.check.on, "P1");
+    assert.match(rep.check.why, /backup/i);
+    assert.match(rep.check.why, /loopfree-alternate ti-lfa/);
+    assert.match(rep.check.why, /max-sr-frr-labels/);
+    assert.match(rep.check.why, /repair stack \[\d+ 16004\]/);
+    assert.doesNotMatch(rep.check.why, /load-balance|post-convergence|node-protection/);
+  });
+  test("tilfa-node names node-protection; converged presets point at lfa-coverage", () => {
+    const node = step(sr("te", {source: "ha1", destination: "ha2", unavailableSpine: "p1"}), "repair");
+    assert.match(node.check.why, /loopfree-alternate ti-lfa node-protection/);
+    for (const u of ["link:p1-p2", "p1"]) {
+      const res = step(sr("te", {source: "ha1", destination: "ha2", unavailableSpine: u, converged: true}), "resolve");
+      assert.equal(res.check.cmd, "show router tunnel-table 10.0.0.4/32");
+      assert.match(res.check.why, /show router isis lfa-coverage/);
+    }
+  });
+  test("no color and no prefix-SID: no sr-isis tunnel, the VPN-IPv4 route stays unresolved", () => {
+    const cfg = clone(C.demo);
+    delete cfg.sites.find((s) => s.id === "a3").color;
+    const run = sr("te", {source: "ha1", destination: "ha3"}, cfg);
+    assert.equal(run.outcome, "unreachable");
+    assert.equal(step(run, "resolve").check.cmd, "show router tunnel-table 10.0.0.5/32");
+    assert.match(step(run, "stop").detail, /tunnel table/);
+  });
+  test("SR OS SR-TE verify lines name SR OS commands", () => {
+    const ui = uiOf(variant("sros", "te"));
+    for (const u of ui.packs) assert.ok(u.verify.length && u.verify.every((v) => /^show (router|service)|^admin show/.test(v)), u.id);
+    assert.ok(ui.packs.find((u) => u.id === "tilfa-link").verify.some((v) => /fp-tunnel-table/.test(v)));
+  });
+});
+
+describe("SR OS RSVP-TE + FRR", () => {
+  test("every available preset walks like IOS XR (outcome, steps, packets)", () => sameAsXr("rsvp"));
+  test("every step has an SR OS command, and no SR OS text uses another vendor's word", () => noLeaks("rsvp"));
+  test("te1: the RSVP LSP is in the tunnel table at preference 7, and the VPRN resolves over it with no IGP shortcut", () => {
+    const r = sr("rsvp", {source: "ha1", destination: "ha2"}), auto = step(r, "autoroute");
+    assert.equal(auto.label, "tunnel table");
+    assert.equal(auto.check.cmd, "show router tunnel-table 10.0.0.4/32");
+    assert.match(auto.check.why, /rsvp/);
+    assert.match(auto.check.why, /Pref 7/);
+    assert.match(auto.check.why, /resolution-filter .*rsvp true/);
+    assert.doesNotMatch(auto.check.why, /autoroute|igp-shortcut is needed/);
+    assert.equal(r.nodes.web.port, "1/1/c1/1 · vprn CUST-A");
+    assert.equal(step(r, "ingress").check.cmd, "show service id 100 base");
+    assert.equal(step(r, "swap-1").check.cmd, "show router rsvp session detail");
+    assert.match(step(r, "swap-1").check.why, /PE1-to-PE2/);
+    assert.equal(step(r, "deliver").check.cmd, "show router 100 arp");
+    assert.equal(r.tunnel, "PE1-to-PE2 · LSP 1");
+    for (const t of runTexts(r)) assert.doesNotMatch(t, /tunnel-te|\bTE1\b|Autoroute|no-install-to-address/, t);
+  });
+  test("autoroute: false reads as rsvp left out of the VPRN's resolution filter, and walks like IOS XR", () => {
+    const cfg = clone(C.demo);
+    cfg.tunnels[0].autoroute = false;
+    const flow = {source: "ha1", destination: "ha2"}, s = sr("rsvp", flow, cfg), x = xr("rsvp", flow, cfg);
+    assert.equal(s.outcome, x.outcome);
+    assert.deepEqual(s.steps.map((st) => st.id + "@" + st.at), x.steps.map((st) => st.id + "@" + st.at));
+    assert.match(step(s, "resolve").detail, /rsvp/);
+    assert.match(step(s, "resolve").detail, /resolution-filter/);
+    for (const t of runTexts(s)) assert.deepEqual(leaks(t), [], t);
+  });
+  test("frr-link and frr-node: facility bypass, node-protect per LSP, the dynamic bypass names", () => {
+    const te2 = sr("rsvp", {source: "ha1", destination: "ha3", unavailableSpine: "link:p1-p2"}), f2 = step(te2, "frr");
+    assert.equal(f2.check.cmd, "show router mpls bypass-tunnel detail");
+    assert.match(f2.check.why, /frr-method facility/);
+    assert.match(f2.check.why, /node-protect false/);
+    assert.match(all(te2), /bypass-link10\.0\.0\.3 ≈/);
+    const te1 = sr("rsvp", {source: "ha1", destination: "ha2", unavailableSpine: "link:p1-p2"});
+    assert.match(step(te1, "frr").check.why, /node-protect true/);
+    const node = sr("rsvp", {source: "ha1", destination: "ha2", unavailableSpine: "p1"}), fn = step(node, "frr");
+    assert.equal(fn.check.cmd, "show router mpls bypass-tunnel detail");
+    assert.match(fn.check.why, /frr-method facility/);
+    assert.match(fn.check.why, /node-protect true/);
+    assert.match(all(node), /bypass-node10\.0\.0\.2 ≈/);
+    const lost = sr("rsvp", {source: "ha1", destination: "ha2", unavailableSpine: "p2"});
+    assert.equal(step(lost, "stop").check.cmd, "show router mpls bypass-tunnel detail");
+  });
+  test("re-optimization names adaptive (make-before-break) ≈", () => {
+    const r = sr("rsvp", {source: "ha1", destination: "ha2", unavailableSpine: "link:p1-p2", converged: true});
+    assert.match(step(r, "autoroute").detail, /adaptive[^.]*≈/);
+  });
+  test("SR OS RSVP notes and use cases", () => {
+    const ui = uiOf(variant("sros", "rsvp")), notes = ui.notes.join(" ");
+    for (const re of [/mpls lsp "PE1-to-PE2" type p2p-rsvp/, /frr-method facility/, /node-protect/, /one-to-one/, /tunnel table/, /resolution-filter/, /igp-shortcut/, /adaptive/])
+      assert.match(notes, re);
+    const lines = ui.packs.flatMap((u) => u.verify);
+    assert.ok(lines.some((l) => l.startsWith('show router mpls lsp "PE1-to-PE2" path detail')));
+    assert.ok(lines.some((l) => l.startsWith("show router rsvp session detail")));
+    assert.ok(lines.some((l) => l.startsWith("show router mpls bypass-tunnel detail")));
+    assert.ok(lines.some((l) => l.startsWith("show router tunnel-table 10.0.0.4/32")));
+    assert.equal(ui.packs.find((u) => u.id === "rsvp-explicit").presets.find(([id]) => id === "te1")[1], "A1 → A2 (PE1-to-PE2)");
+  });
+});
+
+describe("SR OS L2VPN", () => {
+  test("every available preset walks like IOS XR (outcome, steps, packets), VPLS included", () => sameAsXr("l2vpn"));
+  test("every step has an SR OS command, and no SR OS text uses another vendor's word", () => noLeaks("l2vpn"));
+  test("e1-e2: Epipe 1100 binds SAP 1/1/c4/1:100 to spoke-sdp 4:100 over SDP 4 (sr-isis)", () => {
+    const r = sr("l2vpn", {source: "e1", destination: "e2"});
+    const xc = step(r, "xconnect");
+    assert.equal(xc.label, "Epipe");
+    assert.equal(step(r, "ingress").check.cmd, "show service id 1100 base");
+    assert.match(step(r, "ingress").check.why, /sap 1\/1\/c4\/1:100/);
+    assert.match(step(r, "ingress").check.why, /spoke-sdp 4:100/);
+    assert.match(r.pwText, /^10\.0\.0\.4 spoke-sdp 4:100/);
+    assert.equal(r.nodes.web.port, "1/1/c4/1:100 · dot1q 100");
+    assert.equal(xc.check.cmd, "show service id 1100 sdp 4:100 detail");
+    assert.match(xc.check.why, /show service sdp 4 detail/);
+    assert.match(xc.check.why, /delivery-type mpls/);
+    assert.match(xc.check.why, /sr-isis/);
+    assert.match(xc.detail, /service-id 1100/);
+    assert.equal(step(r, "pw-label").check.cmd, "show router ldp bindings active fec-type services");
+    assert.equal(step(r, "impose").check.cmd, "show router tunnel-table 10.0.0.4/32");
+    assert.equal(r.outcome, "deliver");
+  });
+  test("control word: off by default on SR OS, the lab's true reads as control-word configured", () => {
+    const on = sr("l2vpn", {source: "e1", destination: "e2"});
+    assert.match(step(on, "xconnect").detail, /control-word/);
+    assert.match(step(on, "xconnect").detail, /SR OS default is no control word/);
+    const cfg = clone(C.demo);
+    cfg.xconnects[0].controlWord = false;
+    const off = sr("l2vpn", {source: "e1", destination: "e2"}, cfg);
+    assert.match(step(off, "impose").detail, /the SR OS default/);
+  });
+  test("mtu preset: the spoke-SDP stays down (service-mtu), steps equal IOS XR", () => {
+    const r = sr("l2vpn", {source: "f1", destination: "f2"}), ref = xr("l2vpn", {source: "f1", destination: "f2"});
+    assert.equal(r.outcome, "unreachable");
+    assert.deepEqual(r.steps.map((s) => s.id + "@" + s.at), ref.steps.map((s) => s.id + "@" + s.at));
+    assert.match(step(r, "xconnect").detail, /service-mtu/);
+    assert.match(step(r, "xconnect").check.why, /ServiceMTUMismatch ≈/);
+    assert.match(step(r, "stop").check.why, /service-mtu/);
+    assert.match(step(r, "ingress").check.why, /sap 1\/1\/c5\/1 /);
+  });
+  test("every VPLS preset is available on SR OS and equal to IOS XR: mesh-SDPs, one split-horizon group", () => {
+    const kit = variant("sros", "l2vpn").useCases;
+    for (const u of kit.packs) for (const p of u.presets) {
+      assert.equal(kit.available(p, C.demo), true, u.id + "/" + p.id);
+      assert.equal(kit.unavailableReason?.(p, C.demo), undefined, u.id + "/" + p.id);
+    }
+    const known = sr("l2vpn", {source: "r1", destination: "r2", learned: true});
+    assert.equal(known.outcome, "deliver");
+    assert.equal(step(known, "mac-lookup").check.cmd, "show service id 1300 fdb detail");
+    assert.match(step(known, "mac-lookup").check.why, /00:50:56:00:03:02/);
+    assert.match(step(known, "mac-lookup").check.why, /sdp 4:300/);
+    const flood = sr("l2vpn", {source: "r1", destination: "r2", learned: false});
+    assert.equal(step(flood, "flood").check.cmd, "show service id 1300 sdp");
+    assert.match(step(flood, "flood").check.why, /4:300/);
+    assert.match(step(flood, "flood").check.why, /5:300/);
+    const arp = sr("l2vpn", {source: "r2", destination: "r1", broadcast: true});
+    assert.match(step(arp, "split-horizon").detail, /mesh-SDPs/);
+    assert.match(step(arp, "split-horizon").check.why, /mesh-sdp/);
+    assert.match(step(arp, "split-horizon").check.why, /one split-horizon group/);
+    for (const r of [known, flood, arp]) assert.doesNotMatch(all(r), /bridge group|BG-RED/);
+    const hand = sr("l2vpn", {source: "r1", destination: "r2"});
+    assert.equal(hand.outcome, "deliver");
+  });
+  test("the notes teach Epipe, spoke-SDP and SDP, the control word default, service-mtu, VPLS mesh-SDPs and split horizon", () => {
+    const notes = variant("sros", "l2vpn").ui.notes.join(" ");
+    for (const re of [/Epipe/, /spoke-sdp/, /delivery-type mpls/, /control word is off by default/, /service-mtu/, /mesh-sdp/, /split-horizon group/, /≈/])
+      assert.match(notes, re);
+    assert.doesNotMatch(notes, /bridge group|BG-RED/);
+  });
+});
