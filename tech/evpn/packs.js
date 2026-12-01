@@ -198,23 +198,78 @@ const EvpnPacks = (() => {
         "show vxlan address-table vlan {vnis.v10.vlan}  ({leaves.leaf4.name}: {endpoints.web6.mac} behind {leaves.leaf1.vtep} and {leaves.leaf2.vtep})",
         "show interfaces {ethernetSegments.es1.port}  ({leaves.leaf1.name}, {leaves.leaf2.name}: up, one member link each)"]},
   };
+  // ---- Juniper Junos: the same use cases, Junos words and verify commands. Junos EVPN-VXLAN fabrics dual-home hosts
+  // with ESI-LAG, not with two leaves sharing one VTEP, so the vPC/MLAG use case is unavailable (Call 1). ----
+  const JUNOS_REASON="Junos uses EVPN multihoming (ESI-LAG) instead of MC-LAG in EVPN-VXLAN fabrics: see the ESI card.";
+  const junosSchemaLabels={endpoints:{port:"Interface (Eth1/5 or Po20; shown as xe-0/0/5, ae20)",vpc:"Dual-attached to the lab’s shared-VTEP pair (not used on Junos)"},
+    vnis:{gateway:"Anycast IRB address / prefix (irb.<VLAN>)"},
+    leaves:{vtep:"VTEP address (lo0.0)"},
+    externals:{port:"Interface (Eth1/49 is shown as xe-0/0/49)",vlan:"Logical unit / VLAN ID",protocol:"Routing protocol"},
+    vpcPairs:{domain:"Pair domain",vip:"Shared VTEP address (not used on Junos)",peerLink:"Pair link"},
+    ethernetSegments:{esi:"ESI (10 bytes, 00:00:00:00:00:00:00:00:01:01)",port:"Aggregated Ethernet (Po20 is shown as ae20)"}};
+  const junos={
+    bridging:{verify:["show ethernet-switching vxlan-tunnel-end-point remote  (both leaves: the other VTEP is listed, with VNID {vnis.v10.vni})",
+      "show ethernet-switching table vlan-id {vnis.v10.vlan}  ({leaves.leaf1.name}: {endpoints.web2.mac} on a vtep.327xx interface, flags DR)",
+      "show evpn database mac-address {endpoints.web2.mac}  ({leaves.leaf1.name}: source {leaves.leaf2.vtep}, the Type-2 route)",
+      "show route table bgp.evpn.0 evpn-mac-address {endpoints.web2.mac}  ({leaves.leaf1.name}: the Type-2 route, next hop {leaves.leaf2.vtep})"]},
+    routing:{verify:["show route table {vrfs.t1.name}.inet.0 {endpoints.app1.ip}  ({leaves.leaf1.name}: /32, protocol EVPN, via {leaves.leaf2.vtep} on a vtep.327xx interface)",
+      "show route table bgp.evpn.0 evpn-mac-address {endpoints.app1.mac} extensive  ({leaves.leaf1.name}: Type-2 MAC/IP route, Router MAC {leaves.leaf2.rmac})",
+      "show evpn l3-context {vrfs.t1.name} extensive  (both leaves: encapsulation VXLAN, VNI {vrfs.t1.l3vni})",
+      "show interfaces irb.{vnis.v20.vlan} terse  (every leaf: inet {vnis.v20.gateway})",
+      "show configuration interfaces irb unit {vnis.v20.vlan}  (every leaf: the same address and mac {anycastGatewayMac})"]},
+    arp:{verify:["show evpn arp-table  ({leaves.leaf1.name}: {endpoints.web2.ip} → {endpoints.web2.mac}, learned from the Type-2 MAC/IP route: the entry the leaf answers ARP from)",
+      "show ethernet-switching vxlan-tunnel-end-point remote  (either leaf: every remote VTEP with VNID {vnis.v10.vni}: the flood list, from Type-3 routes)",
+      "show route table bgp.evpn.0 match-prefix 3:*  (either leaf: one Type-3 route per VTEP for ingress-replication VNIs such as {vnis.v10.vni})",
+      "show pim join extensive {vnis.v20.replication}  (spine: the leaves that joined the group)"]},
+    silent:{verify:["show route table {vrfs.t1.name}.inet.0 {endpoints.app1.ip}  ({leaves.leaf1.name}: only the Direct subnet route until the host is learned)",
+      "show route table bgp.evpn.0 evpn-mac-address {endpoints.app1.mac}  ({leaves.leaf1.name}: no route, then the Type-2 route)",
+      "show evpn arp-table  ({leaves.leaf2.name}: the host appears once it answers)",
+      "show ethernet-switching table vlan-id {vnis.v10.vlan}  (both leaves: no entry for the silent MAC)"]},
+    border:{verify:["show bgp summary instance {vrfs.t1.name}  ({leaves.leaf2.name}: {externals.wan.peer} Establ)",
+      "show route table bgp.evpn.0 match-prefix 5:*  ({leaves.leaf1.name}: the prefixes from {externals.wan.name}, next hop {leaves.leaf2.vtep}, Router MAC {leaves.leaf2.rmac})",
+      "show route table {vrfs.t1.name}.inet.0 0.0.0.0/0 exact  ({leaves.leaf1.name}: protocol EVPN, via {leaves.leaf2.vtep}, VNI {vrfs.t1.l3vni})",
+      "show route table {vrfs.t1.name}.inet.0 0.0.0.0/0 exact  ({leaves.leaf2.name}: via {externals.wan.peer} on {externals.wan.port}.{externals.wan.vlan}, the BGP route)"]},
+    vpc:{title:"vPC / MLAG (not used on Junos)",
+      summary:"Two leaves sharing one VTEP address with a link between them is a design of the other vendor modes. Junos EVPN-VXLAN fabrics dual-home hosts with EVPN multihoming (ESI-LAG): each leaf keeps its own lo0.0 VTEP, and an ESI on the ae interface ties the two links together. The pair and its hosts stay in the lab; the ESI card shows the Junos way.",
+      labels:{"vpc-orphan":"To a single-homed host (pair link)","vpc-down":"One pair member down","vpc-route":"Routed to the dual-attached host"},
+      verify:["show evpn instance extensive  (see the ESI card: ESI-LAG is how Junos dual-homes a host)"]},
+    esi:{title:"EVPN multihoming (ESI-LAG)",
+      summary:"How Junos dual-homes a host: an ae interface with the same ESI (all-active) and the same LACP system-id on two leaves that keep their own lo0.0 VTEPs (no shared address, no link between them). Remote leaves load-balance to both by aliasing, drop one at once by mass withdrawal, and BUM reaches the host once (DF election) and never loops back to it (local bias).",
+      verify:["show configuration interfaces {ethernetSegments.es1.port}  ({leaves.leaf1.name}, {leaves.leaf2.name}: esi {ethernetSegments.es1.esi}; all-active; and the same lacp system-id)",
+        "show evpn instance extensive  ({leaves.leaf1.name}, {leaves.leaf2.name}: the ESI with Designated forwarder and Backup forwarder)",
+        "show route table bgp.evpn.0 match-prefix 1:*  ({leaves.leaf4.name}: per-ES and per-EVI A-D routes for the ESI from {leaves.leaf1.vtep} and {leaves.leaf2.vtep})",
+        "show route table bgp.evpn.0 match-prefix 4:*  (either ES leaf: one Type-4 route per member, the DF candidates)",
+        "show evpn database mac-address {endpoints.web6.mac} extensive  ({leaves.leaf4.name}: source ESI {ethernetSegments.es1.esi}, VTEPs {leaves.leaf1.vtep} and {leaves.leaf2.vtep})",
+        "show lacp interfaces {ethernetSegments.es1.port}  ({leaves.leaf1.name}, {leaves.leaf2.name}: Collecting distributing, one member link each)"]},
+  };
+  const vpcPresets=new Set(packs.find((u)=>u.id==="vpc").presets.map((p)=>p.id));
+
   const kit=(d)=>{
-    if (d!=="eos") return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,outsideAddress,entitiesFor});
-    const eosSchema=Object.fromEntries(Object.entries(schema).map(([type,fields])=>[type,fields.map((f)=>({...f,label:eosSchemaLabels[type]?.[f.key]??f.label}))]));
-    const eosPacks=packs.map((u)=>{
-      const o=eos[u.id]??{};
+    if (d!=="eos"&&d!=="junos") return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,outsideAddress,entitiesFor});
+    const [labels,over]=d==="eos"?[eosSchemaLabels,eos]:[junosSchemaLabels,junos];
+    const dSchema=Object.fromEntries(Object.entries(schema).map(([type,fields])=>[type,fields.map((f)=>({...f,label:labels[type]?.[f.key]??f.label}))]));
+    const dPacks=packs.map((u)=>{
+      const o=over[u.id]??{};
       return {...u,title:o.title??u.title,summary:o.summary??u.summary,verify:o.verify??u.verify,
         presets:u.presets.map((p)=>({...p,label:o.labels?.[p.id]??p.label}))};
     });
-    // Verify lines name ports the EOS way (Eth1/5 → Ethernet5), like the walk itself.
+    // Verify lines name ports the vendor's way (EOS: Eth1/5 → Ethernet5; Junos: xe-0/0/5, ae20, and MACs in colon form), like the walk itself.
     const Dialects=typeof EvpnDialects!=="undefined"?EvpnDialects:require("./dialects.js");
-    const base=Core.useCaseKit({schema:eosSchema,typeLabels:{...typeLabels,vpcPairs:"MLAG pair"},packs:eosPacks,available,resolveFlow,outsideAddress,entitiesFor});
-    const resolve=(template,cfg)=>base.resolve(template.replace(/\{(\w+\.\w+\.(?:port|peerLink))\}/g,(m,path)=>{
-      const v=base.resolve(m,cfg); return v===m?m:Dialects.util.eosPort(v);
+    const junosMode=d==="junos";
+    const dAvailable=junosMode?(preset,cfg)=>!vpcPresets.has(preset.id)&&available(preset,cfg):available;
+    const base=Core.useCaseKit({schema:dSchema,typeLabels:{...typeLabels,vpcPairs:junosMode?"Shared-VTEP pair (not used on Junos)":"MLAG pair"},packs:dPacks,
+      available:dAvailable,resolveFlow,outsideAddress,entitiesFor,
+      ...(junosMode?{unavailableReason:(preset)=>vpcPresets.has(preset.id)?JUNOS_REASON:undefined}:{})});
+    const portOf=junosMode?Dialects.util.junosPort:Dialects.util.eosPort;
+    const resolve=(template,cfg)=>base.resolve(template.replace(/\{(\w+\.\w+\.(?:port|peerLink))\}/g,(m)=>{
+      const v=base.resolve(m,cfg); return v===m?m:portOf(v);
+    }).replace(/\{((?:\w+\.\w+\.(?:mac|rmac))|anycastGatewayMac)\}/g,(m)=>{
+      if (!junosMode) return m;
+      const v=base.resolve(m,cfg); return v===m?m:Dialects.util.colon(v);
     }),cfg);
     return {...base,resolve};
   };
-  const kits={nxos:kit("nxos"),eos:kit("eos")};
+  const kits={nxos:kit("nxos"),eos:kit("eos"),junos:kit("junos")};
   return {...kits.nxos,forDialect:(d)=>kits[d]??kits.nxos};
 })();
 

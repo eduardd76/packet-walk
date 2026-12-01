@@ -1,6 +1,6 @@
 "use strict";
 // VXLAN EVPN switch editor hooks: the leaf fields, smart defaults for new switches, and the
-// "show nve peers" (NX-OS) and "show vxlan vtep" (Arista EOS) imports. Pure functions, wired into the core's Switches dialog through ui.topology.
+// "show nve peers" (NX-OS), "show vxlan vtep" (Arista EOS) and "show ethernet-switching vxlan-tunnel-end-point remote" (Junos) imports. Pure functions, wired into the core's Switches dialog through ui.topology.
 const EvpnTopology = (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const {next}=Core.topology, net=Core.net;
@@ -55,6 +55,28 @@ const EvpnTopology = (() => {
       "show vxlan vtep has no router MACs: new leaves get the next one in the lab’s pattern. Take the real one from show bgp evpn route-type mac-ip detail (Router MAC) and edit it."]);
   }
 
+  // text: Junos "show ethernet-switching vxlan-tunnel-end-point remote" output. Rows under the RVTEP-IP header are
+  // "<remote VTEP> <IFL-Idx> [vtep.<n>] <NH-Id> …"; the VNID / MC-Group-IP lines under each start with a number, not an
+  // address. The local source VTEP (SVTEP-IP on lo0.0) is the leaf the command ran on, so it is added too. No router
+  // MACs: new leaves get the next one in the lab's pattern.
+  function parseRemoteVteps(text,cfg) {
+    if (typeof text!=="string"||!text.trim()) throw new Error("Paste the output of show ethernet-switching vxlan-tunnel-end-point remote first.");
+    if (text.length>524288) throw new Error("Paste under 512 KB of switch output.");
+    if (!/\bRVTEP-IP\b/.test(text)) throw new Error("No RVTEP-IP table found. Paste the output of show ethernet-switching vxlan-tunnel-end-point remote (Junos).");
+    const peers=new Map();
+    let local=null;
+    for (const line of text.split(/\r?\n/)) {
+      const src=/^\s*\S+\s+\d+\s+(\d{1,3}(?:\.\d{1,3}){3})\s+lo0\.\d+\b/.exec(line);
+      if (src&&net.ipNumber(src[1])!==null) { local=src[1]; continue; }
+      const m=/^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+\d+\s+(?:vtep\.\d+\s+)?\d+\b/.exec(line);
+      if (m&&net.ipNumber(m[1])!==null) peers.set(m[1],{ip:m[1],state:"up"});
+    }
+    if (!peers.size) throw new Error("No RVTEP-IP rows found. Paste lines like \" 10.0.0.2   586   vtep.32769   1752   RNVE\" from show ethernet-switching vxlan-tunnel-end-point remote.");
+    if (local&&!peers.has(local)&&!cfg.leaves.some((l)=>l.vtep===local)) peers.set(local,{ip:local,state:"up"});
+    return addPeers(peers,cfg,[(local?"The source VTEP "+local+" (lo0.0) is the leaf you ran the command on; it is included. ":"")+"Spines are not in this output, so they stay as they are.",
+      "The output has no router MACs: new leaves get the next one in the lab’s pattern. Take the real one from show evpn l3-context extensive (Router MAC) and edit it."]);
+  }
+
   function addPeers(peers,cfg,extraNotes) {
     // A vPC/MLAG pair is listed by its shared VTEP, not by its members: never a new leaf.
     const shared=[];
@@ -76,7 +98,7 @@ const EvpnTopology = (() => {
     return {leaves,spines:cfg.spines.map((s)=>({...s})),links,notes};
   }
 
-  return {limits,nextRmac,newLeaf,newSpine,parseNvePeers,parseVxlanVtep};
+  return {limits,nextRmac,newLeaf,newSpine,parseNvePeers,parseVxlanVtep,parseRemoteVteps};
 })();
 
 if (typeof module!=="undefined") module.exports=EvpnTopology;
