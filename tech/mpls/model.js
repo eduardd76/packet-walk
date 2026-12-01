@@ -139,7 +139,7 @@ const MplsLab = (() => {
     const hop=c.hops.find((h)=>h.step===s.id);
     switch (s.id) {
       case "ingress": return ck("show running-config interfaces "+c.srcSite.interface,
-        "vrf "+vrf+" under the interface: packets from this CE are looked up in VRF "+vrf+". The VRF itself is vrf instance "+vrf+"; its rd and route-target import/export vpn-ipv4 live under vrf "+vrf+" in router bgp.",false);
+        "no switchport and vrf "+vrf+" under the interface: packets from this CE are looked up in VRF "+vrf+". The VRF itself is vrf instance "+vrf+"; its rd and route-target import/export vpn-ipv4 live under vrf "+vrf+" in router bgp.",false);
       case "lookup":
         if (!r) return ck("show ip route vrf "+vrf+" "+c.dstIp,"No route in VRF "+vrf+" covers "+c.dstIp+": nothing is listed under the codes.");
         if (c.local) return ck("show ip route vrf "+vrf+" "+c.dstIp,"The route to "+r.prefix+" is the CE's, on "+r.site.interface+": the packet never enters the core.");
@@ -153,11 +153,11 @@ const MplsLab = (() => {
         if (c.ldp) return ck("show mpls ldp bindings "+r.nh+"/32","Remote binding from "+c.next.name+" ("+c.next.loopback+":0): "+(c.path.length===2?(c.expNull?"explicit-null: "+c.srcPe.name+" pushes label 0 above the VPN label.":"implicit-null: "+c.srcPe.name+" pushes only the VPN label."):"label "+c.out(0)+", the label "+c.srcPe.name+" pushes.")+
           " Its own local binding is different: LDP labels are local to each router. show mpls ldp tunnel lists the LDP tunnel to "+r.nh+"/32.");
         return ck("show isis segment-routing tunnel","Endpoint "+r.nh+"/32 via "+c.next.name+", labels "+(c.out(0)==="pop"?"[ ] (implicit-null)":"["+c.out(0)+"]")+(c.path.length===2?": "+r.pe.name+" is the next hop and asked for "+(c.expNull?"explicit-null":"implicit-null")+", so its SR label "+c.sidLabel+" is not used":
-          ": prefix-SID index "+r.pe.sidIndex+" + SRGB base "+c.srgb.base)+". show isis segment-routing prefix-segments lists index "+r.pe.sidIndex+" for "+r.nh+"/32.");
+          ": prefix-SID index "+r.pe.sidIndex+" + SRGB base "+c.srgb.base+" (mpls label range isis-sr; EOS default 900000)")+". show isis segment-routing prefix-segments lists index "+r.pe.sidIndex+" for "+r.nh+"/32.");
       case "impose": return ck("show ip route vrf "+vrf+" "+c.dstIp,"B I "+r.prefix+" via "+r.nh+"/32, "+tunnel+", label "+r.label+"; via "+c.next.name+", labels ["+c.imposed.join(" ")+"] (the "+tunnel+" adds "+(c.imposed.length===1?"none: implicit-null":c.imposed[0])+"). show tunnel fib lists the tunnel to "+r.nh+"/32.");
       case "unlabelled": return ck("show mpls lfib route "+hop.in,"No outgoing label toward "+hop.nextName+": no LDP binding from it. The router removes the label stack and sends a plain IP packet.");
       case "vpn-label": return ck("show mpls lfib route "+r.label,c.perVrf?"BGP VPN label "+r.label+" for VRF "+vrf+" (one label per VRF): pop, then an IP lookup in "+vrf+".":
-        "BGP VPN label "+r.label+" for "+r.prefix+" in VRF "+vrf+": pop and forward to the CE on "+r.site.interface+", no IP lookup.");
+        "BGP VPN label "+r.label+" for "+r.prefix+" in VRF "+vrf+": pop and forward to the CE on "+r.site.interface+", no IP lookup (the twin's per-prefix mode; EOS allocates one VPN label per VRF by default: show mpls lfib route lists it as B3 … via I, ipv4, vrf "+vrf+").");
       case "egress-lookup": return ck("show ip route vrf "+vrf+" "+c.dstIp,r.prefix+" learned from the CE on "+r.site.interface+".");
       case "deliver": return ck("show arp vrf "+vrf,"The CE's address on "+r.site.interface+": "+on+" rewrites the Ethernet header to the CE's MAC (the twin does not hold the CE's addresses).");
       case "stop":
@@ -373,7 +373,7 @@ const MplsLab = (() => {
         [["Next hop",route.nh],["Result","No transport label → drop"]],{badge:{text:"no label for "+route.nh,tone:"deny"}});
       return result({stopText:"No transport label for "+route.nh});
     }
-    const labelWhy=ldp?"With LDP every router binds its own local label to "+route.nh+"/32 and tells its neighbours; "+srcPe.name+" uses the label its next hop "+routers[1].name+" advertised: "+outLabel(0)+". "+dx("When SR and LDP both run, IOS XR prefers the LDP label unless segment-routing mpls sr-prefer is set.","When SR and LDP both run, EOS picks between their tunnels by tunnel-RIB preference; the twin uses one or the other.")+"":
+    const labelWhy=ldp?"With LDP every router binds its own local label to "+route.nh+"/32 and tells its neighbours; "+srcPe.name+" uses the label its next hop "+routers[1].name+" advertised: "+outLabel(0)+". "+dx("When SR and LDP both run, IOS XR prefers the LDP label unless segment-routing mpls sr-prefer is set.","When SR and LDP both run, one tunnel resolves the next hop (EOS tunnel-RIB preference decides which tunnel resolves the next hop; LDP is commonly preferred by default ≈); the twin uses one or the other.")+"":
       "With SR the label is the SRGB base "+cfg.srgb.base+" + "+route.pe.name+"'s prefix-SID index "+sid+" = "+sidLabel+", the same on every router (uniform SRGB), advertised in IS-IS.";
     inStep("resolve","Resolve","Resolve next hop "+route.nh,
       spfText+labelWhy+(k===1?" "+route.pe.name+" is the next hop itself, so "+(expNull?"it asked for explicit-null: label 0 goes on top.":"it asked for implicit-null (PHP): no transport label is pushed."):""),

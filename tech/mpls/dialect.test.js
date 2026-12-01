@@ -55,7 +55,7 @@ test("the MPLS pack offers Cisco IOS XR and Arista EOS, IOS XR first, and every 
 });
 
 const VPLS = ["vpls-known", "vpls-flood", "split-horizon"];
-const REASON = "EOS has no LDP-signalled VPLS: Arista builds multipoint L2 services with EVPN.";
+const REASON = "The twin does not walk LDP-signalled VPLS on EOS: Arista builds multipoint L2 services over MPLS with EVPN (MAC-VRF).";
 test("EOS runs have the same steps, outcome and packets as IOS XR (every available preset)", () => {
   for (const f of FLAVORS) {
     const xr = new Map(runsOf(variant("iosxr", f), false));
@@ -110,6 +110,36 @@ test("EOS runs on a lab with long IOS XR interface names use EOS names too", () 
   const run = tech.trace(cfg, index, {source: "ha1", destination: "ha2"});
   assert.equal(run.nodes.web.port, "Ethernet1 · vrf CUST-A");
   for (const t of runTexts(run)) assert.deepEqual(leaks(t), [], t);
+});
+
+// Arista SP review: label values stay the lab's, explained with the EOS defaults; RSVP names as EOS signals them.
+test("EOS explains the lab's labels with the EOS defaults, and names RSVP sessions and bypasses as EOS does", () => {
+  const index = C.validate(C.demo), run = (f, flow) => variant("eos", f).trace(C.demo, index, {protocol: "TCP", dstPort: 443, ...flow});
+  const step = (r, id) => r.steps.find((s) => s.id === id);
+  const a = run("l3vpn", {source: "ha1", destination: "ha2"});
+  assert.match(step(a, "ingress").check.why, /^no switchport and vrf CUST-A under the interface/);
+  assert.match(step(a, "resolve").check.why, /SRGB base 16000 \(mpls label range isis-sr; EOS default 900000\)/);
+  assert.match(step(a, "vpn-label").check.why, /EOS allocates one VPN label per VRF by default: show mpls lfib route lists it as B3 … via I, ipv4, vrf CUST-A/);
+  const ldp = run("l3vpn", {source: "ha1", destination: "ha2", ldp: true});
+  assert.match(step(ldp, "resolve").detail, /tunnel-RIB preference decides which tunnel resolves the next hop; LDP is commonly preferred by default ≈/);
+  const notes = variant("eos", "l3vpn").ui.notes.join(" ");
+  assert.match(notes, /the same on every router\)\. The lab's SRGB base 16000 assumes `mpls label range isis-sr 16000 <size>`; the EOS default base is 900000, and dynamic labels \(LDP, RSVP, VPN, adjacency SIDs\) start at 100000/);
+  assert.match(notes, /EOS allocates one VPN label per VRF by default/);
+  assert.match(notes, /LDP is commonly preferred by default ≈/);
+  const voice = run("te", {source: "hb1", destination: "hb2v"});
+  assert.match(step(voice, "impose").check.why, /binding SID from the SRLB \(965536 and up by default; the twin shows 24200, illustrative\)/);
+  assert.match(step(voice, "steer").check.why, /adjacency SIDs: dynamic \(100000 and up\) or from the SRLB ≈/);
+  const frr = [run("rsvp", {source: "ha1", destination: "ha2", unavailableSpine: "link:p1-p2"}), run("rsvp", {source: "ha1", destination: "ha2", unavailableSpine: "p1"}),
+    run("rsvp", {source: "ha1", destination: "ha2", unavailableSpine: "p2"})];
+  for (const r of frr) for (const t of runTexts(r)) assert.doesNotMatch(t, /_t\d|\bTE1\d{3}\b|\bTE2\d{3}\b/, t);
+  assert.ok(runTexts(frr[0]).some((t) => /the automatic NHOP bypass from P1 ≈/.test(t)));
+  assert.ok(runTexts(frr[1]).some((t) => /the automatic NNHOP bypass from PE1 ≈/.test(t)));
+  assert.ok(runTexts(frr[0]).some((t) => /TE1 \(tunnel-ID 1, LSP-ID 1, source 10\.0\.0\.1\)/.test(t)));
+  const rsvpEos = uiOf(variant("eos", "rsvp"));
+  assert.match(rsvpEos.notes.join(" "), /the protection mode can be set per tunnel or on the PLR under mpls rsvp \(fast-reroute mode …\) ≈/);
+  assert.match(rsvpEos.notes.join(" "), /falls back to link protection where the release does ≈/);
+  assert.ok(rsvpEos.packs.find((u) => u.id === "frr-link").verify.some((v) => /the protection mode can be set per tunnel or on the PLR under mpls rsvp \(fast-reroute mode …\) ≈/.test(v)));
+  for (const t of [...rsvpEos.notes, ...rsvpEos.packs.flatMap((u) => [u.summary, ...u.verify])]) assert.doesNotMatch(t, /\bTE1\d{3}\b|\bTE2\d{3}\b|_t\d/, t);
 });
 
 // Beyond the presets: every pair of endpoints, with every failure and every option, in every flavor.

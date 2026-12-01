@@ -177,7 +177,7 @@ const MplsL2vpn = (() => {
   }
 
   // Arista EOS builds multipoint L2 services with EVPN, not LDP-signalled VPLS: a bridge-domain host gets one stop step.
-  const VPLS_REASON="EOS has no LDP-signalled VPLS: Arista builds multipoint L2 services with EVPN.";
+  const VPLS_REASON="The twin does not walk LDP-signalled VPLS on EOS: Arista builds multipoint L2 services over MPLS with EVPN (MAC-VRF).";
   function notOnEos(cfg,index,flow,at) {
     const name=(id)=>index.l2hosts.get(id).name, pe=at.pe;
     const {nodes,links}=sceneFor(cfg,pe.id,pe.id,[],undefined,null,null,name(flow.source),name(flow.destination));
@@ -536,7 +536,7 @@ const MplsL2vpn = (() => {
         "An AC with a VLAN is an L2 subinterface (encapsulation vlan, client dot1q): the tag is removed on the way in and the egress side pushes its own, so the two sides may use different VLANs. An AC without a VLAN is a whole port (port mode): everything is carried transparently. "+
         "The ingress PE pushes the optional control word, the pseudowire label (S=1) and the SR transport label of the remote PE (SRGB base + its node-segment index); P routers swap only the transport label, the penultimate hop pops it (PHP), and the egress PE pops the pseudowire label and sends the frame out of its connector. "+
         "A pseudowire is down when the targeted LDP session is down, when the two sides signal different MTUs (the label mapping is not used), or when there is no LSP to the remote loopback (no prefix-SID).",
-        "VPLS: EOS has no LDP-signalled VPLS. Arista builds multipoint L2 services with EVPN (a MAC-VRF, VLAN-based EVPN instances over the MPLS core), so the VPLS use cases are shown as unavailable here, and a host on a VPLS bridge domain gets an explanation instead of a walk. The VPWS walks are unchanged.",
+        "VPLS: The twin does not walk LDP-signalled VPLS on EOS: Arista builds multipoint L2 services over MPLS with EVPN (MAC-VRF). That is a MAC-VRF (VLAN-based EVPN instances over the MPLS core), so the VPLS use cases are shown as unavailable here, and a host on a VPLS bridge domain gets an explanation instead of a walk. The VPWS walks are unchanged.",
         "Simplifications: pseudowire transport is SR only in the twin: a pseudowire to a PE without a prefix-SID stays down whatever LDP runs. Every PE in an L2VPN service is assumed to run LDP for targeted sessions. Pseudowire and transport TTLs and the pseudowire label values are illustrative (≈ in the packet x-ray); SR labels, the S bit, push, swap and pop are exact. "+
         "Interface names follow EOS (Ethernet5, Ethernet4.100); the lab file keeps the names it was written with. Not modelled: EVPN-VPWS and EVPN-MPLS, pseudowire redundancy and preferred paths, VLAN-mode pseudowires (type 4), control word negotiation (one setting per service), FAT or entropy labels. "+
         "Commands follow EOS (show patch panel, show patch panel detail, show mpls ldp neighbor, show mpls lfib route); output wording varies between releases, and commands marked ≈ quote their output from memory."],
@@ -549,9 +549,9 @@ const MplsL2vpn = (() => {
         mtu:{verify:["show patch panel {xconnects.xc200.name} detail  ({routers.pe1.name}: the pseudowire is down; the signalled MTUs differ: local {xconnects.xc200.mtu}, remote the MTU {routers.pe2.name} signals)",
             "show patch panel  ({routers.pe1.name}: {xconnects.xc200.name} down: the interface is up, the pseudowire is not)",
             "show mpls ldp neighbor {routers.pe2.loopback}  (the targeted session is up: the pseudowire is down for the MTU alone)"]},
-        "vpls-known":{title:"VPLS: known MAC (not on EOS)",verify:["show patch panel  (EOS has no LDP-signalled VPLS: Arista builds multipoint L2 services with EVPN)"]},
-        "vpls-flood":{title:"VPLS: unknown MAC flooded (not on EOS)",verify:["show patch panel  (EOS has no LDP-signalled VPLS: Arista builds multipoint L2 services with EVPN)"]},
-        "split-horizon":{title:"Split horizon (not on EOS)",verify:["show patch panel  (EOS has no LDP-signalled VPLS: Arista builds multipoint L2 services with EVPN)"]}}},
+        "vpls-known":{title:"VPLS: known MAC (not on EOS)",verify:["show patch panel  (The twin does not walk LDP-signalled VPLS on EOS: Arista builds multipoint L2 services over MPLS with EVPN (MAC-VRF).)"]},
+        "vpls-flood":{title:"VPLS: unknown MAC flooded (not on EOS)",verify:["show patch panel  (The twin does not walk LDP-signalled VPLS on EOS: Arista builds multipoint L2 services over MPLS with EVPN (MAC-VRF).)"]},
+        "split-horizon":{title:"Split horizon (not on EOS)",verify:["show patch panel  (The twin does not walk LDP-signalled VPLS on EOS: Arista builds multipoint L2 services over MPLS with EVPN (MAC-VRF).)"]}}},
     links:[["RFC 4447: Pseudowire setup and maintenance using LDP","https://www.rfc-editor.org/rfc/rfc4447"],
       ["RFC 4448: Encapsulation methods for Ethernet over MPLS","https://www.rfc-editor.org/rfc/rfc4448"],
       ["RFC 4762: VPLS using LDP signaling","https://www.rfc-editor.org/rfc/rfc4762"],
