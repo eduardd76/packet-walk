@@ -59,3 +59,8 @@ test("EOS show vxlan vtep explains bad input, including NX-OS output", () => {
   assert.throws(() => Topo.parseVxlanVtep("nve1      10.0.0.3         Up    CP        01:15:09 5254.0003.0003", base), /No VTEPs found/);
   assert.throws(() => Topo.parseVxlanVtep("garbage\nmore", base), /No VTEPs found/);
 });
+test("EOS show vxlan vtep also reads the 4.2x format (Learned Via, MAC Address Learning columns)", () => {
+  const text = "Remote VTEPS for Vxlan1:\n\nVTEP           Learned Via         MAC Address Learning       Tunnel Type(s)\n-------------- ------------------- -------------------------- --------------\n10.0.0.2       control plane       control plane              unicast, flood\n10.0.0.8       control plane       control plane              unicast, flood\n";
+  const r = Topo.parseVxlanVtep(text, base);
+  assert.deepEqual(r.leaves.slice(base.leaves.length).map((l) => l.vtep), ["10.0.0.8"]);
+});

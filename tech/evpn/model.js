@@ -91,7 +91,7 @@ const EvpnLab = (() => {
     const srcPort=flow.srcPort??51000;
     const endpoint=(id)=>{
       const ep=index.endpoints.get(id), vni=index.vnis.get(ep.vni);
-      return {...ep,vni,vrf:index.vrfs.get(vni.vrf),leafObj:index.leaves.get(ep.leaf)};
+      return {...ep,port:T.port(ep.port),vni,vrf:index.vrfs.get(vni.vrf),leafObj:index.leaves.get(ep.leaf)};
     };
     const src=endpoint(flow.source), dst=endpoint(flow.destination);
     const arp=flow.traffic==="arp", traffic=arp?"arp":"unicast";
@@ -222,8 +222,8 @@ const EvpnLab = (() => {
       inStep("deliver","Anycast GW","The leaf answers for the anycast gateway",
         "Every leaf with VNI "+srcVni.vni+" owns the same gateway IP and the same MAC ("+cfg.anycastGatewayMac+", "+T.gatewayMacSrc+"). "+
         ingress+" answers the request itself, and a host that moves to another leaf keeps the same gateway. "+
-        (srcVni.suppressArp?"ARP suppression is on, so the request is not flooded into the fabric.":
-          "ARP suppression is off, so like any broadcast the request is also flooded in VNI "+srcVni.vni+" to the other VTEPs; only the local leaf answers it."),
+        (srcVni.suppressArp?T.supOn+", so the request is not flooded into the fabric.":
+          T.supOff+", so like any broadcast the request is also flooded in VNI "+srcVni.vni+" to the other VTEPs; only the local leaf answers it."),
         [["Answered by",ingress+" · Vlan"+srcVni.vlan+" SVI"],["Reply MAC",cfg.anycastGatewayMac],["Sent to",src.port+" · VLAN "+srcVni.vlan],
          ["Also flooded",srcVni.suppressArp?"No":"Yes, in VNI "+srcVni.vni]]);
       return result({host:src.name+" · ARP reply",deliverText:"Anycast gateway answered "+src.name});
@@ -235,26 +235,26 @@ const EvpnLab = (() => {
       [["Gateway",srcVni.gateway],["Gateway MAC",cfg.anycastGatewayMac+" (anycast)"],["VRF",vrf.name]]);
 
     if (suppressed) {
-      inStep("lookup","ARP suppress","Answer from the ARP suppression cache",
-        "ARP suppression is on for VNI "+srcVni.vni+". "+ingress+" holds "+egress+"’s Type-2 MAC/IP route for "+dst.name+
-        ", so its suppression cache knows that "+dst.ip+" is "+dst.mac+". The leaf answers on "+dst.name+"’s behalf instead of flooding the request.",
+      inStep("lookup",T.supLabel,"Answer from the "+T.cacheTitle,
+        T.supOn+" for VNI "+srcVni.vni+". "+ingress+" holds "+egress+"’s Type-2 MAC/IP route for "+dst.name+
+        ", so its "+T.cache+" knows that "+dst.ip+" is "+dst.mac+". The leaf answers on "+dst.name+"’s behalf instead of flooding the request.",
         [["Cache entry",dst.ip+" → "+dst.mac+" (remote)"],["Learned from","Type-2 MAC/IP route from "+dstLeaf.vtep],["Flooded","No"]]);
       inStep("deliver","Reply","Reply to "+src.name,
         ingress+" sends an ARP reply to "+src.name+" with "+dst.name+"’s MAC. The request never crosses the fabric, which removes most ARP broadcast traffic in large VNIs.",
         [["Reply","ARP reply · "+dst.ip+" is at "+dst.mac],["Sent to",src.port+" · VLAN "+srcVni.vlan]]);
-      return result({host:src.name+" · ARP reply",deliverText:ingress+" answered from its suppression cache"});
+      return result({host:src.name+" · ARP reply",deliverText:ingress+" answered from its "+T.cache});
     }
 
     if (localHit) {
-      inStep("lookup","ARP suppress","Local hit: forward to the port",
-        "ARP suppression is on and "+dst.ip+" is a local entry in "+ingress+"’s cache. The leaf does not reply on the host’s behalf: it forwards the request to "+dst.name+"’s port only, and nothing goes into the fabric.",
+      inStep("lookup",T.supLabel,"Local hit: forward to the port",
+        T.supOn+" and "+dst.ip+" is a local entry in "+ingress+"’s cache. The leaf does not reply on the host’s behalf: it forwards the request to "+dst.name+"’s port only, and nothing goes into the fabric.",
         [["Cache entry",dst.ip+" → "+dst.mac+" (local)"],["Sent to",dst.port],["Flooded","No"]]);
     } else if (arpFlood) {
       inStep("lookup","BUM flood","Flood the ARP request",
-        (srcVni.suppressArp?"ARP suppression is on, but the cache has no entry for "+dst.ip+", so the request is flooded. ":"ARP suppression is off for VNI "+srcVni.vni+", so the leaf does not look inside the request: it floods it. ")+
+        (srcVni.suppressArp?T.supOn+", but the cache has no entry for "+dst.ip+", so the request is flooded. ":T.supOff+" for VNI "+srcVni.vni+", so the leaf does not look inside the request: it floods it. ")+
         "The broadcast goes to "+ingress+"’s other ports in VLAN "+srcVni.vlan+" and into the fabric. "+replicate(srcVni)+
         (sameLeaf?" "+dst.name+" is on this leaf, so it receives the local copy.":""),
-        [["Suppression",srcVni.suppressArp?"On, cache miss":"Off"],["Destination MAC",BCAST],["Replication",ir?"Ingress (head-end)":"Multicast "+srcVni.replication],
+        [[T.supFact,srcVni.suppressArp?"On, cache miss":"Off"],["Destination MAC",BCAST],["Replication",ir?"Ingress (head-end)":"Multicast "+srcVni.replication],
          ["Fabric copies",ir?floodList.join(", "):srcVni.replication]]);
     } else if (unknown) {
       inStep("lookup","MAC lookup","Miss: unknown unicast",
@@ -321,7 +321,7 @@ const EvpnLab = (() => {
         nodes[spine].label+" is on the underlay multicast tree for "+srcVni.replication+" (spines are often the PIM rendezvous point). It sends a copy toward every leaf that joined the group for VNI "+srcVni.vni+".",
         [["Group",srcVni.replication],["Copies to",cfg.leaves.filter((l)=>l.id!==srcAt&&l.id!==down).map((l)=>l.name).join(", ")],["Role","On the group’s tree (often the RP)"]]);
       else add(spine,"transit","Spine","Route across "+nodes[spine].label,
-        nodes[spine].label+" routes on the outer IP header only, using the underlay IGP. In an iBGP design like this one the spines are also the EVPN route reflectors, but that is control plane: they never look inside VXLAN packets."+
+        nodes[spine].label+" routes on the outer IP header only, using the "+T.underlay+". In an iBGP design like this one the spines are also the EVPN route reflectors, but that is control plane: they never look inside VXLAN packets."+
         (!remotePair?"":survivor?T.survivorTransit(index.leaves.get(down).name,egress,remotePair):T.ecmpTransit(remotePair,pairNames.join(" and "),egress)),
         [["Outer destination",dstLeaf.vtep],["Lookup","Underlay route to the VTEP"],["Eligible spines",candidates.map((s)=>s.name).join(", ")],
          ["Path choice","ECMP hash of the outer header; the twin shows the first spine"]]
@@ -349,9 +349,9 @@ const EvpnLab = (() => {
     if (peerHop) {
       const pair=pairOf(dstAt), from=index.leaves.get(rxAt).name;
       add(dstAt,"peer-link","Peer-link",T.peerLinkTitle(outLeaf.name),
-        from+" sends the "+(bridged?"frame":"routed frame")+" across the "+T.peerLink+" "+(pair.peerLink??"")+" to "+outLeaf.name+", plain Ethernet in VLAN "+dstVni.vlan+" with no VXLAN header, because "+dst.name+" is single-attached"+(T.orphan==="an orphan"?" (an orphan)":"")+" to "+outLeaf.name+". "+
+        from+" sends the "+(bridged?"frame":"routed frame")+" across the "+T.peerLink+" "+T.port(pair.peerLink??"")+" to "+outLeaf.name+", plain Ethernet in VLAN "+dstVni.vlan+" with no VXLAN header, because "+dst.name+" is single-attached"+(T.orphan==="an orphan"?" (an orphan)":"")+" to "+outLeaf.name+". "+
         (local?"":T.peerLinkWhy(from,pair))+T.peerLinkEnd,
-        [["Peer-link",pair.peerLink??T.peerLink],["From → to",from+" → "+outLeaf.name],["VLAN",dstVni.vlan],["Reason",dst.name+" is "+T.orphan+" on "+outLeaf.name]]);
+        [["Peer-link",pair.peerLink?T.port(pair.peerLink):T.peerLink],["From → to",from+" → "+outLeaf.name],["VLAN",dstVni.vlan],["Reason",dst.name+" is "+T.orphan+" on "+outLeaf.name]]);
       steps[steps.length-1].hop=true;
     }
 
@@ -377,16 +377,16 @@ const EvpnLab = (() => {
 
   function traceExternal(cfg,index,flow) {
     const {protocol="TCP",dstPort=443,unavailableSpine,externalIp}=flow;
-    const D=dialectOf(flow);
+    const D=dialectOf(flow), T=D.terms;
     const srcPort=flow.srcPort??51000;
     const inbound=flow.source==="ext";
-    const ep=index.endpoints.get(inbound?flow.destination:flow.source);
+    const ep0=index.endpoints.get(inbound?flow.destination:flow.source), ep={...ep0,port:T.port(ep0.port)};
     const vni=index.vnis.get(ep.vni), vrf=index.vrfs.get(vni.vrf);
     const host={...ep,vni,vrf,leafObj:index.leaves.get(ep.leaf)};
     const outs=(cfg.externals??[]).filter((x)=>x.vrf===vrf.id);
     const matches=inbound?[]:routeOut(cfg,vrf.id,externalIp);
     const route=matches[0];
-    const ext=inbound?outs[0]:route?.ext;
+    const ext0=inbound?outs[0]:route?.ext, ext=ext0&&{...ext0,port:T.port(ext0.port)};
     // A host on a vPC member is reached at (and sends from) the pair's VIP. Border leaves on a vPC pair are not modelled.
     const border=ext?index.leaves.get(ext.leaf):null, compute={...host.leafObj,vtep:index.vpcOf?.get(ep.leaf)?.vip??host.leafObj.vtep};
     const local=Boolean(border)&&border.id===compute.id;

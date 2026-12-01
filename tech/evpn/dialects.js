@@ -8,6 +8,9 @@ const EvpnDialects = (() => {
     const p=Core.net.parsePrefix(gateway);
     return [24,16,8,0].map((shift)=>Math.floor(p.network/2**shift)%256).join(".")+"/"+p.length;
   };
+  // EOS names: Eth1/5 → Ethernet5, Po10 → Port-Channel10 (sub-interfaces keep their suffix). Router MACs in colon form.
+  const eosPort=(p)=>typeof p!=="string"?p:p.replace(/^Eth(?:ernet)?1\/(\d+)/i,"Ethernet$1").replace(/^Po(\d+)/i,"Port-Channel$1");
+  const colon=(mac)=>String(mac).replace(/\./g,"").replace(/(..)(?!$)/g,"$1:").toLowerCase();
   const Util={subnet};
 
   // ---- Words: every vendor-specific phrase the model's step text uses. NX-OS values are today's text. ----
@@ -40,36 +43,41 @@ const EvpnDialects = (() => {
     memberLink:" (its member link of the vPC port-channel)", upOnOne:" The vPC is up on this member only: the port-channel keeps forwarding on the surviving links.",
     peerLinkLabel:(pair)=>"peer-link "+(pair.peerLink??"")+" · VIP "+pair.vip,
     orphan:"an orphan", orphanOn:(leaf)=>"an orphan port on "+leaf,
+    port:(p)=>p, supOn:"ARP suppression is on", supOff:"ARP suppression is off", cache:"suppression cache", cacheTitle:"ARP suppression cache", supLabel:"ARP suppress",
+    supFact:"Suppression", underlay:"underlay IGP",
   };
   const EOS={
     pair:"MLAG", member:"MLAG peer", members:"MLAG peers", pairOf:(n)=>"MLAG pair "+n, peerLink:"MLAG peer-link",
-    peerLinkPort:(p)=>"MLAG peer-link "+p, portChannel:"MLAG port-channel", vtepWord:"shared VTEP",
+    peerLinkPort:(p)=>"MLAG peer-link "+eosPort(p), portChannel:"MLAG port-channel", vtepWord:"shared VTEP",
     vniMap:(vlan,vni)=>" (vxlan vlan "+vlan+" vni "+vni+" on Vxlan1)", hashedTo:(pair,names)=>"MLAG domain "+pair.domain+", "+names,
     gatewayMacSrc:"the ip virtual-router mac-address",
     unknownFlood:"Unknown unicast is flooded like BUM traffic to the VLAN’s flood list, the EOS default. ",
     macSync:"MLAG synchronizes MAC tables between the peers over the peer-link",
     vtepPort:(ip)=>"Vxlan1 ("+ip+")", pointsTo:(ip)=>"points to Vxlan1, remote VTEP "+ip,
     survivingMember:"surviving MLAG peer",
-    dualNote:(dst,pair,pips,ingress)=>" "+dst+" is dual-attached to both peers of MLAG pair "+pair.name+". Both advertise it with the shared VTEP "+pair.vip+" as next hop: Loopback1, the Vxlan1 source interface, has the same address on both peers (their own addresses are "+pips+"). So "+ingress+" sees one next hop and the underlay may deliver to either peer.",
+    dualNote:(dst,pair,pips,ingress)=>" "+dst+" is dual-attached to both peers of MLAG pair "+pair.name+". Both advertise it with the shared VTEP "+pair.vip+" as next hop: Loopback1, the Vxlan1 source interface, has the same address on both peers (each peer’s own Loopback0, "+pips+", is unique and sources its BGP sessions; Vxlan1 uses only the shared Loopback1). So "+ingress+" sees one next hop and the underlay may deliver to either peer.",
     orphanNote:(dst,leaf,pair)=>" "+dst+" is single-attached to "+leaf+" (a port that is not an MLAG interface). Its route still carries the pair’s shared VTEP "+pair.vip+" as next hop, so the packet may land on either peer.",
     nextHopFact:(pair)=>pair.vip+" = shared VTEP of MLAG pair "+pair.name,
-    rmacNote:(leaf,rmac)=>" Each peer advertises its route with the shared VTEP and its own router MAC; the twin assumes "+leaf+"’s route is the best path, so its router MAC "+rmac+" is used. "+
-      "Many Arista designs set vxlan virtual-router encapsulation mac-address mlag-system-id, so both peers advertise one shared router MAC; that is not modelled.",
-    srcPairEncap:(ingress,pair,own)=>ingress+" is an MLAG peer, so the outer source is the pair’s shared VTEP "+pair.vip+" (Loopback1, the same address on both peers), not its own address "+own+". Remote leaves see one VTEP for the pair, and return traffic to it can land on either peer. ",
-    srcPairFact:(own)=>" (shared VTEP, not "+own+")",
+    rmacNote:(leaf,rmac)=>" On an MLAG VTEP, Arista designs configure vxlan virtual-router encapsulation mac-address mlag-system-id: both peers advertise the MLAG system ID as the Router MAC, so a routed packet that lands on either peer is routed. "+
+      "The twin shows each peer’s own router MAC instead, here "+leaf+"’s "+rmac+".",
+    srcPairEncap:(ingress,pair,own)=>ingress+" is an MLAG peer, so the outer source is the pair’s shared VTEP "+pair.vip+" (Loopback1, the same address on both peers; its own Loopback0 "+own+" only sources BGP). Remote leaves see one VTEP for the pair, and return traffic to it can land on either peer. ",
+    srcPairFact:(own)=>" (shared VTEP, Loopback1)",
     survivorTransit:(down,egress,pair)=>" "+down+" is down, so only "+egress+" still advertises the shared VTEP "+pair.vip+" into the underlay, and every packet to it lands there. Remote leaves keep the same next hop: their EVPN routes still point to the shared VTEP, now advertised by one peer.",
     ecmpTransit:(pair,names,egress)=>" Both peers of MLAG pair "+pair.name+" advertise the shared VTEP "+pair.vip+" into the underlay, so the spine has equal-cost paths to "+names+". The ECMP hash of the outer header picks one; the twin shows "+egress+".",
     vipReached:"Shared VTEP reached via",
     decapOn:(pair)=>"on the shared VTEP "+pair.vip+" (Loopback1)",
-    peerRmac:(rmac)=>", its MLAG peer’s router MAC; MLAG peers also route packets sent to each other’s router MAC (the twin assumes it). ",
-    peerRmacFact:" = MLAG peer’s router MAC → route",
+    peerRmac:(rmac)=>", its MLAG peer’s router MAC. With mlag-system-id (the usual Arista MLAG design) both peers own one shared router MAC, so a packet that lands on either peer is routed; the twin shows per-peer router MACs. ",
+    peerRmacFact:" = MLAG peer’s router MAC → route (one shared MAC with mlag-system-id)",
     arpSync:" MLAG peers keep the same ARP entries (the twin assumes ARP is synchronized between the peers).",
     peerLinkTitle:(leaf)=>"Cross the MLAG peer-link to "+leaf,
     peerLinkWhy:(from,pair)=>"The packet landed on "+from+" because the route’s next hop is the pair’s shared VTEP "+pair.vip+", and the underlay may deliver it to either peer. ",
     peerLinkEnd:"This is normal for single-attached hosts on an MLAG pair, which is why the peer-link must carry every VNI’s VLAN.",
     memberLink:" (its link of the MLAG port-channel)", upOnOne:" The MLAG interface is up on this peer only (active-partial): the port-channel keeps forwarding on the surviving links.",
-    peerLinkLabel:(pair)=>"peer-link "+(pair.peerLink??"")+" · VTEP "+pair.vip,
+    peerLinkLabel:(pair)=>"peer-link "+eosPort(pair.peerLink??"")+" · VTEP "+pair.vip,
     orphan:"single-attached", orphanOn:(leaf)=>"a single-attached port on "+leaf,
+    port:eosPort, supOn:"ARP proxy from EVPN-learned ARP entries is on",
+    supOff:"ARP proxy is off (the twin’s per-VNI ARP suppression switch; EOS has no per-VNI knob and normally proxies from EVPN-learned entries)",
+    cache:"ARP table (EVPN-learned entry)", cacheTitle:"ARP table (EVPN-learned entry)", supLabel:"ARP proxy", supFact:"ARP proxy", underlay:"underlay routing (eBGP in most Arista designs)",
   };
 
   // ---- One CLI command per step (NX-OS), filled from the trace ----
@@ -167,22 +175,22 @@ const EvpnDialects = (() => {
     const vip=c.dstPair?.vip;
     switch (s.id) {
       case "ingress":
-        if (c.src?.vpc) return ck("show mlag interfaces",c.src.port+" is an MLAG interface, active-full: it has an up link on both MLAG peers, with VLAN "+c.srcVni.vlan+" allowed.",true);
+        if (c.src?.vpc) return ck("show mlag interfaces",c.src.port+" is an MLAG interface, active-full: it has an up link on both MLAG peers (allowed VLANs: show interfaces "+c.src.port+" trunk).",true);
         return ck("show vxlan vni","VNI "+c.srcVni.vni+" is mapped to VLAN "+c.srcVni.vlan+" on interface Vxlan1.");
-      case "gateway": return ck("show ip virtual-router","Vlan"+c.srcVni.vlan+" has the virtual IP "+c.srcVni.gateway.split("/")[0]+" (ip address virtual), answered with the virtual-router MAC, the same on every leaf.",true);
+      case "gateway": return ck("show ip interface vlan "+c.srcVni.vlan,"Virtual address "+c.srcVni.gateway+" (ip address virtual), answered with the ip virtual-router mac-address, the same on every leaf.",true);
       case "lookup":
         if (c.gatewayArp) return ck("show running-config interfaces vlan "+c.srcVni.vlan,"ip address virtual "+c.srcVni.gateway+": the ARP target is this virtual address, configured identically on every leaf.");
-        if (c.suppressed) return ck("show bgp evpn route-type mac-ip "+c.dst.ip,"A Type-2 MAC/IP route binding "+c.dst.ip+" to "+c.dst.mac+", from VTEP "+c.dstLeaf.vtep+": the leaf answers the ARP from this binding.");
+        if (c.suppressed) return ck("show arp vrf "+vrf+" "+c.dst.ip,c.dst.ip+" → "+c.dst.mac+" on Vlan"+c.srcVni.vlan+", Vxlan1, learned from EVPN: the leaf answers the ARP from this entry. show bgp evpn route-type mac-ip "+c.dst.ip+" shows the Type-2 route (from "+c.dstLeaf.vtep+") behind it.",true);
         if (c.localHit) return ck("show arp vrf "+vrf+" "+c.dst.ip,c.dst.ip+" is a local entry, so the leaf forwards the request to the port instead of replying.",true);
         if (c.unknown) return ck(macCmd(c.dst),"No entry. That is why the frame is flooded.");
         if (c.arpFlood) return c.ir?floodList:ck("show interfaces vxlan 1","VNI "+c.srcVni.vni+" is mapped to multicast group "+c.srcVni.replication+". BUM traffic is sent there.",true);
         if (c.glean) return ck("show ip route vrf "+vrf+" "+c.dst.ip,"Only the "+Util.subnet(c.dstVni.gateway)+" subnet route (connected, Vlan"+c.dstVni.vlan+"). There is no /32 for "+c.dst.ip+" yet.");
         if (c.peerHop&&c.local) return ck(macCmd(c.dst),"The port is the MLAG peer-link: the MAC was learned on the peer’s port and synchronized by MLAG.");
-        if (vip&&c.bridged) return ck("show bgp evpn route-type mac-ip "+c.dst.ip,"Type-2 MAC/IP routes for "+c.dst.mac+" with next hop "+vip+", the MLAG pair’s shared VTEP, from "+(c.dst.vpc?"both MLAG peers":"the peer with the host’s port")+". show vxlan address-table lists the MAC behind "+vip+".");
+        if (vip&&c.bridged) return ck("show bgp evpn route-type mac-ip "+c.dst.ip,"Type-2 MAC/IP routes for "+c.dst.mac+" with next hop "+vip+", the MLAG pair’s shared VTEP, from "+(c.dst.vpc?"both MLAG peers":"the MLAG pair")+". show vxlan address-table lists the MAC behind "+vip+".");
         if (c.bridged) return c.local?ck(macCmd(c.dst),"A local entry on "+c.dst.port+"."):
           ck("show vxlan address-table vlan "+c.srcVni.vlan,c.dst.mac+" in VLAN "+c.srcVni.vlan+" behind remote VTEP "+c.dstLeaf.vtep+", type EVPN: it came from a BGP EVPN Type-2 route.",true);
         return ck(c.local?"show arp vrf "+vrf+" "+c.dst.ip:"show ip route vrf "+vrf+" "+c.dst.ip,
-          c.local?"A local ARP entry on Vlan"+c.dstVni.vlan+".":"B E "+c.dst.ip+"/32 via VTEP "+c.dstLeaf.vtep+" VNI "+c.vrf.l3vni+" router-mac "+c.dstLeaf.rmac+": an EVPN route.",!c.local);
+          c.local?"A local ARP entry on Vlan"+c.dstVni.vlan+".":"B I "+c.dst.ip+"/32 [200/0] via VTEP "+c.dstLeaf.vtep+", VNI "+c.vrf.l3vni+", router-mac "+colon(c.dstLeaf.rmac)+", local-interface Vxlan1 (B I: learned over iBGP; B E in the usual eBGP Arista design).",!c.local);
       case "stop":
         if (c.outcome==="unsupported") return ck("show vrf","The two hosts are in different VRFs.");
         if (c.leafDown) return ck("show mlag","The MLAG state is inactive or the peer is down; the shared VTEP stays reachable through the surviving peer, but a host on a single-attached port of the failed peer is unreachable.",true);
@@ -193,7 +201,7 @@ const EvpnDialects = (() => {
         if (c.flood) return ck("show ip mroute "+c.srcVni.replication,"An ("+c.srcLeaf.vtep+", "+c.srcVni.replication+") entry sourced by this VTEP; the (*,G) entry shows this leaf also receives the group.",true);
         if (c.srcPair) return ck("show interfaces vxlan 1","Source interface Loopback1 with address "+c.srcPair.vip+": the shared VTEP, configured identically on both MLAG peers, so remote leaves see one VTEP for the pair.",true);
         return ck("show vxlan vtep",c.bridged?c.dstLeaf.vtep+" is listed: EOS adds a remote VTEP when it receives that VTEP’s EVPN routes.":
-          c.dstLeaf.vtep+" is listed. The router MAC "+c.dstLeaf.rmac+" (the inner destination MAC) comes from the route: show ip route vrf "+vrf+" "+c.dst.ip+" shows router-mac "+c.dstLeaf.rmac+".");
+          c.dstLeaf.vtep+" is listed. The router MAC "+c.dstLeaf.rmac+" (the inner destination MAC) comes from the route: show ip route vrf "+vrf+" "+c.dst.ip+" shows router-mac "+colon(c.dstLeaf.rmac)+".");
       case "transit":
         if (c.flood&&!c.ir) return ck("show ip mroute "+c.srcVni.replication,"The outgoing interfaces toward every leaf that joined the group.");
         if (vip) return ck("show ip route "+vip,"The shared VTEP is advertised by every MLAG peer that is up: two equal-cost next hops toward both peers, or one while a peer is down.");
@@ -201,7 +209,7 @@ const EvpnDialects = (() => {
       case "decap":
         if (vip&&!c.flood) return ck("show interfaces vxlan 1","Source interface Loopback1, "+vip+", the shared VTEP: packets sent to it are decapsulated on either MLAG peer.",true);
         return c.bridged||c.arp?ck("show vxlan vni","VNI "+c.dstVni.vni+" maps to VLAN "+c.dstVni.vlan+" on this leaf."):
-          ck("show vxlan vni","VNI "+c.vrf.l3vni+" is mapped to VRF "+vrf+" (vxlan vrf "+vrf+" vni "+c.vrf.l3vni+"): the L3VNI selects the VRF.",true);
+          ck("show vxlan vni","VNI "+c.vrf.l3vni+" is listed in the VNI to dynamic VLAN mapping with VRF "+vrf+" and a dynamic VLAN (vxlan vrf "+vrf+" vni "+c.vrf.l3vni+"): the L3VNI selects the VRF.",true);
       case "egress-lookup":
         if (c.arpFlood) return ck("show vlan id "+c.dstVni.vlan,"The ports in VLAN "+c.dstVni.vlan+": all of them receive the flooded request.");
         if (c.unknown) return ck(macCmd(c.dst),"No entry here either, so the frame is flooded to every port in VLAN "+c.dstVni.vlan+".");
@@ -213,7 +221,10 @@ const EvpnDialects = (() => {
         if (c.suppressed) return ck("show bgp evpn route-type mac-ip "+c.dst.ip,"The MAC/IP binding for "+c.dst.ip+": the source of the reply.");
         if (c.dst.vpc) return ck("show mlag interfaces","The MLAG interface "+c.dst.port+": active-full on both peers, or active-partial while its peer is down.",true);
         return ck("show interfaces "+c.dst.port+" counters","Output counters go up as packets leave toward "+c.dst.name+".");
-      case "peer-link": return ck("show mlag","The peer-link is up and the MLAG state is active. "+c.dst.port+" on "+on+" is not an MLAG interface: a single-attached port, reached from the peer across the peer-link, which carries VLAN "+c.dstVni.vlan+".",true);
+      case "peer-link": {
+        const pl=eosPort((c.dstPair??c.srcPair)?.peerLink??"the peer-link");
+        return ck("show mlag interfaces",c.dst.port+" on "+on+" is not listed: a single-attached port, reached from the peer across the peer-link. show interfaces "+pl+" trunk shows VLAN "+c.dstVni.vlan+" allowed on it.",true);
+      }
       default: return null;
     }
   }
@@ -224,16 +235,16 @@ const EvpnDialects = (() => {
     switch (s.id) {
       case "ingress": return c.inbound?ck("show ip bgp summary vrf "+vrf,"The session to "+c.ext.peer+" is Established in "+vrf+", and the router receives the fabric subnets."):
         ck("show vxlan vni","VNI "+c.host.vni.vni+" is mapped to VLAN "+c.host.vni.vlan+".");
-      case "gateway": return ck("show ip virtual-router","Vlan"+c.host.vni.vlan+" has the virtual gateway IP (ip address virtual).",true);
+      case "gateway": return ck("show ip interface vlan "+c.host.vni.vlan,"Virtual address "+c.host.vni.gateway+" (ip address virtual).",true);
       case "lookup":
         if (c.inbound) return ck(c.local?"show arp vrf "+vrf+" "+c.host.ip:"show ip route vrf "+vrf+" "+c.host.ip,
-          c.local?"A local ARP entry for "+c.host.ip+".":"B E "+c.host.ip+"/32 via VTEP "+c.compute.vtep+" VNI "+c.vrf.l3vni+": an EVPN route.",!c.local);
+          c.local?"A local ARP entry for "+c.host.ip+".":"B I "+c.host.ip+"/32 [200/0] via VTEP "+c.compute.vtep+", VNI "+c.vrf.l3vni+", router-mac "+colon(c.compute.rmac)+", local-interface Vxlan1 (B E in the usual eBGP Arista design).",!c.local);
         if (!c.route) return ck("show ip route vrf "+vrf+" "+c.externalIp,"No route covers "+c.externalIp+".");
         return ck(c.local?"show ip route vrf "+vrf+" "+c.externalIp:"show bgp evpn route-type ip-prefix "+c.route.text,c.local?"The route "+c.route.text+" via "+c.ext.peer+", learned over "+c.ext.protocol+".":
           "The Type-5 route for "+c.route.text+" with next hop "+c.border.vtep+" and VNI "+c.vrf.l3vni+". show ip route vrf "+vrf+" "+c.externalIp+" shows it via VTEP "+c.border.vtep+".");
       case "encap": return ck("show vxlan vtep",(c.inbound?c.compute:c.border).vtep+" is listed.");
       case "transit": return ck("show ip route "+(c.inbound?c.compute:c.border).vtep,"The VTEP loopback, learned through the underlay routing protocol.");
-      case "decap": return ck("show vxlan vni","VNI "+c.vrf.l3vni+" is mapped to VRF "+vrf+".",true);
+      case "decap": return ck("show vxlan vni","VNI "+c.vrf.l3vni+" is listed with VRF "+vrf+" and a dynamic VLAN.",true);
       case "egress-lookup": return c.inbound?ck("show arp vrf "+vrf+" "+c.host.ip,"A local ARP entry on Vlan"+c.host.vni.vlan+"."):
         ck("show ip route vrf "+vrf+" "+c.externalIp,"The border leaf’s own route "+c.route.text+" via "+c.ext.peer+" on "+c.ext.port+(c.ext.vlan?"."+c.ext.vlan:"")+".");
       case "deliver": return c.inbound?ck("show interfaces "+c.host.port+" counters","Output counters go up toward "+c.host.name+"."):

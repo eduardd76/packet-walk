@@ -47,7 +47,7 @@ const EvpnTopology = (() => {
     if (text.length>524288) throw new Error("Paste under 512 KB of switch output.");
     const peers=new Map();
     for (const line of text.split(/\r?\n/)) {
-      const m=/^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+(unicast|flood)\b/i.exec(line);
+      const m=/^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+.*\b(unicast|flood)\b/i.exec(line);
       if (m&&net.ipNumber(m[1])!==null) peers.set(m[1],{ip:m[1],state:"up"});
     }
     if (!peers.size) throw new Error("No VTEPs found. Paste lines like \"10.0.0.2        unicast, flood\" from show vxlan vtep.");
