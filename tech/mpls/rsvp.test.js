@@ -38,6 +38,11 @@ test("A1 → A2 rides tunnel-te1 (explicit path, autoroute): Resv labels hop by 
   assert.deepEqual(labels(step(run, "vpn-label")), []);
   assert.ok(layer(step(run, "impose"), "lsp").approx.includes("label"), "RSVP labels are illustrative");
   assert.equal(auto.check.cmd, "show mpls traffic-eng tunnels 1 detail");
+  assert.match(auto.check.why, /Fast Reroute: Enabled, Protection Desired: Node/);
+  assert.match(auto.detail, /along the path PE1 → P1 → P2 → PE2 \(ERO: P1, P2, PE2\)/);
+  const mid = step(run, "swap-1").check.why;
+  assert.match(mid, /PE1_t1 \(tunnel-ID 1, LSP-ID 1, source 10\.0\.0\.1\)/, "a midpoint knows the LSP by its signalled identity");
+  assert.doesNotMatch(mid, /tunnel-te1/);
   assert.equal(run.legs, undefined, "no repair: one leg");
   assert.ok(!run.links.some(([, , s]) => s?.kind === "down"));
 });
@@ -71,6 +76,8 @@ test("Link protection: P1–P2 down, PLR P1 swaps to P2's label and pushes the N
   assert.equal(fact(frr, "Merge point"), "P2 · expects 24300");
   assert.match(fact(frr, "Headend"), /keeps sending on LSP 1/);
   assert.match(frr.detail, /no NNHOP bypass/);
+  assert.match(step(run, "autoroute").detail, /within tens of milliseconds/);
+  assert.match(frr.check.why, /^Protected LSP PE1_t1 \(tunnel-ID 1, LSP-ID 1, source 10\.0\.0\.1\): In-label 24200/);
   assert.equal(frr.check.cmd, "show mpls traffic-eng fast-reroute database");
   assert.deepEqual(labels(step(run, "bypass-pop")), ["lsp:24300", "vpn:24006"], "the bypass's penultimate hop pops the bypass label");
   assert.deepEqual(labels(step(run, "merge")), ["vpn:24006"], "the merge point gets its own LSP label and continues (here: PHP)");
@@ -97,15 +104,54 @@ test("Node protection: P1 down, PLR PE1 swaps to P2's label (from the RRO); the 
   assert.equal(fact(frr, "Bypass"), "tunnel-te2001 (NNHOP) · PE1 → P2");
   assert.match(fact(frr, "Merge point"), /P2 · expects 24300/);
   assert.match(frr.detail, /RRO/);
-  assert.equal(frr.badge.text, "swap 24200→24300 (bypass PHP)");
+  assert.match(frr.detail, /PE1 imposes 24300 instead of 24200/);
+  assert.match(frr.detail, /every LSP that goes through P1 to P2/);
+  assert.equal(frr.badge.text, "impose 24300");
+  assert.match(frr.check.why, /^Tunnel head entry tunnel-te1: Out intf\/label toward P1:24200, FRR intf\/label tunnel-te2001:24300, Status Active/);
+  const auto = step(run, "autoroute").detail;
+  assert.match(auto, /PE1 is itself the point of local repair: it switches to its bypass within tens of milliseconds \(no PathErr needed\) and keeps sending on LSP 1 until it re-signals/);
+  assert.doesNotMatch(auto, /PathErr \(tunnel locally repaired\)/);
   assert.deepEqual(labels(step(run, "merge")), ["vpn:24006"]);
 });
 
-test("No protection possible: P2 down, no bypass at P1 avoids it, dropped at the PLR", () => {
+test("P2 down: P1 cannot tell link from node failure, switches to its NHOP bypass, which ends on dead P2: lost", () => {
   const run = trace({...a1a2, unavailableSpine: "p2"});
   assert.equal(run.outcome, "unreachable");
   assert.deepEqual(where(run), ["ingress@pe1", "lookup@pe1", "autoroute@pe1", "impose@pe1", "stop@p1"]);
-  assert.match(step(run, "stop").detail, /no bypass/i);
+  const stop = step(run, "stop");
+  assert.equal(stop.detail, "P1 only sees its link to P2 go down and cannot tell a link failure from a node failure. No path to PE2 avoids P2, so its only backup is the NHOP bypass tunnel-te1102 (P1 → PE1 → P2). P1 switches to it, but it ends on P2, which is down: the traffic is lost until PE1 re-signals, and here no path is left.");
+  assert.equal(stop.check.cmd, "show mpls traffic-eng fast-reroute database");
+  assert.match(stop.check.why, /FRR intf\/label tunnel-te1102:24300, Status Active, but the merge point P2 is down/);
+  assert.equal(stop.badge.text, "lost: bypass ends on P2");
+  assert.equal(run.stopText, "lost: bypass ends on P2");
+  assert.deepEqual(labels(stop), ["bypass:24152", "lsp:24300", "vpn:24006"], "the packet does leave on the bypass");
+  const auto = step(run, "autoroute").detail;
+  assert.doesNotMatch(auto, /within tens of milliseconds/);
+  assert.match(auto, /P1 switches to a bypass that cannot reach the next hop/);
+});
+
+test("x-ray TTL: only the top label's TTL moves; inner labels and the IP TTL stay until exposed (uniform model)", () => {
+  const ttl = (s, id) => field(s, id, "TTL");
+  const run = trace(a1a2);
+  assert.deepEqual([ttl(step(run, "swap-1"), "lsp"), ttl(step(run, "swap-1"), "vpn"), ttl(step(run, "swap-1"), "ip")], ["62", "63", "63"]);
+  assert.deepEqual([ttl(step(run, "penultimate"), "vpn"), ttl(step(run, "penultimate"), "ip")], ["61", "63"], "PHP copies the TTL down");
+  assert.equal(ttl(step(run, "vpn-label"), "ip"), "60");
+  const frr = trace({...a1a2, unavailableSpine: "link:p1-p2"});
+  assert.deepEqual(["bypass", "lsp", "vpn", "ip"].map((id) => ttl(step(frr, "frr"), id)), ["62", "62", "63", "63"]);
+  assert.deepEqual(["lsp", "vpn", "ip"].map((id) => ttl(step(frr, "bypass-pop"), id)), ["61", "63", "63"]);
+  assert.deepEqual(["vpn", "ip"].map((id) => ttl(step(frr, "merge"), id)), ["60", "63"]);
+  assert.equal(ttl(step(frr, "vpn-label"), "ip"), "59");
+});
+
+test("autoroute is off by default (IOS XR): a tunnel without it attracts no traffic", () => {
+  for (const edit of [(t) => { delete t.autoroute; }, (t) => { t.autoroute = false; }]) {
+    const cfg = clone();
+    edit(cfg.tunnels.find((t) => t.id === "te1"));
+    const run = traceOn(cfg, a1a2);
+    assert.equal(run.outcome, "deliver");
+    assert.ok(step(run, "resolve") && !step(run, "autoroute"));
+    assert.equal(run.tunnel, "None: SR-MPLS (IGP)");
+  }
 });
 
 test("After re-optimization: the headend re-signals over PE1 → P2 → PE2 with fresh labels and no bypass", () => {
@@ -116,6 +162,8 @@ test("After re-optimization: the headend re-signals over PE1 → P2 → PE2 with
     const auto = step(run, "autoroute");
     assert.equal(fact(auto, "Path"), "PE1 → P2 → PE2 · dynamic (path-option 20, metric 40)");
     assert.equal(fact(auto, "LSP"), "LSP 2 (make-before-break; LSP 1 torn down)");
+    assert.equal(fact(auto, "FRR"), "node protection requested · unprotected at PE1, P2");
+    assert.match(auto.detail, /LSP 2 is unprotected at PE1, P2/);
     assert.deepEqual(labels(step(run, "impose")), ["lsp:24301", "vpn:24006"], "a new LSP: P2 allocates a new label");
     assert.ok(run.steps.every((s) => !s.packet.some((l) => l.id === "bypass")));
     assert.equal(run.legs, undefined);
@@ -138,6 +186,7 @@ test("frr none: the PLR drops until the headend re-signals", () => {
   assert.equal(run.outcome, "unreachable");
   assert.equal(run.steps.at(-1).id, "stop");
   assert.equal(run.steps.at(-1).at, "p1");
+  assert.match(run.steps.at(-1).check.why, /no entry for the LSP in show mpls traffic-eng fast-reroute database \(no backup assigned\)/);
 });
 
 test("explicit path only (no dynamic fallback): after convergence the tunnel stays down", () => {

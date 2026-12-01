@@ -67,11 +67,11 @@ const MplsRsvp = (() => {
     else if (typeof v==="string"&&v.startsWith("link:")) link=cfg.links.find((l)=>v==="link:"+l.a+"-"+l.b||v==="link:"+l.b+"-"+l.a)??null;
     return {node,link:link?[link.a,link.b]:null};
   }
-  // SPF that avoids a router and/or a set of links (the shared SPF skips one router; links are filtered out of the index).
-  function spfAvoid(cfg,index,from,{node=null,links=[]}={}) {
-    const cut=new Set(links.map(([a,b])=>key(a,b)));
-    const adjacent=new Map([...index.adjacent].map(([id,adj])=>[id,adj.filter(({to})=>!cut.has(key(id,to)))]));
-    return spf(cfg,{...index,adjacent},from,node);
+  // SPF that avoids routers and/or links (both are filtered out of a copy of the index; the shared SPF does the rest).
+  function spfAvoid(cfg,index,from,{nodes=[],links=[]}={}) {
+    const cut=new Set(links.map(([a,b])=>key(a,b))), gone=new Set(nodes.filter(Boolean));
+    const adjacent=new Map([...index.adjacent].map(([id,adj])=>[id,adj.filter(({to})=>!cut.has(key(id,to))&&!gone.has(to))]));
+    return spf(cfg,{...index,adjacent},from,null);
   }
   const metricOf=(index,path)=>path.slice(1).reduce((sum,id,i)=>sum+index.adjacent.get(path[i]).find(({to})=>to===id).metric,0);
   const crosses=(path,fail)=>path.findIndex((id,i)=>i+1<path.length&&(path[i+1]===fail.node||fail.link&&key(id,path[i+1])===key(...fail.link)));
@@ -81,7 +81,7 @@ const MplsRsvp = (() => {
 
   // The LSP the headend signals: instance 1 on the intact network; instance 2 after re-optimization around fail.
   function signal(cfg,index,t,ti,instance,fail) {
-    const avoid={node:fail?.node,links:fail?.link?[fail.link]:[]};
+    const avoid={nodes:[fail?.node],links:fail?.link?[fail.link]:[]};
     const dyn=(how)=>{
       const p=spfAvoid(cfg,index,t.headend,avoid).path(t.tail);
       return p&&{path:p,how,metric:metricOf(index,p)};
@@ -105,7 +105,7 @@ const MplsRsvp = (() => {
     const R=(id)=>index.routers.get(id), N=(id)=>R(id).name;
     const route=fail.node===srcPe.id?null:vrfLookup(cfg,index,vrf,dstIp).best;
     const host=route&&cfg.hosts.find((h)=>h.site===route.site.id&&h.ip===dstIp);
-    const ti=route?(cfg.tunnels??[]).findIndex((t)=>t.headend===srcPe.id&&t.tail===route.pe.id&&t.autoroute!==false):-1;
+    const ti=route?(cfg.tunnels??[]).findIndex((t)=>t.headend===srcPe.id&&t.tail===route.pe.id&&t.autoroute===true):-1;
     if (!route||route.pe.id===srcPe.id||!host||ti<0) return viaIgp(cfg,index,flow,fail,route,srcPe);
     const tunnel=cfg.tunnels[ti], tail=route.pe, converged=Boolean(flow.converged);
     const failText=fail.link?"Link "+N(fail.link[0])+"–"+N(fail.link[1]):fail.node?N(fail.node):null, failLow=failText&&fail.link?"link"+failText.slice(4):failText;
@@ -114,27 +114,38 @@ const MplsRsvp = (() => {
     const lsp1=signal(cfg,index,tunnel,ti,1,null), hit=failText?crosses(lsp1.path,fail):-1;
     const repair=hit>=0&&!converged, reopt=hit>=0&&converged;
     const lsp=reopt?signal(cfg,index,tunnel,ti,2,fail):lsp1;
-    // FRR at the PLR (repair phase): prefer NNHOP with node protection, else NHOP (only when the next hop survived).
-    let bypass=null, why="";
-    if (repair) {
-      const P=lsp1.path, j=hit, plr=P[j], nh=P[j+1], k=P.length-1, bNum=(base,prot)=>"tunnel-te"+(base+100*cfg.routers.findIndex((r)=>r.id===plr)+cfg.routers.findIndex((r)=>r.id===prot));
-      const make=(kind,merge,path,prot)=>({kind,merge,path,prot,name:bNum(kind==="NNHOP"?2000:1000,prot),
-        slot:50+cfg.routers.findIndex((r)=>r.id===prot)+(kind==="NNHOP"?16:0)});
-      if (tunnel.frr==="none") why=tunnel.name+" does not request fast reroute, so "+N(plr)+" has no backup for it.";
-      else {
-        if (tunnel.frr==="node") {
-          const p=j+2<=k?spfAvoid(cfg,index,plr,{node:nh}).path(P[j+2]):null;
-          if (p) bypass=make("NNHOP",P[j+2],p,nh);
-          else why=j+2>k?N(nh)+" is the tail: no NNHOP bypass can protect the tail (that is BGP PIC edge's job). ":"No path from "+N(plr)+" to "+N(P[j+2])+" avoids "+N(nh)+", so there is no NNHOP bypass. ";
-        }
-        if (!bypass&&fail.node!==nh) {
-          const p=spfAvoid(cfg,index,plr,{links:[[plr,nh]]}).path(nh);
-          if (p) bypass=make("NHOP",nh,p,nh);
-          else why+="No path from "+N(plr)+" to "+N(nh)+" avoids the link between them, so there is no NHOP bypass either.";
-        } else if (!bypass) why+=tunnel.frr==="link"?"Link protection only: the NHOP bypass ends on "+N(nh)+", which is down itself.":"An NHOP bypass would end on "+N(nh)+", which is down itself.";
+    // The bypass a PLR has for hop j of an LSP, chosen before any failure (the PLR cannot tell a link failure from a
+    // node failure): NNHOP with node protection when a path avoids the next hop, else NHOP avoiding the link.
+    // avoid: elements already down (re-optimized LSPs are protected only by bypasses that avoid the failure too).
+    const ix=(id)=>cfg.routers.findIndex((r)=>r.id===id);
+    function bypassFor(P,j,avoid={nodes:[],links:[]}) {
+      const plr=P[j], nh=P[j+1], k=P.length-1;
+      const make=(kind,merge,path)=>{
+        const num=(kind==="NNHOP"?2000:1000)+100*ix(plr)+ix(nh), b={kind,merge,path,prot:nh,num,name:"tunnel-te"+num,slot:50+ix(nh)+(kind==="NNHOP"?16:0)};
+        b.out=(i)=>i+1===path.length-1?"pop":rsvpLabel(cfg,path[i+1],b.slot);
+        return b;
+      };
+      if (tunnel.frr==="none") return {why:tunnel.name+" does not request fast reroute, so "+N(plr)+" has no backup for it."};
+      let nnWhy="";
+      if (tunnel.frr==="node") {
+        const p=j+2<=k?spfAvoid(cfg,index,plr,{nodes:[nh,...avoid.nodes],links:avoid.links}).path(P[j+2]):null;
+        if (p) return {bypass:make("NNHOP",P[j+2],p)};
+        nnWhy=j+2>k?N(nh)+" is the tail: no NNHOP bypass can protect the tail (that is BGP PIC edge's job). ":"No path from "+N(plr)+" to "+N(P[j+2])+" avoids "+N(nh)+", so there is no NNHOP bypass. ";
       }
-      if (bypass) bypass.out=(i)=>i+1===bypass.path.length-1?"pop":rsvpLabel(cfg,bypass.path[i+1],bypass.slot);
+      const p=spfAvoid(cfg,index,plr,{nodes:avoid.nodes,links:[[plr,nh],...avoid.links]}).path(nh);
+      if (p) return {bypass:make("NHOP",nh,p),nnWhy};
+      return {nnWhy,why:nnWhy+"No path from "+N(plr)+" to "+N(nh)+" avoids the link between them, so there is no NHOP bypass"+(nnWhy?" either.":".")};
     }
+    let bypass=null, why="", nnWhy="", lost=false;
+    if (repair) {
+      const b=bypassFor(lsp1.path,hit);
+      bypass=b.bypass??null; why=b.why??""; nnWhy=b.nnWhy??"";
+      // An NHOP bypass ends on the next hop: when that router is the failure, the repair cannot work.
+      lost=Boolean(bypass)&&bypass.merge===fail.node;
+    }
+    const failAvoid={nodes:[fail.node],links:fail.link?[fail.link]:[]};
+    const unprotected=reopt&&lsp&&tunnel.frr!=="none"?lsp.path.slice(0,-1).filter((id,j)=>!bypassFor(lsp.path,j,failAvoid).bypass):[];
+    const legged=repair&&bypass&&!lost;
 
     // ---- Nodes and links ----
     const pes=cfg.routers.filter((r)=>r.role==="PE").map(({id})=>id), ps=cfg.routers.filter((r)=>r.role==="P").map(({id})=>id);
@@ -157,18 +168,21 @@ const MplsRsvp = (() => {
     const ip=(ttl)=>({id:"ip",name:"IP",group:O,fields:[["src",src.ip],["dst",dstIp],["TTL",String(ttl)]],approx:["TTL"]});
     const mk=(id,name,bos)=>(label,ttl)=>({id,name,group:G,fields:[["label",String(label)],["TC","0"],["S",bos?"1":"0"],["TTL",String(ttl)]],approx:["label","TC","TTL"]});
     const lspL=mk("lsp","RSVP-TE label ("+tunnel.name+" LSP "+(lsp?.instance??1)+")",false), vpnL=mk("vpn","VPN label",true), byL=mk("bypass","Bypass label ("+(bypass?.name??"")+")",false);
-    const stackOf=(top,ttl)=>[...top,vpnL(route.label,ttl),ip(ttl),l4];
+    // Uniform TTL model: only the top label's TTL moves; a label below keeps its TTL until a pop copies the TTL down.
+    const stackOf=(top,ttl,under=ttl0)=>[...top,vpnL(route.label,top.length?under:ttl),ip(ttl0),l4];
     const lspTop=(label,ttl)=>label==="pop"?[]:[lspL(label,ttl)];
 
     // ---- Steps ----
     const steps=[], xray=new Map();
     const add=(at,id,label,title,detail,facts,check,x,extra)=>{
       const prev=steps.at(-1);
-      steps.push({id,label,title,at,detail,facts,check:{on:N(at),approx:true,...check},...(prev&&prev.at!==at?{hop:true}:{}),...(repair&&bypass?{leg:1}:{}),...extra});
+      steps.push({id,label,title,at,detail,facts,check:{on:N(at),approx:true,...check},...(prev&&prev.at!==at?{hop:true}:{}),...(legged?{leg:1}:{}),...extra});
       if (x) xray.set(id,x);
     };
     const show=(v)=>v==="pop"?"Pop":String(v);
     const tun=tunnelNumber(tunnel), lspNo=(l)=>"LSP "+l.instance;
+    // A midpoint never sees the headend's interface name: it knows the LSP by its signalled identity.
+    const lspShort=(l)=>srcPe.name+"_t"+tun+" ("+lspNo(l)+")", lspId=(l)=>srcPe.name+"_t"+tun+" (tunnel-ID "+tun+", LSP-ID "+l.instance+", source "+srcPe.loopback+")";
     const rts=(list)=>list.length?list.join(", "):"none";
     const result=(outcome,extra={})=>{
       const packet=Xray.walk(steps,[ip(ARRIVAL_TTL),l4],(s)=>xray.get(s.id)??null);
@@ -196,14 +210,14 @@ const MplsRsvp = (() => {
     const sr=sidLabel(cfg,tail);
     const compare="SR: "+(sr===null?"none (no prefix-SID on "+tail.name+")":sr+" on every router")+" · LDP: one local label per router for the FEC · RSVP-TE: one label per router per LSP";
     const frrText=tunnel.frr==="node"?"node protection requested":tunnel.frr==="link"?"link protection requested":"none";
-    const signalText=(l)=>srcPe.name+" sent an RSVP Path message along the ERO "+pathText(l.path)+"; each router answered upstream with a Resv carrying the label it wants to receive ("+resv(l)+"). "+
+    const signalText=(l)=>srcPe.name+" sent an RSVP Path message along the path "+pathText(l.path)+" (ERO: "+l.path.slice(1).map(N).join(", ")+"); each router answered upstream with a Resv carrying the label it wants to receive ("+resv(l)+"). "+
       tail.name+", the tail, asked for implicit-null, so the penultimate hop pops the tunnel label (PHP)."+
       (tunnel.frr!=="none"?" Because fast reroute is requested, the SESSION_ATTRIBUTE asks for local protection and label recording: every hop's label is recorded in the RRO, which is how a PLR learns the label its next-next hop expects.":"");
     const autoFacts=(l)=>[["Tunnel",tunnel.name+" · "+srcPe.name+" → "+tail.name+" ("+tail.loopback+")"],["Path",pathText(l.path)+" · "+howText(l)],
-      ["LSP",l.instance===1?"LSP 1":"LSP 2 (make-before-break; LSP 1 torn down)"],["Resv labels",resv(l)],["FRR",frrText],["Compare",compare]];
+      ["LSP",l.instance===1?"LSP 1":"LSP 2 (make-before-break; LSP 1 torn down)"],["Resv labels",resv(l)],["FRR",frrText+(l.instance===2&&unprotected.length?" · unprotected at "+unprotected.map(N).join(", "):"")],["Compare",compare]];
     const autoIntro="The BGP next hop "+route.nh+" is "+tail.name+"'s loopback, the tail of "+tunnel.name+". With autoroute announce, IS-IS on "+srcPe.name+" uses the tunnel as the next hop for the tail and every prefix behind it, so the VPN route resolves over "+tunnel.name+" instead of the SR or LDP label path. ";
     const autoCheck={cmd:"show mpls traffic-eng tunnels "+tun+" detail",why:"Admin up, Oper up; "+(lsp?"path option "+(lsp.how==="explicit"?"10, type explicit":lsp.how==="fallback"?"20, type dynamic":"10, type dynamic")+" (Basis for Setup)":"no path option can be signalled")+
-      "; Autoroute announce: enabled; Fast Reroute: "+(tunnel.frr==="none"?"Disabled":"Enabled, protection desired")+". show route "+route.nh+"/32 lists it via "+tunnel.name+"."+(repair?" During the repair the headend shows the LSP as rerouted (FRR active at the PLR).":"")};
+      "; Autoroute announce: enabled; Fast Reroute: "+(tunnel.frr==="none"?"Disabled":"Enabled, Protection Desired: "+(tunnel.frr==="node"?"Node":"Any"))+". show route "+route.nh+"/32 lists it via "+tunnel.name+"."+(repair?" During the repair the headend shows the LSP as rerouted (FRR active at the PLR).":"")};
     if (reopt&&!lsp) {
       add(srcPe.id,"autoroute","Autoroute","Tunnel "+tunnel.name+" is down",
         autoIntro+failText+" is on the path "+pathText(lsp1.path)+", and "+(Array.isArray(tunnel.path)&&!tunnel.dynamicFallback?"the tunnel has no other path option (no path-option 20 dynamic), so it cannot be re-signalled.":"CSPF finds no path from "+srcPe.name+" to "+tail.name+" that avoids it."),
@@ -214,9 +228,13 @@ const MplsRsvp = (() => {
       return result("unreachable",{stopText:tunnel.name+" is down"});
     }
     const failNote=!failText?"":hit<0?" The failed "+failLow+" is not on this LSP: nothing changes for it.":repair?
-      " "+failText+" fails on this LSP. The point of local repair reroutes within tens of milliseconds; "+srcPe.name+" learns of it from a PathErr (tunnel locally repaired) and keeps sending on "+lspNo(lsp1)+" until it re-signals.":
+      " "+failText+" fails on this LSP. "+(hit===0?srcPe.name+" is itself the point of local repair: "+(legged?"it switches to its bypass within tens of milliseconds (no PathErr needed) and keeps sending on "+lspNo(lsp1)+" until it re-signals.":
+        lost?"it switches to a bypass that cannot reach the next hop.":"it has no usable bypass, so it drops until it re-signals."):
+        legged?"The point of local repair reroutes within tens of milliseconds; "+srcPe.name+" learns of it from a PathErr (tunnel locally repaired) and keeps sending on "+lspNo(lsp1)+" until it re-signals.":
+        (lost?N(lsp1.path[hit])+" switches to a bypass that cannot reach the next hop.":N(lsp1.path[hit])+" has no bypass for it.")+" "+srcPe.name+" learns of the failure from a PathErr and re-signals."):
       " After the failure ("+failLow+") "+srcPe.name+" received a PathErr, ran CSPF again and signalled LSP 2"+(lsp.how==="fallback"?" with path-option 20 (dynamic), because the explicit path crosses the failure":"")+
-      ". Make-before-break: LSP 2 is set up with shared-explicit reservations while LSP 1 still carries traffic, traffic moves to LSP 2, then LSP 1 is torn down. New LSP, new Resv labels.";
+      ". Make-before-break: LSP 2 is set up with shared-explicit reservations while LSP 1 still carries traffic, traffic moves to LSP 2, then LSP 1 is torn down. New LSP, new Resv labels."+
+      (unprotected.length?" LSP 2 is unprotected at "+unprotected.map(N).join(", ")+": with the failure still present, no bypass there avoids the next hop or the link to it, so a second failure would not be repaired.":"");
     add(srcPe.id,"autoroute","Autoroute","Next hop "+route.nh+" via "+tunnel.name,autoIntro+signalText(lsp)+failNote,autoFacts(lsp),autoCheck);
     const out0=lsp.out(0);
     add(srcPe.id,"impose","Push","Push "+(out0==="pop"?"the VPN label":"two labels"),
@@ -233,14 +251,14 @@ const MplsRsvp = (() => {
       const at=P[i], inL=lsp.out(i-1), outL=lsp.out(i), pen=i===k-1, next=N(P[i+1]);
       ttl--;
       add(at,id,merge?"Merge":pen?"PHP":"Swap",merge?N(at)+" is the merge point: "+(pen?"pop (PHP)":"swap "+inL+" → "+outL):pen?"Pop the tunnel label (PHP)":"Swap "+inL+" → "+outL,
-        (merge?N(at)+" receives label "+inL+", its own label for "+tunnel.name+" "+lspNo(lsp)+", now arriving from the bypass on another interface. Labels are per platform, so the interface does not matter: it switches the packet exactly as before the failure and never learns about the repair. ":
-          N(at)+" switches on the top label "+inL+": the label it allocated for "+tunnel.name+" "+lspNo(lsp)+" in its Resv. ")+
+        (merge?N(at)+" receives label "+inL+", its own label for the LSP "+lspShort(lsp)+", now arriving from the bypass on another interface. Labels are per platform, so the interface does not matter: it switches the packet exactly as before the failure and never learns about the repair. ":
+          N(at)+" switches on the top label "+inL+": the label it allocated for the LSP "+lspShort(lsp)+" in its Resv. ")+
         (pen?tail.name+" asked for implicit-null, so "+N(at)+" pops the tunnel label and sends the packet with only the VPN label.":"It swaps to "+outL+", the label "+next+" asked for: RSVP labels are local, so the value changes at every hop.")+
         " The label TTL is decremented; the IP TTL is not.",
         [["Incoming label",String(inL)],["Outgoing label",pen?"Pop (implicit-null from "+tail.name+")":String(outL)],["Next hop",next]],
-        fwdCheck(at,inL,outL,(merge?"the same entry as before the failure; ":"")+"Prefix or ID: "+tunnel.name+" "+lspNo(lsp)+" from "+srcPe.loopback+", next hop "+next),
+        fwdCheck(at,inL,outL,(merge?"the same entry as before the failure; ":"")+"Prefix or ID: the LSP "+lspId(lsp)+", next hop "+next),
         {stack:stackOf(lspTop(outL,ttl),ttl),read:{lsp:["label"]}},
-        {...(repair&&bypass?{leg:1}:{}),badge:{text:merge?"merge: "+(pen?"pop (PHP)":"swap "+inL+"→"+outL):pen?"pop (PHP)":"swap "+inL+"→"+outL,tone:merge?"permit":"rewrite"}});
+        {badge:{text:merge?"merge: "+(pen?"pop (PHP)":"swap "+inL+"→"+outL):pen?"pop (PHP)":"swap "+inL+"→"+outL,tone:merge?"permit":"rewrite"}});
     };
     let from=1;
     if (repair) {
@@ -250,37 +268,52 @@ const MplsRsvp = (() => {
         add(plr,"stop","No bypass","Dropped at "+plrName+": no bypass",
           plrName+" is the point of local repair for the failure of "+failLow+", but it has no bypass for "+tunnel.name+": "+why.replace(/^No /,"no ")+" Packets are dropped until "+srcPe.name+" re-signals the LSP (After re-optimization) or, if no path is left, the VPN route's next hop disappears.",
           [["PLR",plrName],["Failure",failText],["Result","No bypass → drop"]],
-          {cmd:"show mpls traffic-eng tunnels backup",why:"No bypass on "+plrName+" protects "+tunnel.name+" for this failure; show mpls traffic-eng fast-reroute database lists the LSP without an FRR interface (Status: Ready is absent)."},
+          {cmd:"show mpls traffic-eng tunnels backup",why:"No bypass on "+plrName+" protects "+(hit===0?tunnel.name:"the LSP "+lspId(lsp1))+" for this failure: no entry for the LSP in show mpls traffic-eng fast-reroute database (no backup assigned)."},
           null,{badge:{text:"no bypass at "+plrName,tone:"deny"}});
         return result("unreachable",{stopText:"No bypass at "+plrName});
       }
       const m=P.indexOf(bypass.merge), mergeL=lsp.out(m-1), bTop=bypass.out(0), mergeName=N(bypass.merge);
       if (hit>0) ttl--;
-      add(plr,"frr","FRR",plrName+" repairs: swap to the merge point's label, push the bypass",
+      const plrTtl=ttl, under=mergeL==="pop"?plrTtl:ttl0;
+      const frrTop=(t)=>[...(bTop==="pop"?[]:[byL(bTop,t)]),...lspTop(mergeL,t)];
+      if (lost) {
+        const nhName=N(P[hit+1]), left=signal(cfg,index,tunnel,ti,2,fail);
+        const lostText="lost: bypass ends on "+nhName;
+        add(plr,"stop","Lost","Lost: "+bypass.name+" ends on "+nhName,
+          plrName+" only sees its link to "+nhName+" go down and cannot tell a link failure from a node failure. "+
+          (tunnel.frr==="node"&&hit+2<=k?"No path to "+N(P[hit+2])+" avoids "+nhName+", so its":nnWhy+"Its")+" only backup is the NHOP bypass "+bypass.name+" ("+pathText(bypass.path)+"). "+
+          plrName+" switches to it, but it ends on "+nhName+", which is down: the traffic is lost until "+srcPe.name+" re-signals"+(left?".":", and here no path is left."),
+          [["PLR",plrName],["Bypass",bypass.name+" (NHOP) · "+pathText(bypass.path)],["Merge point",nhName+" · down"],["Result","Lost in the bypass"]],
+          {cmd:"show mpls traffic-eng fast-reroute database",why:(hit===0?"Tunnel head entry "+tunnel.name:"Protected LSP "+lspId(lsp1))+": FRR intf/label "+bypass.name+":"+show(mergeL)+", Status Active, but the merge point "+nhName+" is down."},
+          {stack:stackOf(frrTop(ttl),ttl,under),read:{lsp:["label"]}},{badge:{text:lostText,tone:"deny"}});
+        return result("unreachable",{stopText:lostText});
+      }
+      add(plr,"frr","FRR",plrName+" repairs: "+(hit===0?"impose the merge point's label on the bypass":"swap to the merge point's label, push the bypass"),
         failText+" is down and "+plrName+" is the point of local repair. "+(bypass.kind==="NNHOP"?
           "Node protection: "+plrName+" uses its NNHOP bypass "+bypass.name+" to "+mergeName+", the next-next hop, avoiding "+N(bypass.prot)+". "+mergeName+" expects label "+show(mergeL)+" for this LSP: "+plrName+" learned it from the RRO in the Resv (label recording). ":
-          (tunnel.frr==="node"?"Node protection was requested, but "+why.replace(/^No /,"no ")+plrName+" falls back to link protection: ":"Link protection: ")+
+          (tunnel.frr==="node"?"Node protection was requested, but "+nnWhy.replace(/^No /,"no ")+plrName+" falls back to link protection: ":"Link protection: ")+
           plrName+" uses its NHOP bypass "+bypass.name+" to "+mergeName+", the next hop, avoiding the failed link. "+mergeName+" expects label "+show(mergeL)+" for this LSP, the label "+plrName+" was already sending. ")+
-        plrName+" swaps "+inL+" → "+show(mergeL)+" and "+(bTop==="pop"?"would push the bypass label on top, but the bypass is one hop and "+mergeName+" asked for implicit-null, so no extra label is added: the packet simply leaves on the bypass's interface.":"pushes the bypass label "+bTop+" on top (the label "+N(bypass.path[1])+" asked for in the bypass's Resv).")+
+        plrName+(hit===0?" imposes "+show(mergeL)+" instead of "+inL+" and ":" swaps "+inL+" → "+show(mergeL)+" and ")+(bTop==="pop"?"would push the bypass label on top, but the bypass is one hop and "+mergeName+" asked for implicit-null, so no extra label is added: the packet simply leaves on the bypass's interface.":"pushes the bypass label "+bTop+" on top (the label "+N(bypass.path[1])+" asked for in the bypass's Resv).")+
         (hit===0?" In hardware this is a single rewrite: the headend's tunnel adjacency switches to its pre-installed backup.":"")+
-        " Facility backup: the same bypass protects every LSP that crosses "+(bypass.kind==="NNHOP"?N(bypass.prot):"this link")+".",
+        " Facility backup: the same bypass protects every LSP that "+(bypass.kind==="NNHOP"?"goes through "+N(bypass.prot)+" to "+mergeName:"crosses this link")+".",
         [["PLR",plrName],["Bypass",bypass.name+" ("+bypass.kind+") · "+pathText(bypass.path)],["Merge point",mergeName+" · expects "+show(mergeL)+(bypass.kind==="NNHOP"?" (from the RRO)":"")],
           ["Label stack",[...(bTop==="pop"?[]:[bTop]),...(mergeL==="pop"?[]:[mergeL]),route.label].join(" | ")+" (top first)"],
           ["Headend",srcPe.name+" keeps sending on "+lspNo(lsp1)+" until it re-signals"]],
-        {cmd:"show mpls traffic-eng fast-reroute database",why:"Protected LSP "+tunnel.name+": In-label "+inL+", Out intf/label toward "+N(P[hit+1])+":"+show(lsp.out(hit))+", FRR intf/label "+bypass.name+":"+show(mergeL)+", Status Active. show mpls traffic-eng tunnels backup lists "+bypass.name+" protecting it."},
-        {stack:stackOf([...(bTop==="pop"?[]:[byL(bTop,ttl)]),...lspTop(mergeL,ttl)],ttl),read:{lsp:["label"]}},
-        {leg:2,badge:{text:"swap "+inL+"→"+show(mergeL)+(bTop==="pop"?" (bypass PHP)":", push "+bTop),tone:"rewrite"}});
+        {cmd:"show mpls traffic-eng fast-reroute database",why:(hit===0?"Tunnel head entry "+tunnel.name+":":"Protected LSP "+lspId(lsp1)+": In-label "+inL+",")+" Out intf/label toward "+N(P[hit+1])+":"+show(lsp.out(hit))+", FRR intf/label "+bypass.name+":"+show(mergeL)+", Status Active. show mpls traffic-eng tunnels backup lists "+bypass.name+" protecting it."},
+        {stack:stackOf(frrTop(ttl),ttl,under),read:{lsp:["label"]}},
+        {leg:2,badge:{text:hit===0?"impose "+(bTop==="pop"?"":bTop+" | ")+show(mergeL):"swap "+inL+"→"+show(mergeL)+(bTop==="pop"?" (bypass PHP)":", push "+bTop),tone:"rewrite"}});
       // Through the bypass: swaps, then its penultimate hop pops the bypass label.
       let bs=0;
+      const byId=plrName+"_t"+bypass.num+" (tunnel-ID "+bypass.num+", source "+R(plr).loopback+")";
       for (let b=1;b<bypass.path.length-1;b++) {
         const at=bypass.path[b], bin=bypass.out(b-1), bout=bypass.out(b), pen=b===bypass.path.length-2;
         ttl--;
         add(at,pen?"bypass-pop":"bypass-"+(++bs),pen?"PHP":"Swap",pen?"Pop the bypass label (PHP)":"Swap bypass label "+bin+" → "+bout,
-          N(at)+" switches on the bypass label "+bin+" ("+bypass.name+"), unaware of the LSP underneath. "+(pen?mergeName+", the bypass tail, asked for implicit-null, so "+N(at)+" pops the bypass label: the merge point's label "+show(mergeL)+" is on top again.":"It swaps to "+bout+".")+
+          N(at)+" switches on the bypass label "+bin+" (the bypass LSP "+plrName+"_t"+bypass.num+"), unaware of the LSP underneath. "+(pen?mergeName+", the bypass tail, asked for implicit-null, so "+N(at)+" pops the bypass label: the merge point's label "+show(mergeL)+" is on top again.":"It swaps to "+bout+".")+
           " The label TTL is decremented.",
-          [["Incoming label",bin+" ("+bypass.name+")"],["Outgoing label",pen?"Pop":String(bout)],["Next hop",N(bypass.path[b+1])]],
-          fwdCheck(at,bin,bout,"Prefix or ID: "+bypass.name+" from "+R(plr).loopback+", next hop "+N(bypass.path[b+1])),
-          {stack:stackOf(pen?lspTop(mergeL,ttl):[byL(bout,ttl),...lspTop(mergeL,ttl)],ttl),read:{bypass:["label"]}},
+          [["Incoming label",bin+" (bypass "+plrName+"_t"+bypass.num+")"],["Outgoing label",pen?"Pop":String(bout)],["Next hop",N(bypass.path[b+1])]],
+          fwdCheck(at,bin,bout,"Prefix or ID: the bypass LSP "+byId+", next hop "+N(bypass.path[b+1])),
+          {stack:pen?stackOf(lspTop(mergeL,ttl),ttl,under):stackOf([byL(bout,ttl),...lspTop(mergeL,plrTtl)],ttl,under),read:{bypass:["label"]}},
           {leg:2,badge:{text:pen?"pop bypass (PHP)":"swap "+bin+"→"+bout,tone:"rewrite"}});
       }
       if (m<k) lspHop(m,"merge",true);
@@ -295,10 +328,10 @@ const MplsRsvp = (() => {
       " The IP TTL is set from the label TTL.",
       [["VPN label",route.label+" (illustrative)"],["Result",route.prefix+" → CE on "+route.site.interface]],
       {cmd:"show mpls forwarding labels "+route.label,why:route.vrf.labelMode==="per-vrf"?"Per-VRF Aggr[V] for "+route.vrf.name+".":"Outgoing Label Unlabelled, Prefix or ID "+route.prefix+"[V], via the CE on "+route.site.interface+"."},
-      {stack:[ip(ttl),l4]},{...(repair?{leg:1}:{}),badge:{text:route.label+" → "+route.vrf.name,tone:"permit"}});
+      {stack:[ip(ttl),l4]},{badge:{text:route.label+" → "+route.vrf.name,tone:"permit"}});
     add(tail.id,"deliver","Deliver","Deliver to "+host.name,tail.name+" sends the IP packet out of "+route.site.interface+" (VRF "+route.vrf.name+") to the CE, which delivers it to "+host.name+".",
       [["Interface",route.site.interface],["Host",host.name+" · "+dstIp]],
-      {cmd:"show arp vrf "+route.vrf.name,why:"The CE's address on "+route.site.interface+" is Dynamic ARPA (the twin does not hold the CE's addresses)."},null,repair?{leg:1}:{});
+      {cmd:"show arp vrf "+route.vrf.name,why:"The CE's address on "+route.site.interface+" is Dynamic ARPA (the twin does not hold the CE's addresses)."});
     return result("deliver",repair?{legs:[{label:"Primary LSP · "+tunnel.name},{label:"Bypass · "+bypass.name}]}:{});
   }
 
@@ -340,14 +373,14 @@ const MplsRsvp = (() => {
         "show mpls traffic-eng tunnels 1 detail  ({routers.pe1.name}: FRR active downstream, still the same LSP ID)",
         "show running-config mpls traffic-eng  ({routers.p1.name}: auto-tunnel backup; interfaces with auto-tunnel backup)"]},
     {id:"frr-node",group:"Fast reroute",title:"Node protection: NNHOP bypass",
-      summary:"P1 fails. PE1 is the point of local repair: its NNHOP bypass goes straight to P2 over the PE1–P2 link, avoiding P1. PE1 swaps to the label P2 expects, learned from the RRO (label recording); the bypass is one hop, so its implicit-null adds no label. When P2 fails, no bypass from P1 avoids it: the packet is dropped until re-optimization finds a path, and here there is none.",
+      summary:"P1 fails. PE1 is the point of local repair: its NNHOP bypass goes straight to P2 over the PE1–P2 link, avoiding P1. PE1 swaps to the label P2 expects, learned from the RRO (label recording); the bypass is one hop, so its implicit-null adds no label. When P2 fails, P1 only sees its link to P2 go down and cannot tell a link failure from a node failure: no path to PE2 avoids P2, so it switches to its NHOP bypass, which ends on P2 itself. The traffic is lost until PE1 re-signals, and here no path is left.",
       presets:[{id:"node-p1",label:"A1 → A2, P1 down",flow:{...a1a2,unavailableSpine:"p1"}},
-        {id:"node-p2",label:"A1 → A2, P2 down",flow:{...a1a2,unavailableSpine:"p2"}}],
+        {id:"node-p2",label:"A1 → A2, P2 down (lost)",flow:{...a1a2,unavailableSpine:"p2"}}],
       verify:["show mpls traffic-eng fast-reroute database  ({routers.pe1.name}: {tunnels.te1.name} protected by the NNHOP bypass to {routers.p2.name})",
         "show rsvp session destination {routers.pe2.loopback} detail  ({routers.pe1.name}: the RRO with labels: {routers.p2.name}'s label is the one the PLR swaps to)",
         "show mpls traffic-eng tunnels backup  ({routers.pe1.name}: auto-tunnel backup avoiding {routers.p1.name}, NNHOP)"]},
     {id:"reopt",group:"Fast reroute",title:"After re-optimization (make-before-break)",
-      summary:"Once the headend learns of the failure (PathErr), it re-signals tunnel-te1: the explicit path crosses the failure, so path-option 20 (dynamic) gives PE1 → P2 → PE2. LSP 2 is set up before LSP 1 is torn down, with fresh Resv labels, and the bypass is no longer used.",
+      summary:"Once the headend learns of the failure (PathErr), it re-signals tunnel-te1: the explicit path crosses the failure, so path-option 20 (dynamic) gives PE1 → P2 → PE2. LSP 2 is set up before LSP 1 is torn down, with fresh Resv labels, and the bypass is no longer used. On this topology LSP 2 is unprotected: with the failure still present, no bypass avoids P2 or the PE1–P2 link.",
       presets:[{id:"reopt-link",label:"A1 → A2, P1–P2 down, re-optimized",flow:{...a1a2,unavailableSpine:"link:p1-p2",converged:true}},
         {id:"reopt-node",label:"A1 → A2, P1 down, re-optimized",flow:{...a1a2,unavailableSpine:"p1",converged:true}}],
       verify:["show mpls traffic-eng tunnels 1 detail  ({routers.pe1.name}: path option 20 dynamic in use, a new LSP ID, reoptimization history)",
@@ -384,8 +417,8 @@ const MplsRsvp = (() => {
     flowFacts:(run)=>[["VRF",run.vrfName+" on "+run.srcPeName+" · RD "+run.rd],["Tunnel",run.tunnel??"None"],["Phase",run.phase??"—"],["Destination",run.host]],
     notes:["The RSVP-TE flavor models IOS XR traffic engineering over the same lab. A tunnel (interface tunnel-te) has a headend, a tail, a path (strict explicit, or dynamic: CSPF on IGP metrics) and optionally fast reroute. "+
       "The headend sends RSVP Path messages along the ERO; each router answers upstream with a Resv carrying the label it wants to receive for that LSP, so labels are local and change at every hop, like LDP but per LSP. The tail asks for implicit-null (PHP). "+
-      "Autoroute announce lets the IGP use the tunnel for the tail and everything behind it, so a VPNv4 route whose next hop is the tail rides the tunnel: tunnel label on top, VPN label below. A PE that heads no tunnel to the next hop uses the IGP's label path (the L3VPN + SR walk). "+
-      "Fast reroute is facility backup with automatic bypass tunnels (auto-tunnel backup) at every point of local repair (PLR): an NHOP bypass to the next hop avoiding the link (link protection) and, with node protection, an NNHOP bypass to the next-next hop avoiding the next hop; an LSP that asks for node protection uses the NNHOP bypass when one exists, else the NHOP bypass. "+
+      "Autoroute announce (off by default on IOS XR: autoroute announce under the tunnel; autoroute: true in the lab) lets the IGP use the tunnel for the tail and everything behind it, so a VPNv4 route whose next hop is the tail rides the tunnel: tunnel label on top, VPN label below. A PE that heads no tunnel to the next hop uses the IGP's label path (the L3VPN + SR walk). "+
+      "Fast reroute is facility backup with automatic bypass tunnels (auto-tunnel backup) at every point of local repair (PLR): an NHOP bypass to the next hop avoiding the link (link protection) and, with node protection, an NNHOP bypass to the next-next hop avoiding the next hop; an LSP that asks for node protection uses the NNHOP bypass when one exists, else the NHOP bypass. A PLR only sees its link go down and cannot tell a link failure from a node failure, so an NHOP bypass used when the next hop itself failed ends on a dead router and the traffic is lost. "+
       "On a failure the PLR swaps the LSP label to the label the merge point expects (for an NNHOP bypass it learned that label from the RRO, label recording) and pushes the bypass label; the bypass's penultimate hop pops it, and the merge point switches the packet as if nothing had happened. "+
       "The headend keeps sending on the same LSP until it re-signals: the After re-optimization option shows the new LSP (make-before-break, new labels, no bypass); an explicit path that crosses the failure falls back to path-option 20 (dynamic).",
       "Simplifications: no CSPF constraints (bandwidth, affinity, SRLG, admin weights): CSPF here is IS-IS SPF on metrics, ties keep the first path found. No bandwidth admission or preemption, no LDP over RSVP, no one-to-one backup (detour LSPs), no auto-tunnel mesh, no forwarding adjacency, no soft preemption or path-protection. "+

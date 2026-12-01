@@ -265,7 +265,7 @@ SR labels, the S bit, push, swap and pop are exact; VPN and LDP label values and
 
 ### RSVP-TE and fast reroute
 
-Pick **MPLS ▾ → RSVP-TE + FRR** (or open `?tech=mpls&flavor=rsvp`). Same lab, plus two tunnels with autoroute announce: **tunnel-te1** PE1 → PE2 on the strict explicit path PE1 → P1 → P2 → PE2 (path-option 10, with path-option 20 dynamic for re-optimization), node protection; **tunnel-te2** PE1 → PE3 on a dynamic path, link protection. Each router hands out its own RSVP label in the Resv (illustrative: 24100 + 100 × the router's order + a slot per LSP, marked ≈); the tail asks for implicit-null. Bypass tunnels are automatic (auto-tunnel backup). Pick a router or a link under **Unavailable router or link**; **After re-optimization** shows the LSP the headend re-signals.
+Pick **MPLS ▾ → RSVP-TE + FRR** (or open `?tech=mpls&flavor=rsvp`). Same lab, plus two tunnels with autoroute announce (off by default on IOS XR, so the lab sets `autoroute: true`): **tunnel-te1** PE1 → PE2 on the strict explicit path PE1 → P1 → P2 → PE2 (path-option 10, with path-option 20 dynamic for re-optimization), node protection; **tunnel-te2** PE1 → PE3 on a dynamic path, link protection. Each router hands out its own RSVP label in the Resv (illustrative: 24100 + 100 × the router's order + a slot per LSP, marked ≈); the tail asks for implicit-null. Bypass tunnels are automatic (auto-tunnel backup). Pick a router or a link under **Unavailable router or link**; **After re-optimization** shows the LSP the headend re-signals.
 
 | Source → destination | Input | Expected result in the sample |
 | --- | --- | --- |
@@ -274,9 +274,9 @@ Pick **MPLS ▾ → RSVP-TE + FRR** (or open `?tech=mpls&flavor=rsvp`). Same lab
 | A1 → A3 | TCP/443 | tunnel-te2, dynamic path PE1 → P1 → P2 → P3 → PE3 (metric 40): push 24202 \| 24006, swaps 24302 and 24502, P3 pops; delivered (RSVP needs neither LDP on P3 nor a prefix-SID on PE3) |
 | A1 → A2 | TCP/443, link P1–P2 down | PLR P1 has no NNHOP bypass (no path to PE2 avoids P2), so it uses its NHOP bypass tunnel-te1102 P1 → PE1 → P2: swap 24200 → 24300 (the merge point's label), push 24152 → 24152 \| 24300 \| 24006; PE1 pops the bypass label (PHP); P2, the merge point, pops 24300 (PHP); delivered |
 | A1 → A3 | TCP/443, link P1–P2 down | The same bypass (facility backup): P1 swaps 24202 → 24302, pushes 24152; PE1 pops it; P2 merges and swaps 24302 → 24502; delivered |
-| A1 → A2 | TCP/443, P1 down | PLR PE1 (the headend): NNHOP bypass tunnel-te2001 PE1 → P2; swap 24200 → 24300 (P2's label, from the RRO); the one-hop bypass adds no label (implicit-null) → 24300 \| 24006; P2 merges and pops; delivered |
-| A1 → A2 | TCP/443, P2 down | No bypass at P1 avoids P2 (NNHOP impossible, the NHOP is down): dropped at P1 |
-| A1 → A2 | TCP/443, link P1–P2 or P1 down, after re-optimization | The explicit path crosses the failure: path-option 20 gives PE1 → P2 → PE2 (metric 40); LSP 2 (make-before-break) with a new label: push 24301 \| 24006; P2 pops; no bypass; delivered |
+| A1 → A2 | TCP/443, P1 down | PLR PE1 (the headend, no PathErr needed): NNHOP bypass tunnel-te2001 PE1 → P2; PE1 imposes 24300 (P2's label, from the RRO) instead of 24200; the one-hop bypass adds no label (implicit-null) → 24300 \| 24006; P2 merges and pops; delivered |
+| A1 → A2 | TCP/443, P2 down | P1 sees only its link to P2 go down and cannot tell link from node failure; no path to PE2 avoids P2, so it switches to its NHOP bypass tunnel-te1102 (P1 → PE1 → P2), which ends on dead P2: lost until PE1 re-signals, and no path is left |
+| A1 → A2 | TCP/443, link P1–P2 or P1 down, after re-optimization | The explicit path crosses the failure: path-option 20 gives PE1 → P2 → PE2 (metric 40); LSP 2 (make-before-break) with a new label: push 24301 \| 24006; P2 pops; no bypass; delivered. LSP 2 is unprotected here (no bypass avoids P2 or the PE1–P2 link) |
 
 Not modelled: CSPF constraints (bandwidth, affinity, SRLG), admission and preemption, LDP over RSVP, one-to-one backup (detours), auto-mesh and path protection; the flavor's **Model scope** panel lists the rest.
 
