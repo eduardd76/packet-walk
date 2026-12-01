@@ -1,11 +1,12 @@
 "use strict";
-// The Cisco ASA snapshot the dialect work must not change: every preset's run and the texts the app shows.
-// node tech/firewall/baseline.js > tech/firewall/asa-baseline.json regenerates it (only for an intended ASA change).
+// A dialect's snapshot that later dialect work must not change: every preset's run and the texts the app shows.
+// node tech/firewall/baseline.js > tech/firewall/asa-baseline.json regenerates the Cisco ASA one, and
+// node tech/firewall/baseline.js panos > tech/firewall/panos-baseline.json the PAN-OS one (only for an intended change).
 const PacketWalk = require("../../core/registry.js");
 require("./pack.js");
 
-function snapshot() {
-  const tech = PacketWalk.tech("firewall", "asa"), ui = tech.ui, cfg = tech.sample, index = tech.validate(cfg);
+function snapshot(dialect = "asa") {
+  const tech = PacketWalk.tech("firewall", dialect), ui = tech.ui, cfg = tech.sample, index = tech.validate(cfg);
   const runs = {};
   for (const u of tech.useCases.packs) for (const p of u.presets) {
     const {dialect, ...run} = tech.trace(cfg, index, tech.useCases.resolveFlow(p, cfg));
@@ -21,5 +22,5 @@ function snapshot() {
         reason: tech.useCases.unavailableReason?.(p, cfg) ?? null}))}))};
   return JSON.parse(JSON.stringify({texts, runs}));
 }
-if (require.main === module) process.stdout.write(JSON.stringify(snapshot(), null, 1) + "\n");
+if (require.main === module) process.stdout.write(JSON.stringify(snapshot(process.argv[2] ?? "asa"), null, 1) + "\n");
 module.exports = snapshot;
