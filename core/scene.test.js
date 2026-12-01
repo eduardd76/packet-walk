@@ -83,3 +83,17 @@ test("a dropped branch stays red after the walk moves on; a linear run has no su
   run.steps.push({...run.steps[5], id: "after", from: "replicate", drop: undefined, result: undefined, to: undefined});
   assert.ok(draw(run, run.steps.length - 1).strokes.some((s) => s.color === "#b0565c"), "the earlier dropped branch keeps a dim red path");
 });
+
+test("radio and tunnel links: their own strokes and labels; a run without them has none of either", () => {
+  const plain = branchFixture(), styled = branchFixture();
+  plain.revision = styled.revision = 1;
+  styled.links = [["web", "r1", {kind: "radio", label: "Gi1/0/1"}], ...styled.links.slice(1), ["r1", "r3", {kind: "tunnel", label: "CAPWAP 5246/5247"}]];
+  const a = draw(plain, 1), b = draw(styled, 1);
+  assert.ok(b.calls.some(([k]) => k === "arc"), "radio waves are arcs");
+  assert.ok(b.strokes.some((s) => /rgba\(92,200,230/.test(s.color)), "radio: cyan");
+  assert.ok(b.strokes.some((s) => /rgba\(178,140,255/.test(s.color)), "tunnel: violet");
+  assert.ok(b.calls.some(([k, text]) => k === "fillText" && text === "CAPWAP 5246/5247"), "the tunnel is labelled");
+  assert.equal(b.calls.filter(([k, text]) => k === "fillText" && text === "Gi1/0/1").length, 1, "a radio label equal to the port label is drawn once");
+  assert.ok(!a.strokes.some((s) => /rgba\((92,200,230|178,140,255)/.test(s.color)), "nothing of either without them");
+  assert.ok(!a.calls.some(([k]) => k === "arc"));
+});
