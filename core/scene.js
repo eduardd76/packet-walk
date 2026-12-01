@@ -401,6 +401,13 @@ function createScene(canvas, onSelect) {
         // an ember accent it takes that colour. A control-plane link ({kind:"control"}): thin, dashed and dim, so a
         // controller never looks like part of the data path (SD-WAN: the edges' sessions to vSmart).
         if (style?.kind==="control") { line(xyz(a),xyz(b),faint?"rgba(124,246,201,.12)":"rgba(124,246,201,.30)",1,[3,5]); continue; }
+        // An STP-blocked link ({kind:"blocked"}, an alternate/blocking port): amber dashes and a ⊘ at its midpoint.
+        if (style?.kind==="blocked") {
+          const pa=xyz(a), pb=xyz(b), mid=pa.map((v,i)=>(v+pb[i])/2);
+          line(pa,pb,"rgba(240,180,92,.7)",1.5,[5,5]);
+          put("⊘ "+(style.label??"blocked"),[mid[0],mid[1]+.35,mid[2]],"#f0c27a",small?8:10,3,{alts:[[mid[0],mid[1]+.7,mid[2]]]});
+          continue;
+        }
         // A failed link ({kind:"down"}, e.g. MPLS fast reroute): broken red dashes and a ✕ at its midpoint.
         if (style?.kind==="down") {
           const pa=xyz(a), pb=xyz(b), mid=pa.map((v,i)=>(v+pb[i])/2);
