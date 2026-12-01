@@ -409,3 +409,6 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 .top .tab-menu-list a[aria-current]::before{content:"● ";font-size:9px;vertical-align:2px}
 @media(prefers-reduced-motion:reduce){.tab-menu-list{transition:opacity .1s ease}.tab-menu-list[hidden]{transform:none}}
 @media(max-width:1200px){.top .tab-menu-button{padding:6px 9px;font-size:12px}}
+/* The flavor inside the active tab: same pill, a lighter weight so "MPLS" still leads. */
+.tab-menu-button .tab-flavor{font-weight:500}
+.tab-menu-button .tab-caret{font-size:.85em;opacity:.8}

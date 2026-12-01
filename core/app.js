@@ -852,7 +852,10 @@ function renderTechChrome() {
   // A technology with flavors is a menu button (name ▾) whose items are its flavors.
   for (const t of all.filter((t)=>PacketWalk.flavors(t.id).length>1)) {
     const link=[...$("tech-tabs").children].find((a)=>a.textContent===t.name);
-    const wrap=el("span","tab-menu"), button=el("button","tab-menu-button",t.name+" ▾"), menu=el("div","tab-menu-list");
+    // The active technology's tab names the flavor you are on (MPLS · SR-TE + TI-LFA ▾); others show just the name.
+    const wrap=el("span","tab-menu"), button=el("button","tab-menu-button",t.name), menu=el("div","tab-menu-list");
+    if (t.id===tech.id&&tech.flavorLabel) button.append(el("span","tab-flavor"," · "+tech.flavorLabel));
+    button.append(el("span","tab-caret"," ▾"));
     button.type="button"; button.setAttribute("aria-haspopup","true"); button.setAttribute("aria-expanded","false");
     if (t.id===tech.id) button.setAttribute("aria-current","page");
     menu.setAttribute("role","menu"); menu.hidden=true;
