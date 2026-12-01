@@ -231,6 +231,64 @@ const MplsLab = (() => {
     }
   }
 
+  // ---- The same, in Nokia SR OS (7750 SR, MD-CLI, SR OS 24.x): one show command per step, filled from the trace ----
+  // A VRF is a VPRN service (numeric service-id, customer "1") whose CE interface sits on a SAP; a received VPN-IPv4
+  // route resolves its next hop only through the tunnel table (auto-bind-tunnel), never the route table. Output
+  // wording is from memory (≈).
+  const srRt=(list)=>list.map((rt)=>"target:"+rt).join(" ");
+  function checkForSros(s,c) {
+    const on=c.nodes[s.at]?.label??c.srcPe.name;
+    const ck=(cmd,why,approx=true,where=on)=>({on:where,cmd,why,approx});
+    const vrf=c.vrf.name, r=c.route, svc=c.svcOf(c.vrf), owner=c.ldp?"ldp":"isis (0)", tunneled=c.ldp?"LDP":"SR-ISIS";
+    const hop=c.hops.find((h)=>h.step===s.id);
+    const bgp=(x)=>"show router bgp routes vpn-ipv4 "+x.prefix+" hunt";
+    const ce=(site)=>"interface \"to-ce-"+site.id+"\" (sap "+site.interface+")";
+    const filter="auto-bind-tunnel resolution filter with resolution-filter "+(c.ldp?"ldp true":"sr-isis true");
+    switch (s.id) {
+      case "ingress": return ck("show service id "+svc+" base",
+        "Service "+svc+", type VPRN, customer 1, name "+vrf+": "+ce(c.srcSite)+" is up, so packets from this CE are looked up in VPRN "+vrf+". Configured as vprn \""+vrf+"\" service-id "+svc+" customer \"1\" with route-distinguisher "+c.vrf.rd+" and vrf-target (or vrf-import and vrf-export policies) under bgp-ipvpn mpls.",false);
+      case "lookup":
+        if (!r) return ck("show router "+svc+" route-table "+c.dstIp,"No entry: VPRN "+vrf+"'s route table holds no route that covers "+c.dstIp+".");
+        if (c.local) return ck("show router "+svc+" route-table "+c.dstIp,"The route to "+r.prefix+" is the CE's, on "+ce(r.site)+": the packet never enters the core.");
+        if (c.nhDown) return ck(bgp(r),"The path from "+r.nh+" is not used: its next hop is unreachable (no tunnel to "+r.nh+" once its /32 leaves the IGP), and once the BGP session to it drops the route is withdrawn. Nothing for "+r.prefix+" is in VPRN "+vrf+"'s route table.");
+        if (c.noLabel) return ck(bgp(r),"RIB In: "+r.prefix+" from "+r.nh+", route distinguisher "+r.rd+", label "+r.label+", communities "+srRt(r.export)+", but the next hop is unresolved: there is no tunnel to "+r.nh+" in the tunnel table (next step), so the route is not in VPRN "+vrf+"'s route table.");
+        return ck("show router "+svc+" route-table "+r.prefix+" extensive",r.prefix+" via BGP VPN: Next Hop "+r.nh+" (tunneled:"+tunneled+"), VPN label "+r.label+" (route distinguisher "+r.rd+", communities "+srRt(r.export)+"; "+bgp(r)+" on "+c.srcPe.name+" lists it). The next hop resolves through the tunnel table (next step), never the route table.");
+      case "resolve":
+        if (!c.ldp&&!c.sid) return ck("show router tunnel-table "+r.nh+"/32","No entry: "+r.pe.name+" advertises no node SID for its system address "+r.nh+", so there is no SR-ISIS tunnel to it, and the VPRN's "+filter+" finds nothing to resolve the VPN-IPv4 next hop with (never the route table).");
+        if (c.ldp&&c.ldpBreak===0) return ck("show router ldp session",c.srcPe.name+" runs no LDP: no sessions, no LDP tunnels in the tunnel table, so the VPN-IPv4 route is unresolved.");
+        if (c.ldp&&c.ldpBreak>0) return ck("show router tunnel-table "+r.nh+"/32","No entry: no LDP tunnel to "+r.nh+". SR OS LDP uses ordered control: "+c.breaker.name+" runs no LDP, so the router before it never receives a label for "+r.nh+"/32 and advertises none upstream; show router ldp bindings active prefixes prefix "+r.nh+"/32 on "+c.srcPe.name+" lists nothing. The VPN-IPv4 route stays unresolved.");
+        return ck("show router tunnel-table "+r.nh+"/32",Dialects.srosTunnel(c.cfg,r.pe,owner,c.tunnelPref,c.next.name,c.metric)+(c.path.length===2?": "+r.pe.name+" is the next hop and asked for "+(c.expNull?"explicit-null, so label 0 goes on top":"implicit-null, so no transport label is pushed"):
+          ", label "+c.out(0))+". The VPRN's "+filter.replace("auto-bind-tunnel resolution filter with ","auto-bind-tunnel resolution filter and ")+" lets BGP resolve the VPN-IPv4 next hop here, in the tunnel table, never the route table"+(c.ldp?"; LDP (Pref 9) beats SR-ISIS (Pref 11) unless tunnel-table-pref is lowered under IS-IS segment-routing.":
+          " (SR-ISIS preference 11; LDP 9 would win if both ran)."),c.path.length===2||c.ldp);
+      case "impose": return ck("show router fp-tunnel-table 1 "+r.nh+"/32",r.nh+"/32 via "+c.next.name+", "+(c.imposed.length>1?"label "+c.imposed[0]+" ("+tunneled+")":"no transport label (implicit-null)")+"; the VPN label "+r.label+" goes underneath (S=1). "+bgp(r)+" on "+c.srcPe.name+" shows that VPN label, received from "+r.nh+".");
+      case "unlabelled": return ck("show router ldp bindings active prefixes prefix "+r.nh+"/32","No label from "+hop.nextName+": the router removes the label stack and sends a plain IP packet.");
+      case "vpn-label": return ck(bgp(r),c.perVrf?"Advertised with label "+r.label+" for VPRN "+vrf+": label-mode vrf (the SR OS default), one label per VPRN, so "+on+" pops it and does an IP lookup in VPRN "+vrf+".":
+        "Advertised with label "+r.label+" for "+r.prefix+": the lab's per-prefix label reads as label-mode next-hop under bgp-ipvpn mpls (one label per CE next hop): "+on+" pops it and sends the packet straight to the CE on "+r.site.interface+", no IP lookup. SR OS's default is label-mode vrf (one label per VPRN, then an IP lookup).");
+      case "egress-lookup": return ck("show router "+c.svcOf(r.vrf)+" route-table "+c.dstIp,r.prefix+" via the CE on "+ce(r.site)+".");
+      case "deliver": return ck("show router "+c.svcOf(r.vrf)+" arp","The CE's address on interface \"to-ce-"+r.site.id+"\": "+on+" rewrites the Ethernet header to the CE's MAC (the twin does not hold the CE's addresses).");
+      case "stop":
+        if (c.srcDown) return ck("show router isis adjacency","On a neighbour: no adjacency to "+c.srcPe.name+" any more; show router bgp summary on the other PEs shows the session to "+c.srcPe.loopback+" down (Active or Connect).",true,c.neighbour);
+        if (!r&&c.rtMiss) return ck("show router bgp routes vpn-ipv4 "+c.rtMiss.prefix+" hunt","On "+c.rtMiss.pe.name+": route distinguisher "+c.rtMiss.rd+", communities "+srRt(c.rtMiss.export)+". "+c.srcPe.name+(c.retained?" keeps the route for another VPRN, but the vrf-target (or vrf-import policy) of "+vrf+" does not accept it":
+          " does not keep it: no VPRN's vrf-target or vrf-import accepts that target (mp-bgp-keep under bgp would keep it ≈, still not imported)")+". Compare show service id "+svc+" base and the VPRN's vrf-target on "+c.srcPe.name+": it imports "+srRt(c.vrf.import)+".",true,c.rtMiss.pe.name);
+        if (!r) return ck("show router "+svc+" route-table "+c.dstIp,"No entry: no route in VPRN "+vrf+" covers "+c.dstIp+".");
+        if (c.nhDown) return ck(bgp(r),"The path via "+r.nh+" is unusable: next hop unreachable (no tunnel to it, its system address left the IGP), then the route is withdrawn.");
+        if (c.noLabel) return ck(bgp(r),r.rd+":"+r.prefix+" is received but unresolved: no tunnel to "+r.nh+" in the tunnel table, so it never enters VPRN "+vrf+"'s route table and "+on+" has nothing to forward with.");
+        if (c.noHost) return ck("show router "+c.svcOf(r.vrf)+" route-table "+c.dstIp,"The route covers "+c.dstIp+" and points at the CE, but no host has that address: the twin stops here.");
+        return ck("show router "+svc+" route-table "+c.dstIp,"The route to "+c.dstIp+".");
+      default:
+        if (hop) {
+          const pen=hop.step==="penultimate", lbl=(v)=>v==="pop"?"pop":v===0?"swap to 0":"swap to "+v;
+          if (c.ldp) return ck("show router ldp bindings active prefixes prefix "+r.nh+"/32","Ingress label "+hop.in+", egress label "+(hop.out==="pop"?"implicit null":hop.out)+" from "+hop.nextName+": "+lbl(hop.out)+(pen?
+            ". PHP needs implicit-null-label enabled on "+r.pe.name+" (disabled by default: SR OS then signals a real label and pops at the egress, UHP)"+(hop.out===0?"; the lab's label 0 stands for that real label ≈":"")+".":" (LDP: the label changes hop by hop)."));
+          return ck("show router isis prefix-sids","SID index "+r.pe.sidIndex+" for "+r.nh+"/32 ("+r.pe.name+": interface \"system\" ipv4-node-sid index "+r.pe.sidIndex+"; label = "+c.srgb.base+" + "+r.pe.sidIndex+" with mpls-labels sr-labels start "+c.srgb.base+" and prefix-sid-range global). In label "+hop.in+": "+lbl(hop.out)+" toward "+hop.nextName+(pen?
+            hop.out===0?". The lab's explicit-null makes "+on+" swap to 0. On SR OS, SR-ISIS node SIDs always request PHP ≈; the non-PHP form SR OS has is for LDP and RSVP (implicit-null-label disabled, the default), which keeps a real label to the egress rather than 0 (UHP).":
+            ". SR-ISIS node SIDs always request PHP on SR OS ≈ (for LDP and RSVP, PHP needs implicit-null-label, disabled by default: ultimate-hop popping).":
+            " (SR: the same label on every router with a uniform SRGB)."));
+        }
+        return null;
+    }
+  }
+
   // Packet x-ray: the customer's IP packet, then the label stack the ingress PE pushes. No Ethernet: the model
   // holds no MAC addresses, and each link rewrites them anyway.
   function packetsFor(steps,c) {
@@ -260,20 +318,20 @@ const MplsLab = (() => {
   // flow.flavor (te, rsvp, l2vpn) hands the walk to that flavor's own model; l3vpn (or none) is this file.
   function trace(cfg,index,flow) {
     // Arista EOS: the same walk over the lab as an EOS router names it (Ethernet1, not Gi0/0/0/1).
-    if (flow.dialect==="eos"||flow.dialect==="junos") ({cfg,index}=Dialects.labFor(flow.dialect,cfg,index));
+    if (flow.dialect==="eos"||flow.dialect==="junos"||flow.dialect==="sros") ({cfg,index}=Dialects.labFor(flow.dialect,cfg,index));
+    // Junos and SR OS: their words in the shared prose, and MACs in colon form.
+    const words=(run)=>flow.dialect==="junos"?Dialects.junosRun(run):flow.dialect==="sros"?Dialects.srosRun(run):run;
     if (flow.flavor&&flow.flavor!=="l3vpn") {
       const Flavors=typeof MplsFlavors!=="undefined"?MplsFlavors:require("./flavors.js"), f=Flavors.get(flow.flavor);
       if (!f) throw new Error("Unknown MPLS flavor "+flow.flavor+".");
-      const run=f.trace(cfg,index,flow);
-      return flow.dialect==="junos"?Dialects.junosRun(run):run;
+      return words(f.trace(cfg,index,flow));
     }
-    const run=traceL3vpn(cfg,index,flow);
-    return flow.dialect==="junos"?Dialects.junosRun(run):run;
+    return words(traceL3vpn(cfg,index,flow));
   }
   function traceL3vpn(cfg,index,flow) {
     const {protocol="TCP",dstPort=443,unavailableSpine}=flow;
     const srcPort=flow.srcPort??51000, down=unavailableSpine, ldp=Boolean(flow.ldp), expNull=Boolean(flow.explicitNull);
-    const eos=flow.dialect==="eos", junos=flow.dialect==="junos", dx=Dialects.picker(flow.dialect);
+    const eos=flow.dialect==="eos", junos=flow.dialect==="junos", sros=flow.dialect==="sros", dx=Dialects.picker(flow.dialect);
     const src=index.hosts.get(flow.source), dstEp=index.hosts.get(flow.destination);
     const srcSite=index.sites.get(src.site), vrf=index.vrfs.get(srcSite.vrf), srcPe=index.routers.get(vrf.pe);
     const dstIp=dstEp.ip, intendedPe=index.routers.get(index.vrfs.get(index.sites.get(dstEp.site).vrf).pe);
@@ -298,13 +356,13 @@ const MplsLab = (() => {
     const sid=remote?route.pe.sidIndex:undefined, sidLabel=sid===undefined?null:cfg.srgb.base+sid;
     // LDP: the first router on the path that runs no LDP. 0 or 1: the ingress has no binding; later: the router before it has none.
     const ldpBreak=remote&&ldp?routers.findIndex((r)=>!r.ldp):-1;
-    // Junos LDP uses ordered control: a hole anywhere on the path leaves the ingress PE without an inet.3 route.
-    const ordered=junos&&ldpBreak>1;
+    // Junos and SR OS LDP use ordered control: a hole anywhere on the path leaves the ingress PE without an LSP.
+    const ordered=Dialects.orderedLdp(flow.dialect)&&ldpBreak>1;
     const k=path.length-1;
     // The label router i sends toward router i+1 (i = 0 is the ingress PE): a label, "pop" (implicit-null) or 0 (explicit-null).
     const out=(i)=>i===k-1?(expNull?0:"pop"):ldp?ldpLabel(cfg,path[i+1],route.pe.id):sidLabel;
-    const outText=(v)=>v==="pop"?"Pop":v===0?dx("Exp-Null-v4","Explicit-null (0)","Swap 0 (explicit-null)"):String(v);
-    const outLabel=(i)=>{const v=out(i);return v==="pop"?"Pop (implicit-null from "+route.pe.name+")":v===0?dx("Exp-Null-v4 (label 0)","explicit-null (label 0)","explicit-null (label 0)"):"label "+v;};
+    const outText=(v)=>v==="pop"?"Pop":v===0?dx("Exp-Null-v4","Explicit-null (0)","Swap 0 (explicit-null)","explicit-null (0)"):String(v);
+    const outLabel=(i)=>{const v=out(i);return v==="pop"?"Pop (implicit-null from "+route.pe.name+")":v===0?dx("Exp-Null-v4 (label 0)","explicit-null (label 0)","explicit-null (label 0)","explicit-null (label 0)"):"label "+v;};
     const hasLabel=remote&&(ldp?ldpBreak<0||ldpBreak>1&&!ordered:sidLabel!==null);
     const imposed=hasLabel?[...(out(0)==="pop"?[]:[out(0)]),route.label]:[];
     const hops=[];
@@ -330,7 +388,7 @@ const MplsLab = (() => {
       nodes[r.id]={type:pe?"PE router":"P router",label:r.name,xyz:xyz[r.id],
         ...(plan.compact.has(r.id)?{compact:true}:r.id===down&&r.id!==srcPe.id?{}:pe?{pipeline:true,standby:standbyPE}:{pipeline:true,standby:standbyP,size:"slim"})};
     }
-    const port=(site)=>site.interface+(junos?" · ":" · vrf ")+index.vrfs.get(site.vrf).name;
+    const port=(site)=>site.interface+(junos?" · ":sros?" · vprn ":" · vrf ")+index.vrfs.get(site.vrf).name;
     const appSite=route?route.site:index.sites.get(dstEp.site);
     nodes.web={type:"Endpoint",label:src.name,port:port(srcSite),xyz:[xyz[srcPe.id][0]+(local?-1.5:0),0,3.5]};
     nodes.app={type:"Endpoint",label:hostLabel,port:port(appSite),xyz:[xyz[dstPe.id][0]+(local?1.5:0),0,3.5]};
@@ -345,8 +403,9 @@ const MplsLab = (() => {
     const neighbour=index.adjacent.get(srcPe.id).find(({to})=>to!==down)?.to;
     const result=(extra)=>{
       const ctx={noLabel:remote&&!hasLabel,nodes,vrf,srcPe,srcSite,route,local,nhDown,noHost,srcDown,dstIp,ldp,expNull,sid,sidLabel,srgb:cfg.srgb,path,hops,imposed,ldpBreak,perVrf,rtMiss,retained,
+        svcOf:(v)=>Dialects.srosServiceId(cfg,"vprn",v.id),tunnelPref:ldp?9:11,cfg,metric:route&&tree.dist.get(route.pe.id),
         next:routers[1]??srcPe,breaker:ldpBreak>0?routers[ldpBreak]:null,outLabel,outText:(i)=>outText(out(i)),out,neighbour:neighbour?index.routers.get(neighbour).name:srcPe.name};
-      for (const s of steps) s.check=(eos?checkForEos:junos?checkForJunos:checkFor)(s,ctx);
+      for (const s of steps) s.check=(eos?checkForEos:junos?checkForJunos:sros?checkForSros:checkFor)(s,ctx);
       const packet=packetsFor(steps,{...ctx,protocol,srcPort,dstPort,srcIp:src.ip,forwarded:Boolean(route)&&!nhDown});
       return {nodes,links,steps,outcome,unavailableSpine,local,protocol,dstPort,srcPort,source:src,destination:dstEp,host:hostLabel,
         vrfName:vrf.name,rd:vrf.rd,importRts:rts(vrf.import),exportRts:rts(vrf.export),srcPeName:srcPe.name,transport:remote?transport+(expNull?" · explicit-null":""):"—",packet,...extra};
@@ -372,7 +431,8 @@ const MplsLab = (() => {
         srcPe.name+" drops the packet: VRF "+vrf.name+" has no route for "+dstIp+". "+(rtMiss?
           "The route exists in VPNv4 ("+rtMiss.prefix+", RD "+rtMiss.rd+", RT "+rtMiss.export.join(", ")+") but "+vrf.name+" on "+srcPe.name+" imports only "+rts(vrf.import)+". "+
           (retained?srcPe.name+" keeps the update for another VRF that imports it, but not in "+vrf.name+".":srcPe.name+" does not even keep the update: "+dx("by default a PE discards VPNv4 routes whose route targets no local VRF imports (retain route-target all changes that).",
-            "by default a PE discards VPNv4 routes whose route targets no local VRF imports (retain route-target all changes that).","by default a PE keeps in bgp.l3vpn.0 only the VPN routes that some vrf-import accepts (keep all under the BGP group changes that).")+"")+
+            "by default a PE discards VPNv4 routes whose route targets no local VRF imports (retain route-target all changes that).","by default a PE keeps in bgp.l3vpn.0 only the VPN routes that some vrf-import accepts (keep all under the BGP group changes that).",
+            "by default a PE keeps only the VPN-IPv4 routes whose targets some VPRN's vrf-target or vrf-import accepts (mp-bgp-keep under bgp changes that ≈).")+"")+
           " Fix the import or export route target and the route appears without any change to the RD.":
           dstEp.name+" is in VRF "+index.vrfs.get(index.sites.get(dstEp.site).vrf).name+(other?", whose route "+other.prefix+" carries RT "+other.export.join(", ")+" that "+vrf.name+" does not import":"")+
           ": separate VRFs are separate tables, and only route targets can leak routes between them. That is the separation an L3VPN sells."),
@@ -389,17 +449,22 @@ const MplsLab = (() => {
       inStep("lookup","VRF lookup",nhDown?lookupTitle:"VPNv4 route "+route.prefix,
         dstIp+" matches "+route.prefix+" in VRF "+vrf.name+". "+route.pe.name+" advertised it in MP-BGP as VPNv4 route "+route.rd+":"+route.prefix+" with RT "+route.export.join(", ")+", next hop its loopback "+route.nh+", and VPN label "+route.label+". "+
         (junos?"vrf-import accepts it (target:"+rtWhy.join(", target:")+"); the route distinguisher only keeps "+route.prefix+" apart from other customers' copies of the same prefix. ":
+          sros?"VPRN "+vrf.name+"'s vrf-target (or vrf-import policy) accepts it (target:"+rtWhy.join(", target:")+"); the route distinguisher only keeps "+route.prefix+" apart from other customers' copies of the same prefix. ":
           "It is in this VRF because RT "+rtWhy.join(", ")+" is in the import list; the RD only keeps "+route.prefix+" apart from other customers' copies of the same prefix. ")+
         (nhDown?"But the next hop "+route.nh+" is unreachable: "+(route.pe.id===down?route.pe.name+" is down":"no IGP path leads to it")+dx(", so BGP marks the path inaccessible and the route is not used.",", so BGP marks the path inaccessible and the route is not used.",
-            ", so its protocol next hop no longer resolves in inet.3: the route is hidden (Next hop type: Unusable) and is not active in "+vrf.name+".inet.0.")+"":
+            ", so its protocol next hop no longer resolves in inet.3: the route is hidden (Next hop type: Unusable) and is not active in "+vrf.name+".inet.0.",
+            ", so the next hop no longer resolves to a tunnel in the tunnel table: the route is not used and is not in VPRN "+vrf.name+"'s route table.")+"":
           dx("","",remote&&!hasLabel?"But BGP resolves its protocol next hop "+route.nh+" in inet.3 only, and there is no LSP to it (next step): the route stays hidden in bgp.l3vpn.0 (Next hop type: Unusable) and nothing is active in "+vrf.name+".inet.0. ":
-            "The route sits in bgp.l3vpn.0 and is active in "+vrf.name+".inet.0 once its protocol next hop "+route.nh+" resolves in inet.3 (next step). ")+"The ingress PE decrements the IP TTL; inside the core only label TTLs are decremented."),
+            "The route sits in bgp.l3vpn.0 and is active in "+vrf.name+".inet.0 once its protocol next hop "+route.nh+" resolves in inet.3 (next step). ",
+            remote&&!hasLabel?"But a VPN-IPv4 next hop resolves only through the tunnel table (auto-bind-tunnel), and there is no tunnel to "+route.nh+" (next step): the route stays unresolved and VPRN "+vrf.name+"'s route table has no entry for it. ":
+            "The route enters VPRN "+vrf.name+"'s route table once its next hop "+route.nh+" resolves to a tunnel in the tunnel table (auto-bind-tunnel, next step). ")+"The ingress PE decrements the IP TTL; inside the core only label TTLs are decremented."),
         [["VRF",vrf.name],["Destination",dstIp],["Route",route.prefix],["RD",route.rd],["Route target",route.export.join(", ")],["Next hop",route.nh+" ("+route.pe.name+")"],
           ["VPN label",route.label+" (illustrative)"],["Learned via",viaBgp]]);
       if (nhDown) {
         inStep("stop","NH down","Dropped: next hop "+route.nh+" unreachable",
           srcPe.name+" drops the packet: the only path to "+route.prefix+" is via "+route.nh+", which is no longer in the IGP. "+(route.pe.id===down?"With "+route.pe.name+" down its VPNv4 routes are withdrawn; a second PE advertising the same site (multihoming) would take over. ":"")+dx("An IGP summary or default route covering the loopbacks would keep "+route.nh+" looking reachable and black-hole the traffic instead.","An IGP summary or default route covering the loopbacks would keep "+route.nh+" looking reachable and black-hole the traffic instead.",
-            "An IGP summary or default route in inet.0 changes nothing here: BGP resolves VPN next hops in inet.3 only, so the route stays hidden until an LSP to "+route.nh+" returns."),
+            "An IGP summary or default route in inet.0 changes nothing here: BGP resolves VPN next hops in inet.3 only, so the route stays hidden until an LSP to "+route.nh+" returns.",
+            "An IGP summary or default route changes nothing here: a VPN-IPv4 next hop resolves through the tunnel table only (auto-bind-tunnel), never the route table, so the route stays unresolved until a tunnel to "+route.nh+" returns."),
           [["Next hop",route.nh],["Result","Next hop unreachable → drop"]],{badge:{text:"next hop "+route.nh+" down",tone:"deny"}});
         return result({stopText:"Next hop "+route.nh+" unreachable"});
       }
@@ -425,7 +490,11 @@ const MplsLab = (() => {
       (down&&!path.includes(down)?", avoiding "+index.routers.get(down).name+", which is down":"")+". ";
     const resolveFacts=[["BGP next hop",route.nh+"/32"],["IGP path",pathText+" · metric "+cost],["Transport",transport]];
     if (!hasLabel) {
-      const why=junos?ldp?ldpBreak===0?srcPe.name+" runs no LDP, so inet.3 holds no LDP route.":
+      const why=sros?ldp?ldpBreak===0?srcPe.name+" runs no LDP, so the tunnel table holds no LDP tunnel.":
+          ordered?"LDP on SR OS uses ordered control: a router advertises a label for "+route.nh+"/32 only when it is the egress or already has a label from its downstream neighbour. "+routers[ldpBreak].name+" runs no LDP, so "+routers[ldpBreak-1].name+" never gets a label for the FEC and advertises none upstream, and no binding reaches "+srcPe.name+": there is no LDP tunnel to "+route.nh+" in the tunnel table.":
+          routers[1].name+" runs no LDP, so "+srcPe.name+" has no binding for "+route.nh+"/32 from its next hop and no LDP tunnel in the tunnel table.":
+          route.pe.name+" advertises no node SID for its system address "+route.nh+", so there is no SR-ISIS tunnel to it in the tunnel table.":
+        junos?ldp?ldpBreak===0?srcPe.name+" runs no LDP, so inet.3 holds no LDP route.":
           ordered?"LDP on Junos uses ordered control: a router advertises a label for "+route.nh+"/32 only when it is the egress or already has a label from its downstream neighbour. "+routers[ldpBreak].name+" runs no LDP, so "+routers[ldpBreak-1].name+" never gets a label for the FEC and advertises none upstream, and no binding reaches "+srcPe.name+": there is no LDP route to "+route.nh+" in inet.3.":
           routers[1].name+" runs no LDP, so "+srcPe.name+" has no binding for "+route.nh+"/32 from its next hop and no LDP route in inet.3.":
           route.pe.name+" advertises no prefix-SID for its lo0.0 "+route.nh+", so there is no L-ISIS (SR) route to it in inet.3.":
@@ -434,23 +503,29 @@ const MplsLab = (() => {
       inStep("resolve","Resolve",
         "No transport label for "+route.nh,spfText+why+dx(" Real routers typically forward with only the VPN label; the first P drops it, or misforwards it if it has bound that value locally. The twin stops at the ingress to show where the LSP is missing. ",
           " Real routers typically forward with only the VPN label; the first P drops it, or misforwards it if it has bound that value locally. The twin stops at the ingress to show where the LSP is missing. ",
-          " BGP resolves VPN routes in inet.3 only, so the route to "+route.prefix+" is hidden in bgp.l3vpn.0 (Next hop type: Unusable) and never becomes active in "+vrf.name+".inet.0: "+srcPe.name+" has nothing to forward with and drops the packet itself. ")+
+          " BGP resolves VPN routes in inet.3 only, so the route to "+route.prefix+" is hidden in bgp.l3vpn.0 (Next hop type: Unusable) and never becomes active in "+vrf.name+".inet.0: "+srcPe.name+" has nothing to forward with and drops the packet itself. ",
+          " A VPN-IPv4 next hop resolves only through the tunnel table (the VPRN's auto-bind-tunnel resolution filter), never the route table, so the route to "+route.prefix+" stays unresolved, VPRN "+vrf.name+"'s route table has no entry for it, and "+srcPe.name+" drops the packet itself. ")+
         (ldp?dx("Enable LDP on every core interface (mpls ldp, interface …).","Enable LDP on every core interface (mpls ldp, no shutdown, and mpls ldp interface on each core link ≈).",
-            "Enable LDP on every core interface (protocols ldp interface …, with family mpls on the interface and the interface under protocols mpls)."):
+            "Enable LDP on every core interface (protocols ldp interface …, with family mpls on the interface and the interface under protocols mpls).",
+            "Enable LDP on every core interface (router ldp interface-parameters interface … ipv4)."):
           dx("Give "+route.pe.name+"'s loopback a prefix-SID (router isis, interface Loopback0, address-family ipv4 unicast, prefix-sid index n), or run LDP and let SR and LDP interwork.",
             "Give "+route.pe.name+"'s loopback a prefix-SID (interface Loopback0, node-segment ipv4 index n, with segment-routing mpls under router isis), or run LDP.",
-            "Give "+route.pe.name+"'s lo0.0 a prefix-SID (source-packet-routing node-segment ipv4-index n under protocols isis), or run LDP.")),
+            "Give "+route.pe.name+"'s lo0.0 a prefix-SID (source-packet-routing node-segment ipv4-index n under protocols isis), or run LDP.",
+            "Give "+route.pe.name+"'s system interface a node SID (router isis 0 interface \"system\" ipv4-node-sid index n, with segment-routing admin-state enable and prefix-sid-range global), or run LDP.")),
         [...resolveFacts,["Transport label","None"]]);
       inStep("stop","No label","Dropped: no labelled path to "+route.pe.name,dx(srcPe.name+" has a VPN route to "+route.prefix+" but no LSP to its next hop "+route.nh+". Without a transport label the P routers cannot carry the VPN label to "+route.pe.name+".",
           srcPe.name+" has a VPN route to "+route.prefix+" but no LSP to its next hop "+route.nh+". Without a transport label the P routers cannot carry the VPN label to "+route.pe.name+".",
-          srcPe.name+" holds the VPN route to "+route.prefix+" only as a hidden route: its protocol next hop "+route.nh+" has no route in inet.3, so no LSP. Nothing for "+dstIp+" is active in "+vrf.name+".inet.0 and the packet is dropped on "+srcPe.name+"; no P router ever sees it."),
+          srcPe.name+" holds the VPN route to "+route.prefix+" only as a hidden route: its protocol next hop "+route.nh+" has no route in inet.3, so no LSP. Nothing for "+dstIp+" is active in "+vrf.name+".inet.0 and the packet is dropped on "+srcPe.name+"; no P router ever sees it.",
+          srcPe.name+" has the VPN-IPv4 route to "+route.prefix+" but no tunnel to its next hop "+route.nh+" in the tunnel table, so the route is unresolved: nothing for "+dstIp+" is in VPRN "+vrf.name+"'s route table and the packet is dropped on "+srcPe.name+"; no P router ever sees it."),
         [["Next hop",route.nh],["Result","No transport label → drop"]],{badge:{text:"no label for "+route.nh,tone:"deny"}});
       return result({stopText:"No transport label for "+route.nh});
     }
     const labelWhy=ldp?"With LDP every router binds its own local label to "+route.nh+"/32 and tells its neighbours; "+srcPe.name+" uses the label its next hop "+routers[1].name+" advertised: "+outLabel(0)+". "+dx("When SR and LDP both run, IOS XR prefers the LDP label unless segment-routing mpls sr-prefer is set.","When SR and LDP both run, one tunnel resolves the next hop (EOS tunnel-RIB preference decides which tunnel resolves the next hop; LDP is commonly preferred by default ≈); the twin uses one or the other.",
-        "The route sits in inet.3 as "+route.nh+"/32 [LDP/9]. When SR and LDP both run, both install a route in inet.3 and the lower preference wins: LDP (9) over L-ISIS (14) by default ≈; the twin uses one or the other.")+"":
+        "The route sits in inet.3 as "+route.nh+"/32 [LDP/9]. When SR and LDP both run, both install a route in inet.3 and the lower preference wins: LDP (9) over L-ISIS (14) by default ≈; the twin uses one or the other.",
+        "The tunnel table holds "+route.nh+"/32 as an LDP tunnel (preference 9). When SR and LDP both run, both are in the tunnel table and the lower preference wins: LDP (9) over SR-ISIS (11), unless tunnel-table-pref is lowered under IS-IS segment-routing; the twin uses one or the other. LDP originates only the system address by default (an export policy adds others).")+"":
       "With SR the label is the SRGB base "+cfg.srgb.base+" + "+route.pe.name+"'s prefix-SID index "+sid+" = "+sidLabel+", the same on every router (uniform SRGB), advertised in IS-IS."+dx("","",
-        " IS-IS puts "+route.nh+"/32 in inet.3 as an L-ISIS route (preference 14), and BGP resolves the VPN route's protocol next hop there.");
+        " IS-IS puts "+route.nh+"/32 in inet.3 as an L-ISIS route (preference 14), and BGP resolves the VPN route's protocol next hop there.",
+        " IS-IS puts "+route.nh+"/32 in the tunnel table as an SR-ISIS tunnel (preference 11), and the VPRN's auto-bind-tunnel (resolution-filter sr-isis true) resolves the VPN-IPv4 next hop there, never in the route table.");
     inStep("resolve","Resolve","Resolve next hop "+route.nh,
       spfText+labelWhy+(k===1?" "+route.pe.name+" is the next hop itself, so "+(expNull?"it asked for explicit-null: label 0 goes on top.":"it asked for implicit-null (PHP): no transport label is pushed."):""),
       [...resolveFacts,["Transport label",out(0)==="pop"?"Implicit-null (PHP: none pushed)":out(0)===0?"0 (explicit-null)":String(out(0))+(ldp?" (from "+routers[1].name+")":" (index "+sid+")")]]);
@@ -458,13 +533,14 @@ const MplsLab = (() => {
     inStep("impose","Push","Push "+(imposed.length>1?"two labels":"the VPN label"),
       srcPe.name+" pushes "+(imposed.length>1?"the VPN label "+route.label+" (bottom of stack, S=1) and the transport label "+imposed[0]+" on top":"only the VPN label "+route.label+" (S=1)")+
       ". The transport label gets the packet to "+route.pe.name+"; only "+route.pe.name+" understands the VPN label. "+dx("In the uniform TTL model (the IOS XR default) both labels copy the IP TTL.","In the uniform TTL model (the model the twin uses) both labels copy the IP TTL.",
-        "In the uniform TTL model (the Junos default; no-propagate-ttl under protocols mpls turns it off) both labels copy the IP TTL."),
+        "In the uniform TTL model (the Junos default; no-propagate-ttl under protocols mpls turns it off) both labels copy the IP TTL.",
+        "In the uniform TTL model both labels copy the IP TTL: on SR OS that is ttl-propagate vprn-local all (the default, vc-only, hides the core hops from a customer's traceroute)."),
       [["Label stack",imposed.join(" | ")+" (top first)"],["Next hop",routers[1].name],["VPN label",route.label+" → "+route.vrf.name+" on "+route.pe.name]],{badge:{text:pushText,tone:"rewrite"}});
     for (const h of hops) {
       const r=index.routers.get(h.at), next=index.routers.get(path[h.i+1]);
       if (h.step==="unlabelled") {
         add(h.at,"unlabelled","Unlabelled",r.name+" has no label toward "+next.name,
-          r.name+" receives label "+h.in+", but "+next.name+" runs no LDP, so "+r.name+" has no binding from it: the outgoing label is Unlabelled. "+dx("On IOS (No Label) the whole stack is removed; the twin models that: ","The twin models the case where the whole stack is removed: ","The twin models the case where the whole stack is removed: ")+r.name+" removes every label, VPN label included, and sends a plain IP packet to "+next.name+". Check the exact behaviour on your release.",
+          r.name+" receives label "+h.in+", but "+next.name+" runs no LDP, so "+r.name+" has no binding from it: the outgoing label is Unlabelled. "+dx("On IOS (No Label) the whole stack is removed; the twin models that: ","The twin models the case where the whole stack is removed: ","The twin models the case where the whole stack is removed: ","The twin models the case where the whole stack is removed: ")+r.name+" removes every label, VPN label included, and sends a plain IP packet to "+next.name+". Check the exact behaviour on your release.",
           [["Incoming label",String(h.in)],["Outgoing","Unlabelled → "+next.name],["VPN label","Removed"]],{hop:true,badge:{text:"unlabelled: stack removed",tone:"deny"}});
         add(next.id,"stop","Global RIB","Dropped: "+dstIp+" is not in the global table",
           next.name+" gets a plain IP packet for "+dstIp+" on a core interface, without the VPN label, which it looks up in its global table → drop: customer routes live only in the VRF"+(next.role==="P"?" and a P router holds none (with a default route it would misforward instead)":"")+
@@ -476,7 +552,7 @@ const MplsLab = (() => {
       add(h.at,h.step,pen?(h.out==="pop"?"PHP":"Exp-null"):"Swap",pen?(h.out==="pop"?"Pop the transport label (PHP)":"Swap to explicit-null"):h.in===h.out?"Swap "+h.in+" (same SID, uniform SRGB)":"Swap "+h.in+" → "+h.out,
         r.name+" switches on the top label "+h.in+" and does not route on the VPN label or the IP header (it may read deeper for the ECMP hash or an ICMP time-exceeded): it holds no VRFs and no customer routes. "+
         (pen?r.name+" is the penultimate hop: "+(h.out==="pop"?route.pe.name+" advertised implicit-null, so "+r.name+" pops the transport label and sends the packet with only the VPN label (Penultimate Hop Popping). The VPN label stays.":
-          route.pe.name+" advertised explicit-null"+dx("","",ldp?" (protocols ldp explicit-null)":" (source-packet-routing explicit-null under protocols isis)")+", so "+r.name+" swaps to label 0 and the stack keeps two labels: "+route.pe.name+" can still read the TC bits of the transport label (pipe model: the egress PE queues on the core's EXP/TC marking; short-pipe queues on the customer's IP DSCP and does not need explicit-null).")
+          route.pe.name+" advertised explicit-null"+dx("","",ldp?" (protocols ldp explicit-null)":" (source-packet-routing explicit-null under protocols isis)"," (the lab's label 0; SR OS's own non-PHP form keeps a real transport label to the egress, implicit-null-label disabled by default)")+", so "+r.name+" swaps to label 0 and the stack keeps two labels: "+route.pe.name+" can still read the TC bits of the transport label (pipe model: the egress PE queues on the core's EXP/TC marking; short-pipe queues on the customer's IP DSCP and does not need explicit-null).")
           :(ldp?"LDP: the outgoing label is the one "+next.name+" bound, so the value changes ("+h.in+" → "+h.out+").":"SR: the outgoing label equals the incoming one, because every router uses the same SRGB."))+
         " The label TTL is decremented; the IP TTL is not.",
         [["Incoming label",String(h.in)],["Outgoing label",h.outText],["Next hop",next.name]],
@@ -484,7 +560,7 @@ const MplsLab = (() => {
     }
     add(route.pe.id,"vpn-label","VPN label","Read VPN label "+route.label,
       route.pe.name+" receives "+(expNull?"label 0 on top of ":"")+"VPN label "+route.label+(expNull?", pops the explicit-null label":"")+" and looks the VPN label up in its label table: it is the label it allocated for "+
-      (perVrf?"VRF "+route.vrf.name+" (per-VRF mode"+dx("","",": vrf-table-label, the label points at an lsi interface")+"), so it pops it and does an IP lookup in that VRF.":route.prefix+" in VRF "+route.vrf.name+" (per-prefix mode"+dx("","",": on Junos the default per-next-hop label, one per CE")+"), so it pops it and forwards straight to the CE, with no IP lookup.")+
+      (perVrf?"VRF "+route.vrf.name+" (per-VRF mode"+dx("","",": vrf-table-label, the label points at an lsi interface",": label-mode vrf, the SR OS default")+"), so it pops it and does an IP lookup in that VRF.":route.prefix+" in VRF "+route.vrf.name+" (per-prefix mode"+dx("","",": on Junos the default per-next-hop label, one per CE",": label-mode next-hop on SR OS, one label per CE next hop; the SR OS default is label-mode vrf")+"), so it pops it and forwards straight to the CE, with no IP lookup.")+
       " The IP TTL is set from the label TTL.",
       [["VPN label",route.label+" (illustrative)"],["Allocation",perVrf?"Per VRF":"Per prefix"],["Result",perVrf?"VRF "+route.vrf.name+" → IP lookup":route.prefix+" → CE on "+route.site.interface]],
       {hop:true,badge:{text:route.label+" → "+route.vrf.name,tone:"permit"}});
@@ -495,7 +571,7 @@ const MplsLab = (() => {
   // Shared with the flavor files: SPF, label allocation, VRF lookup, the SR label of a router, the x-ray walker.
   const sidLabel=(cfg,router)=>router?.sidIndex===undefined?null:cfg.srgb.base+router.sidIndex;
   const lib={spf,vpnLabel,ldpLabel,vrfLookup,sidLabel,Xray};
-  return {trace,traceL3vpn,vrfLookup,spf,vpnLabel,ldpLabel,checkFor,checkForEos,checkForJunos,lib};
+  return {trace,traceL3vpn,vrfLookup,spf,vpnLabel,ldpLabel,checkFor,checkForEos,checkForJunos,checkForSros,lib};
 })();
 
 if (typeof module!=="undefined") module.exports=MplsLab;
