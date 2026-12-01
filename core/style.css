@@ -418,3 +418,6 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 /* Eight technologies no longer fit as tabs below 1300px: the vendor and technology selects take over (as on phones). */
 @media(max-width:1300px){.tech-tabs{display:none}.tech-picker select{display:block;color:var(--tech);border-color:var(--tech-line);background:#120f22;font-weight:600}
   .tech-picker select#vendor{color:var(--vendor);border-color:var(--vendor-line);background:#1d1608;font-weight:700}}
+/* Fit, not a fixed width: app.js sets .squeeze when the tabs would push the header past one row. */
+.top.squeeze .tech-tabs,.top.squeeze .tp-label{display:none}.top.squeeze .tech-picker select{display:block;color:var(--tech);border-color:var(--tech-line);background:#120f22;font-weight:600}
+.top.squeeze .tech-picker select#vendor{color:var(--vendor);border-color:var(--vendor-line);background:#1d1608;font-weight:700}

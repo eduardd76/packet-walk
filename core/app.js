@@ -881,7 +881,11 @@ function renderTechChrome() {
     const [id,f]=$("tech").value.split(":");
     location.search=href(vendor,id)+(f?"&flavor="+encodeURIComponent(f):"");
   };
+  fitHeader();
 }
+// The header stays one row: when the tabs do not fit (more vendors or technologies, a long flavor name), the selects take over.
+function fitHeader(){ const top=document.querySelector(".top"); if (!top) return; top.classList.remove("squeeze"); if (top.scrollWidth>top.clientWidth+1) top.classList.add("squeeze"); }
+addEventListener("resize",()=>requestAnimationFrame(fitHeader)); document.fonts?.ready.then(fitHeader);
 renderTechChrome();
 
 let initial=demo;
