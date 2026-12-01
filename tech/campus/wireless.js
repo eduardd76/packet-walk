@@ -583,7 +583,7 @@ const CampusWireless = (() => {
     const distX=(id)=>plan.xyz[id]?.[0]??0;
     const right=Math.max(...cfg.switches.map((x)=>plan.xyz[x.id][0]))+2.6;
     for (const w of wlist) {
-      const xyz=w.switch!==undefined?[distX(w.switch)+(distX(w.switch)<=0?-3.6:3.6),3.1,-2.9]:w.site==="DMZ"?[right,3.1,-5.4]:[right+.4,1.9,-1.4];
+      const xyz=w.switch!==undefined?[distX(w.switch)+(distX(w.switch)<=0?-5.4:5.4),3.1,-1.6]:w.site==="DMZ"?[right+2.6,3.1,-6.4]:[right+.4,1.9,-1.4];
       const live=usedAt.has(w.id)||w.id===C?.id||w.id===down;
       nodes[w.id]={type:"WLC",label:w.name,xyz,...(live?{pipeline:true,standby:["CAPWAP","Client","Policy","Convert","Bridge"],tag:w.site?w.site:"9800"}:{compact:true})};
       if (w.switch!==undefined) links.push([w.id,w.switch]);
@@ -592,7 +592,7 @@ const CampusWireless = (() => {
     for (const ap of alist) {
       const k=perSwitch.get(ap.switch??"_")??0; perSwitch.set(ap.switch??"_",k+1);
       const base=ap.switch!==undefined?plan.xyz[ap.switch]:[right+.4,.6,.1];
-      const xyz=[base[0]+(ap.switch!==undefined?-2.3+k*1.6:0),.3,2.1];
+      const xyz=[base[0]+(ap.switch!==undefined?-3.2+k*2.2:0),.3,2.6];
       const mode=W.siteTags.get(ap.siteTag).local?"local":"flex", live=usedAt.has(ap.id)||ap.id===A?.id||ap.id===down;
       nodes[ap.id]={type:"AP",label:ap.name,xyz,tag:mode,...(live?{pipeline:true,size:"slim",standby:["802.11","Client","CAPWAP"]}:{compact:true})};
       if (ap.switch!==undefined) links.push([ap.id,ap.switch]);
@@ -602,10 +602,10 @@ const CampusWireless = (() => {
     for (const [a,set] of W?.peers??[]) for (const b of set) { const k=[a,b].sort().join(); if (!seen.has(k)) { seen.add(k); links.push([a,b,{kind:"tunnel",label:"Mobility 16666/16667"}]); } }
     const endpoint=(p)=>{
       if (p.client) { const rr=r&&p.client.id===c.id?r:resolveClient(cfg,index,p.client.id,{roamTo:p.roamTo}); const ax=nodes[rr.ap.id].xyz;
-        return {node:{type:"Endpoint",label:p.client.name,port:rr.wlan.ssid+" · 5 GHz ch "+rr.ap.channel,xyz:[ax[0]+.2,0,4.3]},link:rr.ap.id,radio:true}; }
+        return {node:{type:"Endpoint",label:p.client.name,port:rr.wlan.ssid+" · 5 GHz ch "+rr.ap.channel,xyz:[ax[0],0,5.2]},link:rr.ap.id,radio:true}; }
       if (p.host) { const hx=plan.xyz[p.host.switch]; return {node:{type:"Endpoint",label:p.host.name,port:p.host.port+" · VLAN "+p.host.vlan,xyz:[hx[0]+(hx[0]<0?1.2:0),0,3.6]},link:p.host.switch}; }
       const anchor=wlist.find((w)=>w.site==="DMZ")??wlist[0];
-      return {node:{type:"Endpoint",label:p.name,shape:"cloud",xyz:[nodes[anchor.id].xyz[0]+2.6,1.6,nodes[anchor.id].xyz[2]]},link:anchor.id};
+      return {node:{type:"Endpoint",label:p.name,shape:"cloud",xyz:[nodes[anchor.id].xyz[0]+1.2,1.4,nodes[anchor.id].xyz[2]+3.4]},link:anchor.id};
     };
     const [ew,ea]=[endpoint(s),endpoint(d)];
     nodes.web=ew.node; nodes.app=ea.node;
