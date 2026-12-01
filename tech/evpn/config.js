@@ -21,6 +21,9 @@ const EvpnConfig = (() => {
     // share the VIP, a secondary IP on the NVE source loopback. Without advertise-pip (the default) every
     // EVPN route from the pair carries the VIP as next hop.
     vpcPairs:[{id:"vpc34",name:"Leaf-3/4",domain:34,leaves:["leaf3","leaf4"],vip:"10.0.0.34",peerLink:"Po1"}],
+    // EVPN all-active multihoming (RFC 7432, RFC 8365): an Ethernet segment on two leaves that keep their own
+    // VTEPs (no shared address, no peer-link). A host with es is dual-homed over the segment's port-channel.
+    ethernetSegments:[{id:"es1",name:"ES-1",esi:"00:00:00:00:00:00:00:00:01:01",leaves:["leaf1","leaf2"],port:"Po20",df:"modulo"}],
     vrfs:[{id:"t1",name:"TENANT1",l3vni:50001,vlan:2500}],
     vnis:[
       {id:"v10",name:"Web",vlan:10,vni:10010,vrf:"t1",gateway:"192.168.10.1/24",replication:"ingress",suppressArp:true},
@@ -34,7 +37,9 @@ const EvpnConfig = (() => {
       // vpc:true = dual-attached over a vPC port-channel to both members of its leaf's pair.
       // Web-5 is an orphan: single-attached to Leaf-4 only.
       {id:"web4",name:"Web-4",vni:"v10",leaf:"leaf3",vpc:true,ip:"192.168.10.14",mac:"0050.0000.1014",port:"Po10"},
-      {id:"web5",name:"Web-5",vni:"v10",leaf:"leaf4",ip:"192.168.10.15",mac:"0050.0000.1015",port:"Eth1/5"}
+      {id:"web5",name:"Web-5",vni:"v10",leaf:"leaf4",ip:"192.168.10.15",mac:"0050.0000.1015",port:"Eth1/5"},
+      // es = multihomed on that Ethernet segment (all-active); leaf = the member that learned it (its Type-2 route).
+      {id:"web6",name:"Web-6",vni:"v10",leaf:"leaf1",es:"es1",ip:"192.168.10.16",mac:"0050.0000.1016",port:"Po20"}
     ],
     // Border leaf: a VRF-lite handoff (routed sub-interface + eBGP) to an external router. The routes it
     // learns are re-advertised into BGP EVPN as Type-5 IP prefix routes.
@@ -126,6 +131,37 @@ const EvpnConfig = (() => {
     for (const ep of cfg.endpoints) {
       check(ep.vpc===undefined||typeof ep.vpc==="boolean","Set vpc on endpoint "+ep.id+" to true or false.");
       check(!ep.vpc||index.vpcOf.has(ep.leaf),"Endpoint "+ep.id+" is dual-attached (vpc: true), so its leaf must be a member of a vPC pair.");
+    }
+    // Ethernet segments (optional): exactly two existing leaves that are in no vPC pair, a unique type-0 ESI
+    // (10 bytes), one segment per leaf. A host with es sits on a member leaf.
+    const segments=cfg.ethernetSegments??[];
+    check(Array.isArray(segments)&&segments.length<=12,"Expected 0–12 entries in ethernetSegments.");
+    index.esOf=new Map();
+    for (const es of segments) {
+      check(es&&/^[a-zA-Z][\w-]{0,31}$/.test(es.id??"")&&text(es.name),"Each ethernetSegments entry needs an ID and name.");
+      check(typeof es.esi==="string"&&/^[0-9a-f]{2}(:[0-9a-f]{2}){9}$/i.test(es.esi),
+        "Ethernet segment "+es.id+" needs an ESI of 10 bytes, like 00:00:00:00:00:00:00:00:01:01.");
+      check(/^00:/.test(es.esi)&&!/^00(:00){9}$/.test(es.esi),"Ethernet segment "+es.id+": use a type-0 ESI (first byte 00) that is not all zeros (ESI 0 means single-homed).");
+      check(Array.isArray(es.leaves)&&es.leaves.length===2&&es.leaves[0]!==es.leaves[1]&&es.leaves.every((id)=>index.leaves.has(id)),
+        "Ethernet segment "+es.id+" needs two leaves that exist, like [\"leaf1\",\"leaf2\"] (multihoming on more than two leaves is not modelled).");
+      check(text(es.port),"Ethernet segment "+es.id+" needs the port-channel it runs on, such as Po20.");
+      check(es.df===undefined||es.df==="modulo","Ethernet segment "+es.id+": df must be \"modulo\" (the default election; preference-based DF is not modelled).");
+      for (const id of es.leaves) {
+        const leaf=index.leaves.get(id).name;
+        check(!index.vpcOf.has(id),"Leaf "+leaf+" is in vPC pair "+index.vpcOf.get(id)?.name+" and in Ethernet segment "+es.name+". Use vPC or ESI multihoming on a leaf, not both.");
+        check(!index.esOf.has(id),"Leaf "+leaf+" is in two Ethernet segments. The twin models one segment per leaf.");
+        index.esOf.set(id,es);
+      }
+    }
+    unique(segments.map(({id})=>id),"ethernetSegments ID");
+    unique(segments.map(({esi})=>esi.toLowerCase()),"ESI (each Ethernet segment needs its own)");
+    index.ethernetSegments=new Map(segments.map((es)=>[es.id,es]));
+    for (const ep of cfg.endpoints) {
+      if (ep.es===undefined) continue;
+      const es=index.ethernetSegments.get(ep.es);
+      check(es,"Endpoint "+ep.id+" names an unknown Ethernet segment ("+ep.es+").");
+      check(!ep.vpc,"Endpoint "+ep.id+" is both on a vPC (vpc: true) and on an Ethernet segment (es). Pick one.");
+      check(es.leaves.includes(ep.leaf),"Endpoint "+ep.id+" is on Ethernet segment "+es.name+", so its leaf must be a member of it ("+es.leaves.map((id)=>index.leaves.get(id).name).join(" or ")+").");
     }
     const externals=cfg.externals??[];
     check(Array.isArray(externals)&&externals.length<=8,"Expected 0–8 entries in externals.");
