@@ -84,13 +84,15 @@ function paintInspector() {
   fillFacts("packet",ui.flowFacts?ui.flowFacts(run):[["Source",run.source.name],["Destination",run.destination.name]]);
   fillFacts("facts",active.facts);
   paintCheck(active.check);
-  const policy=run.steps.findIndex(({id})=>id==="policy"), dropAt=PacketWalk.dropIndex(run);
-  const result=active.id==="deliver"?run.deliverText??"Delivered to "+run.host:
+  const policy=run.steps.findIndex(({id})=>id==="policy"), dropped=step===PacketWalk.dropIndex(run)||Boolean(active.drop);
+  // step.result: a branch's own result line (one copy of a replicated packet may die while others are delivered).
+  const result=active.result??(active.id==="deliver"&&!active.to?run.deliverText??"Delivered to "+run.host:
     active.id==="stop"?run.stopText??(run.outcome==="unsupported"?"Unsupported path":"No fabric path"):
-    step===dropAt?"Dropped on "+run.nodes[active.at].label:
-    policy>=0&&step>=policy?"Permitted":"Evaluating flow";
+    dropped?"Dropped on "+run.nodes[active.at].label:
+    active.to?"Delivered to "+run.nodes[active.to].label:
+    policy>=0&&step>=policy?"Permitted":"Evaluating flow");
   $("result").textContent=result;
-  $("result").style.color=active.id==="stop"||step===dropAt?"#ff9b92":"";
+  $("result").style.color=active.id==="stop"||dropped?"#ff9b92":"";
   $("play").textContent=playing?"Ⅱ Pause":"▷ Play";
   $("previous").disabled=step===0;
   $("next").disabled=step===run.steps.length-1;
@@ -141,7 +143,8 @@ function paintXray(i,animate) {
   const box=$("xray"), stack=stackAt(i);
   box.hidden=!stack;
   if (!stack) { scene.inset(0); $("xray-live").textContent=""; return; }
-  const rows=PacketXray.diff(i<0?undefined:stackAt(i-1),stack);
+  // A branch step is compared with the step its copy left from (step.from), not with the step drawn before it.
+  const rows=PacketXray.diff(i<0?undefined:stackAt(PacketWalk.prior(run,i)),stack);
   const active=run.steps[i], at=active?run.nodes[active.at].label:run.nodes.web.label;
   box.dataset.animate=String(animate);
   // Everything inside an encrypting layer is sealed on the wire.
@@ -175,7 +178,7 @@ function paintXray(i,animate) {
   head.append(el("span","xr-cap"),el("span","xr-title",i<0?"PACKET · as sent by "+at:"PACKET · after "+(active.label??active.id)+" on "+at));
   const out=[head,el("div","xr-groups")];
   out[1].append(...parts);
-  const dropped=active&&i===run.steps.length-1&&run.outcome!=="deliver";
+  const dropped=active&&(active.drop||i===run.steps.length-1&&run.outcome!=="deliver");
   if (dropped) out.push(el("div","xr-drop","✕ dropped on "+at));
   box.replaceChildren(...out);
   // Headers are added inside out (the real encapsulation order): the innermost new layer appears first.
@@ -193,7 +196,7 @@ function placeXray() {
 function syncXray() {
   if (!run) return;
   // Paused mid-step, the dot is still on its way: keep the previous stack until it arrives.
-  const target=reducedMotion.matches||phase>=.6||!playing&&phase===0?step:step-1;
+  const target=reducedMotion.matches||phase>=.6||!playing&&phase===0?step:PacketWalk.prior(run,step);
   if (target===xrayShown&&run.revision===xrayRun) return;
   const animate=run.revision===xrayRun&&xrayShown!==null&&target===xrayShown+1&&!reducedMotion.matches;
   xrayShown=target; xrayRun=run.revision;
@@ -238,7 +241,7 @@ function selectFlow(flow, example=null) {
     button.dataset.step=i;
     button.append(el("span","st-label",stage.label));
     // Header depth at this step, and what the step does to the packet: the encap/decap profile of the walk.
-    const rows=PacketXray.diff(i?run.steps[i-1].packet:run.packet,stage.packet??[]);
+    const rows=PacketXray.diff(i?run.steps[PacketWalk.prior(run,i)].packet:run.packet,stage.packet??[]);
     const marks=["added","removed","changed"].filter((st)=>rows.some((r)=>r.state===st)).map((st)=>glyph[st]).join("");
     const depth=el("span","st-depth");
     depth.style.setProperty("--d",String(PacketXray.depth(stage.packet)));

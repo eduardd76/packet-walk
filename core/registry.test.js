@@ -69,3 +69,18 @@ test("a vendor name matches without spaces (?vendor=paloalto)", () => {
   assert.equal(PacketWalk.vendorOfDialect("palofixture"), "Palo Fixture");
   assert.equal(PacketWalk.vendorOfDialect("Palo Fixture"), "Palo Fixture");
 });
+
+// Branching steps: a step may continue from an earlier step (step.from) instead of the one before it.
+const linear = {steps:[{id:"ingress"},{id:"policy"},{id:"deliver"}]};
+const branched = {steps:[{id:"ingress"},{id:"replicate"},{id:"deliver"},{id:"copy-2",from:"replicate"},{id:"late",from:"nowhere"},{id:"ahead",from:"later"},{id:"later"}]};
+test("prior(run, i) is the step before on a linear run, -1 for the first", () => {
+  assert.deepEqual(linear.steps.map((_, i) => PacketWalk.prior(linear, i)), [-1, 0, 1]);
+});
+test("prior(run, i) is the step a branch continues from", () => {
+  assert.equal(PacketWalk.prior(branched, 3), 1, "copy-2 leaves replicate");
+  assert.equal(PacketWalk.prior(branched, 2), 1, "a step without from continues from the one before");
+});
+test("prior(run, i) ignores a from that names no earlier step", () => {
+  assert.equal(PacketWalk.prior(branched, 4), 3, "unknown from → i-1");
+  assert.equal(PacketWalk.prior(branched, 5), 4, "a later step is not a valid from → i-1");
+});

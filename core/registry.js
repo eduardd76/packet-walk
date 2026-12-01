@@ -177,8 +177,15 @@ const PacketWalk = (() => {
   // A leg's colour (step.leg, 1-based): run.legs[i].color, else a default (leg 1 cyan, 2 violet, 3 ember); null without a leg.
   const legColor=(run,leg)=>leg?run.legs?.[leg-1]?.color??["#5cc8e6","#b28cff","#f0b48c"][leg-1]??"#7fb8a8":null;
 
+  // The step a step continues from: its step.from (an earlier step: a replicated copy branches off there), else the one before; -1 for the first.
+  const prior=(run,i)=>{
+    const from=run.steps[i]?.from, at=from===undefined?-1:run.steps.findIndex((s)=>s.id===from);
+    return at>=0&&at<i?at:i-1;
+  };
+
   return {
     dropIndex,
+    prior,
     legColor,
     registerTech,
     useCaseKit,
