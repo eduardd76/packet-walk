@@ -631,6 +631,34 @@ The first packet of a connection takes the firewall path (F2F): ingress (fw moni
 | PC-1 → VPN partner | TCP/443, a similar connection ran before | Accept template for rule 2 (above rule 3, from which the inline layer disables templates): SecureXL creates the connection, no firewall path; delivered |
 | Internet host → 203.0.113.1 | ICMP (another address) | Traffic to CP-GW itself: implied Accept control connections (First) does not match, rule 1 Stealth drops it; the rule base decides traffic to the gateway |
 
+## AWS hybrid (Hybrid VPC)
+
+Pick vendor **AWS** in the header (or open `?tech=aws&flavor=hybrid`). The Hybrid flavor walks one packet between the DC-1 data centre and a VPC, over Direct Connect or the Site-to-Site VPN, through TGW-1 or VGW-Legacy.
+
+| Preset | Source → destination | Input | Expected result in the sample |
+| --- | --- | --- | --- |
+| `dx` | App-Srv-1 → App-1 | TCP/443 | Core-1 → FW-1 (INSIDE→AWS-DX inspect, session) → CE-1 eBGP best 10.20.0.0/16 via 169.254.100.1, VLAN 801 → DX → TGW-1: att-dxgw associated with rt-onprem, 10.20.0.0/16 → att-vpc-app (propagated) → VPC-App local → acl-app in rule 100 → sg-app 443 → delivered |
+| `dx-reply` | App-1 → App-Srv-1 | TCP 443 → 51000, reply | sg-out tracked; acl-app out rule 100; rtb-app 10.10.0.0/16 → TGW; rt-vpc: 10.10.0.0/16 from DXGW and from VPN, DXGW wins (R3); DX; CE-1; FW-1 session hit (INSIDE-AWS-DX); delivered |
+| `aws-new` | App-1 → App-Srv-1 | TCP/443 | Same path, FW-1 AWS-DX→INSIDE inspect permits a new session; delivered |
+| `dx-down` | App-Srv-1 → App-1 | TCP/443, DX-FRA-1 unavailable | BGP over DX withdrawn: Core-1 uses FW-1 (local-pref 100); FW-1 encrypts on Tunnel 1; vpn-in; rt-onprem 10.20.0.0/16; delivered |
+| `dx-down-reply` | App-1 → App-Srv-1 | reply, DX unavailable | rt-vpc: only the VPN route left; vpn-out Tunnel 1; FW-1 session hit on INSIDE-AWS-VPN; delivered |
+| `static-wins` | App-1 → App-Srv-1 | reply, static route to the VPN | rt-vpc: static 10.10.0.0/16 → att-vpn beats DXGW propagated (R3); reply arrives on FW-1 Tunnel 1 (zone AWS-VPN), no session there; not a SYN → dropped on `fw` (asymmetric) |
+| `lpm-wins` | App-1 → App-Srv-1 | reply, /24 over the VPN | 10.10.20.0/24 via VPN (longest prefix) beats 10.10.0.0/16 via DXGW before any preference; dropped on FW-1 (asymmetric) |
+| `no-prop` | App-1 → App-Srv-1 | TCP/443, no propagation | rtb-app sends it to TGW-1; rt-vpc has no route for 10.10.20.15 → dropped on `tgw-route` (TGW flow log `packets-lost-no-route`) |
+| `blackhole` | App-1 → App-Srv-1 | TCP/443, blackhole route | rt-vpc 10.10.20.0/24 blackhole (static, more specific) → dropped (`packets-lost-blackhole`) |
+| `jumbo` | App-1 → App-Srv-1 | ping-df, size 8600 | EC2 MTU 9001 lets it out; TGW-1 MTU 8500, entering on a VPC attachment → dropped on `tgw-in`, ICMP Fragmentation Needed (MTU 8500) returned to App-1 (R5) |
+| `vpn-mtu` | App-Srv-1 → App-1 | ping-df, size 1500, DX unavailable | FW-1 Tunnel 1 ip mtu 1400 (AWS's sample configuration; the maximum is 1446, R7): DF set → dropped on `handoff`, ICMP Fragmentation Needed to App-Srv-1 (on-prem behaviour) |
+| `vpn-mss` | App-Srv-1 → App-1 | TCP/443 SYN, DX unavailable | MSS 1460 → 1379 on Tunnel 1 (`ip tcp adjust-mss 1379` with `ip mtu 1400`, AWS's sample configuration; maxima 1406/1446); delivered |
+| `nacl-ok` | App-Srv-1 → App-1 | TCP/443, strict NACL | Inbound rule 100 allows 443; delivered |
+| `nacl-ephemeral` | App-1 → App-Srv-1 | reply 443 → 51000, strict NACL | SG allows (tracked); acl-app outbound has only 443 → `*` deny on `nacl-out`; Flow log REJECT record; dropped |
+| `dns-public` | User-PC → app.corp.example | TCP/443, DNS forwards everything out | Resolved to 203.0.113.30 (public): Core-1 0.0.0.0/0 → FW-1 INSIDE→INTERNET, PAT 198.51.100.10 → delivered to the Internet: the flow left the hybrid scope via the Internet edge, not Direct Connect |
+| `dns-resolver` | User-PC → app.corp.example (App-1) | TCP/443, forward to the Resolver | On-prem DNS forwards corp.example to the Resolver inbound endpoint 10.20.1.53 → 10.20.1.10 → DX path; delivered |
+| `overlap` | App-1 → Lab-Host | TCP/22 | rtb-app: 10.20.9.5 is inside 10.20.0.0/16 (local) → `stop` at VPC-App: the local route wins over any on-prem route (R2) |
+| `overlap-onprem` | App-Srv-1 → 10.20.9.5 | TCP/22 | Core-1: connected VLAN 209 beats the BGP route 10.20.0.0/16 → delivered to Lab-Host on-prem; AWS never sees it |
+| `legacy` | App-Srv-1 → Legacy-1 | TCP/443 | CE-1 .802 private VIF (MTU 9001) → DX → VGW-Legacy (DXGW-Legacy, an eBGP route server, advertises 10.50.0.0/16) → rtb-legacy local → delivered |
+| `legacy-pref` | Legacy-1 → App-Srv-1 | TCP/443 | rtb-legacy propagated 10.10.0.0/16 from VGW-Legacy; VGW: DX BGP beats VPN static (R1) → DX; delivered |
+| `legacy-dx-down` | Legacy-1 → App-Srv-1 | TCP/443, DX unavailable | VPN static route used; vpn-out on VPN-Legacy tunnel 1; FW-1 AWS-VPN→INSIDE permits 443; delivered |
+| (test-only) | — | on-prem advertises 101 prefixes on the transit VIF | `validate` reports that the transit VIF's BGP session would go idle (DOWN) above 100 prefixes (R12) |
 ## AI Fabric (RoCEv2)
 
 Pick vendor **Cisco**, then **AI Fabric** (or open `?tech=aifabric`). The sample is a rail-optimized GPU backend: two scalable units (SU1, SU2), each with two 8-GPU servers (A and B, C and D), one NX-OS rail leaf per rail per SU (16 leaves), 4 spines, every link 400G and 1:1: 32×400G up per leaf, that is 8 parallel 400G links to each spine, drawn as one line (the hash picks one of the 32 next hops; which member is ≈). NIC n of each server is on rail n with a /31 (A·mlx5_3 is 172.16.3.1, its leaf .0); routes are derived. A, B and C have ConnectX-7 NICs; D has a BlueField-3 SuperNIC with out-of-order placement. The NICs mark DSCP 26 with ECT(0) (ToS 106); the leaves put DSCP 26 in qos-group 3, no-drop (PFC priority 3, WRED-ECN 150/3000 KB, marking probability 7 % at Kmax) and DSCP 48 (CNPs) in qos-group 7, strict. **Congestion state / failure** picks a state (an incast queue, a paused link, a hot uplink, a PFC storm, a bad optic) or a spine down; the walk shows what it does to this packet. The ECMP hash is the model's own (≈); the source ports below are chosen so each flow lands on the spine its row needs. Presets use ECMP and PXN unless the row says otherwise.

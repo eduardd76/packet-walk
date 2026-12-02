@@ -7,7 +7,8 @@ Packet Walk is an independent, community project. It is not affiliated with, end
 or sponsored by Cisco Systems, Inc. or any other vendor. Cisco, Cisco ACI, APIC, Nexus
 and NX-OS are trademarks of Cisco Systems, Inc. NVIDIA, ConnectX, BlueField, Spectrum-X,
 Cumulus, NVLink, NVSwitch and NCCL are trademarks of NVIDIA Corporation. InfiniBand is a
-trademark of the InfiniBand Trade Association. Other product names are trademarks of their respective
+trademark of the InfiniBand Trade Association. Amazon Web Services, AWS, Amazon VPC, AWS Direct
+Connect and AWS Transit Gateway are trademarks of Amazon.com, Inc. or its affiliates. Other product names are trademarks of their respective
 owners and are used only to describe compatibility.
 
 The simulator models forwarding behaviour for teaching. It contains no vendor software
