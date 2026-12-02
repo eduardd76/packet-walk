@@ -4,6 +4,7 @@
 // advertises ([{prefix, path:"vif:<id>"|"vpn:<id>", asPath}]), faults what is down (faults(flow.unavailableSpine)).
 const AwsLib = (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
+  const Xray = typeof PacketXray!=="undefined" ? PacketXray : require("../../core/xray.js");
   const {ipNumber,parsePrefix,inPrefix}=Core.net;
   const covers=(cidr,ip)=>{const p=parsePrefix(cidr),n=ipNumber(ip);return Boolean(p)&&n!==null&&inPrefix(p,n);};
   const len=(cidr)=>parsePrefix(cidr).length;
@@ -158,7 +159,42 @@ const AwsLib = (() => {
     return {outer:20+esp,iv,icv,pad,esp};
   }
 
-  return {faults,vifUp,activeTunnel,pathUp,SOURCES,sourceName,vgwRoutes,vgwSelect,routesOf,vpcRoute,tgwRoutes,tgwRoute,typeName,
+  // ---- Header stacks (the x-ray), shared by both segments. Layer IDs are the diff keys and never change. ----
+  const ORIG="Original packet", VIFG="Direct Connect VIF", VPNG="IPsec · Site-to-Site VPN";
+  const protoNo={TCP:"6 (TCP)",UDP:"17 (UDP)",ICMP:"1 (ICMP)"};
+  // A TCP walk is the first segment of its direction: the SYN, or the SYN-ACK of a reply (60 bytes, ≈ the options a host sends).
+  const tcpLen=60;
+  const x={
+    eth:(src,dst,desc=[])=>({id:"eth",name:"Ethernet",group:ORIG,fields:[["src",src],["dst",dst]],...(desc.length?{desc}:{})}),
+    dot1q:(vlan)=>({id:"dot1q",name:"802.1Q",group:VIFG,fields:[["VLAN",String(vlan)]]}),
+    length:(f)=>f.protocol==="TCP"?tcpLen:f.size,
+    ip:(f)=>({id:"ip",name:"IP",group:ORIG,fields:[["src",f.srcIp],["dst",f.dstIp],["protocol",protoNo[f.protocol]],["length",String(x.length(f))],["flags",f.df?"DF":"none"]],
+      ...(f.protocol==="TCP"?{approx:["length"]}:{})}),
+    l4:(f,mss)=>f.protocol==="ICMP"?{id:"l4",name:"ICMP",group:ORIG,fields:[["type",f.reply?"echo reply":"echo request"]]}:
+      f.protocol==="UDP"?{id:"l4",name:"UDP",group:ORIG,fields:[["ports",f.srcPort+" → "+f.dstPort]]}:
+      {id:"l4",name:"TCP",group:ORIG,fields:[["ports",f.srcPort+" → "+f.dstPort],["flags",f.reply?"SYN-ACK":"SYN"],["MSS",String(mss)]]},
+    set:(stack,id,key,val)=>stack.map((l)=>l.id===id?{...l,fields:l.fields.map(([k,v])=>[k,k===key?val:v])}:l),
+    mark:(stack,id,key)=>stack.map((l)=>l.id===id?{...l,approx:[...new Set([...(l.approx??[]),key])]}:l),
+    get:(stack,id,key)=>stack.find((l)=>l.id===id)?.fields.find(([k])=>k===key)?.[1],
+    inner:(stack)=>stack.filter((l)=>l.id==="ip"||l.id==="l4"),
+    // Tunnel-mode ESP around the inner IP packet (no NAT-T in the lab: no outer UDP).
+    esp:(stack,src,dst,transform,spi)=>{
+      const ins=x.inner(stack), z=espSize(transform,Number(x.get(ins,"ip","length")));
+      return [{id:"outer-ip",name:"Outer IP",group:VPNG,fields:[["src",src],["dst",dst],["protocol","50 (ESP)"],["length",String(z.outer)]]},
+        {id:"esp",name:"ESP",group:VPNG,fields:[["SPI",spi],["seq","1"],["IV",z.iv+" bytes"]],approx:["SPI","seq"],enc:true},
+        ...ins,{id:"esp-trailer",name:"ESP trailer",group:VPNG,fields:[["pad",String(z.pad)],["next header","4 (IPv4)"],["ICV",z.icv+" bytes"]]}];
+    },
+  };
+  // Deterministic, illustrative SPIs: the one the receiver chose for this tunnel (≈).
+  const spi=(from,to)=>{let h=2166136261;for (const ch of from+">"+to) h=Math.imul(h^ch.charCodeAt(0),16777619)>>>0;return "0x"+(h|0x10000000).toString(16).slice(-8);};
+  // Give each step its stack: s.x = {stack?, read?} set while the walk was built (then removed).
+  function stacks(steps,arrival) {
+    Xray.walk(steps,arrival,(s)=>s.x);
+    for (const s of steps) delete s.x;
+    return steps;
+  }
+
+  return {x,spi,stacks,faults,vifUp,activeTunnel,pathUp,SOURCES,sourceName,vgwRoutes,vgwSelect,routesOf,vpcRoute,tgwRoutes,tgwRoute,typeName,
     nacl,naclApplies,tgwSubnetNacl,naclRuleText,sg,pathMtu,espSize,covers};
 })();
 
