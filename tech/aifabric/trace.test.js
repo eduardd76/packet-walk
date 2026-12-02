@@ -201,6 +201,64 @@ test("PFC on another spine: this QP hashes to Spine-3, the paused link is not on
   assert.match(step(r, "lookup").detail, /Spine-1 → SU2-Rail5.*not on this path/);
 });
 
+// ---- The flagship: an uplink hash collision and its fixes ----
+const hot = (o) => tr({source: "a-g1", destination: "c-g1", srcPort: PORTS.a1c1.s2, unavailableSpine: "state:hot-uplink", ...o});
+
+test("hot uplink: same uplink as the elephant, CE on the uplink, PAUSE to the server NIC (victim), CNP back", () => {
+  const r = hot();
+  assert.equal(r.outcome, "deliver");
+  assert.deepEqual(ids(r), ["ingress", "classify", "lookup", "uplink", "transit", "queue", "deliver",
+    "cnp", "cnp-leaf", "cnp-spine", "cnp-leaf-2", "rate-cut", "pause", "pause-4"]);
+  assert.equal(step(r, "lookup").badge.text, "same uplink as B·GPU1 → D·GPU1");
+  assert.equal(step(r, "uplink").badge.text, "ECN CE");
+  assert.equal(step(r, "transit").at, "s2");
+  assert.equal(step(r, "pause").at, "su1-r1");
+  assert.equal(step(r, "pause").from, "uplink");
+  assert.equal(step(r, "pause-4").at, "a-nic1");
+  assert.match(step(r, "pause-4").result, /QP to B·GPU1 that never uses Spine-2/);
+  assert.ok(blockedLink(r, "a-nic1", "su1-r1"));
+});
+
+test("DLB without an idle gap keeps the path: same as the plain hash", () => {
+  const r = hot({lb: "dlb"});
+  assert.deepEqual(ids(r), ids(hot()));
+  assert.match(step(r, "lookup").detail, /flowlet-aging 255/);
+});
+
+test("DLB after an idle gap: a new flowlet on the least-loaded spine, no CE, no pause", () => {
+  const r = hot({lb: "dlb", unavailableSpine: "state:gap"});
+  assert.equal(r.outcome, "deliver");
+  assert.deepEqual(ids(r), ["ingress", "classify", "lookup", "transit", "queue", "deliver"]);
+  assert.equal(step(r, "transit").at, "s3");
+});
+
+test("per-packet spray to a ConnectX-7 that cannot reorder: discarded, NAK, go-back-N", () => {
+  const r = hot({lb: "spray"});
+  assert.equal(r.outcome, "deny");
+  assert.deepEqual(ids(r), ["ingress", "classify", "lookup", "transit", "queue", "deliver"]);
+  assert.equal(step(r, "deliver").drop, true);
+  assert.equal(step(r, "deliver").at, "c-nic1");
+  assert.match(step(r, "deliver").detail, /go-back-N/);
+});
+
+test("per-packet spray to D's BlueField-3 SuperNIC: placed out of order, delivered", () => {
+  const r = hot({destination: "d-g1", srcPort: PORTS.a1d1.s2, lb: "spray"});
+  assert.equal(r.outcome, "deliver");
+  assert.equal(step(r, "deliver").at, "d-nic1");
+  assert.match(step(r, "deliver").detail, /out-of-order placement/);
+});
+
+test("another source port (entropy) and static pinning both land on Spine-3: no collision", () => {
+  for (const r of [hot({srcPort: PORTS.a1c1.s3}), hot({lb: "pinning"})]) {
+    assert.equal(r.outcome, "deliver");
+    assert.equal(step(r, "transit").at, "s3");
+    assert.ok(!ids(r).includes("uplink"));
+    assert.ok(!ids(r).some((i) => i.startsWith("pause") || i.startsWith("cnp")));
+  }
+  assert.match(step(hot({srcPort: PORTS.a1c1.s3}), "lookup").detail, /NCCL_IB_QPS_PER_CONNECTION/);
+  assert.match(step(hot({lb: "pinning"}), "lookup").detail, /static-pinning/);
+});
+
 test("storage shares the no-drop class with the GPUs", () => {
   const r = tr({source: "stor1", destination: "a-g0"});
   assert.equal(r.outcome, "deliver");
