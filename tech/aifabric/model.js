@@ -319,11 +319,13 @@ const AiLab = (() => {
       for (const x of senders) {
         const sfx=x.n.server, b=x.b, bLeaf=index.leaves.get(x.leaf), g=index.gpus.get(b.src);
         const bq=b.qp;
+        (c.branch??={})[sfx]={sfx,nic:x.n,qp:bq,leaf:x.leaf};
         if (x.leaf===dLeaf.id) {
           add(x.n.id,"rate-cut-"+sfx,"Rate cut",x.n.name+" lowers QP "+hex(bq)+"'s rate","The CNP "+dNic.name+" sent for "+g.name+"'s QP "+hex(bq)+" reaches "+x.n.name+", which cuts that QP's rate.",[["QP",hex(bq)]],{from:"cnp-leaf",leg:2,result:"QP "+hex(bq)+" slows down"});
           continue;
         }
         const bUp=index.uplinks.get(x.leaf).filter((u)=>u.spine!==down), bs=bUp[Config.hash(x.n.ip,dNic.ip,b.srcPort)%bUp.length].spine;
+        c.branch[sfx].spine=bs;
         add(bs,"cnp-"+sfx,"CNP","CNP to "+x.n.name+" via "+S(bs),cnpTxt({qp:bq})+" This one goes to "+g.name+"'s QP: "+dLeaf.name+" sends it toward "+S(bs)+" (≈: the spine "+b.name.split(" (")[0]+"'s data uses), in the strict class.",
           [["Opcode","0x81 (CNP)"],["To QP",hex(bq)+" on "+x.n.name],["Class",T.cnpClass]],{from:"cnp-leaf",leg:2,result:"CNP forwarded toward "+x.n.name});
         add(x.leaf,"cnp-"+sfx+"-leaf","CNP","CNP on "+bLeaf.name,bLeaf.name+" forwards the CNP to "+x.n.name+" on "+T.port(x.n.leafPort)+" in "+T.cnpClass+".",[["Class",T.cnpClass],["Out",T.port(x.n.leafPort)]],{hop:true,leg:2,result:"CNP forwarded in the strict class"});
@@ -374,7 +376,73 @@ const AiLab = (() => {
   }
 
   function checkFor() { return undefined; }
-  function packetsFor() { return undefined; }
+
+  // The header stack per step, outermost first. Group names: Ethernet · IPv4, RoCEv2 (IBTA Annex A17), RoCEv2 CNP, MAC Control.
+  const EI="Ethernet · IPv4", RG="RoCEv2 (IBTA Annex A17)", CG="RoCEv2 CNP";
+  function packetsFor(steps,c) {
+    const {cfg,index,sNic,dNic,sLeaf,dLeaf,spine,local}=c, H=cfg.hostQos, S=(id)=>index.spines.get(id).name;
+    const up=(leaf,sp)=>index.uplinks.get(leaf).find((u)=>u.spine===sp);
+    const mac=(dev,port)=>(index.leaves.get(dev)?.name??S(dev))+" "+T.port(port)+" MAC";
+    const set=(stack,id,key,val)=>stack.map((l)=>l.id===id?{...l,fields:l.fields.map(([k,v])=>[k,k===key?val:v])}:l);
+    const get=(stack,id,key)=>stack.find((l)=>l.id===id)?.fields.find(([k])=>k===key)?.[1];
+    const eth=(src,dst,type)=>({id:"eth",name:"Ethernet",group:EI,fields:[["src",src.v],["dst",dst.v],["type",type??"0x0800 (IPv4)"]],
+      desc:[...(src.d?["src"]:[]),...(dst.d?["dst"]:[])]});
+    const D=(v)=>({v,d:true}), M=(v)=>({v});
+    const hop=(stack,src,dst)=>stack.map((l)=>l.id==="eth"?eth(src,dst):l.id==="ip"?{...l,fields:l.fields.map(([k,v])=>[k,k==="TTL"?String(Number(v)-1):v])}:l);
+    const ce=(stack)=>set(stack,"ip","ECN","11 CE");
+    const psn=(qp)=>"0x"+((qp*7919+0x3a7c1)%0xffffff).toString(16);
+    const ipL=(src,dst,dscp,ecn,len,extra)=>({id:"ip",name:"IPv4",group:EI,fields:[["src",src],["dst",dst],["DSCP",String(dscp)],["ECN",ecn],["TTL","64"],["DF","set"],["length",String(len)]],approx:["TTL"],...extra});
+    const payload=H.mtu, ipLen=20+8+12+16+payload+4;
+    const arrival=[eth(M(sNic.mac),D(mac(sLeaf.id,sNic.leafPort))),ipL(sNic.ip,dNic.ip,c.dscp,"10 ECT(0)",ipLen),
+      {id:"l4",name:"UDP",group:RG,fields:[["src port",String(c.srcPort)],["dst port","4791"],["length",String(ipLen-20)]]},
+      {id:"bth",name:"BTH",group:RG,fields:[["opcode","0x06 RDMA WRITE First"],["dest QP",hex(c.dQp)],["PSN",psn(c.sQp)],["A","0"],["P_Key","0xFFFF"],["TVer","0"]],approx:["PSN"]},
+      {id:"reth",name:"RETH",group:RG,fields:[["VA","remote buffer address (from the peer)"],["R_Key","remote key (from the peer)"],["DMA length","1048576 (1 MiB)"]],desc:["VA","R_Key"]},
+      {id:"payload",name:"Payload",group:RG,fields:[["bytes",String(payload)]]},
+      {id:"icrc",name:"ICRC",group:RG,fields:[["value","CRC over the invariant fields"]],desc:["value"]}];
+    // A CNP from the receiving NIC to a sender's QP. ttl: hops already routed.
+    const cnp=(to,qp,hops,src,dst)=>[eth(src,dst),ipL(dNic.ip,to.ip,H.cnpDscp,"set by the NIC (≈)",60,{desc:["ECN"],approx:["TTL"]}),
+      {id:"l4",name:"UDP",group:CG,fields:[["src port","chosen by the NIC"],["dst port","4791"],["length","40"]],desc:["src port"]},
+      {id:"bth",name:"BTH",group:CG,fields:[["opcode","0x81 CNP"],["dest QP",hex(qp)],["PSN","0"],["P_Key","0xFFFF"]],approx:["PSN"]},
+      {id:"cnp-rsvd",name:"Reserved",group:CG,fields:[["bytes","16 (reserved, zero)"]],approx:["bytes"]},
+      {id:"icrc",name:"ICRC",group:CG,fields:[["value","CRC over the invariant fields"]],desc:["value"]}].map((l)=>l.id==="ip"?{...l,fields:l.fields.map(([k,v])=>[k,k==="TTL"?String(64-hops):v])}:l);
+    const pause=(src)=>[eth(D(src),M(T.pauseMac),"0x8808 (MAC Control)"),
+      {id:"pfc",name:"PFC",group:"MAC Control (802.1Qbb)",fields:[["opcode","0x0101 (PFC)"],["class-enable vector","0x"+(1<<H.pfcPriority).toString(16).padStart(4,"0")+" (priority "+H.pfcPriority+")"],
+        ["time["+H.pfcPriority+"]","0xFFFF quanta"],["other times","0"]],approx:["time["+H.pfcPriority+"]"]}];
+    const byId=new Map();
+    return Xray.walk(steps,arrival,(s,prev)=>{
+      const base=s.from?byId.get(s.from):prev, out=(r)=>{const v=r??{stack:base};byId.set(s.id,v.stack??base);return v;};
+      const sp=spine, pfcRead={pfc:["class-enable vector","time["+H.pfcPriority+"]"]};
+      const br=c.branch?.[s.id.replace(/^(cnp|rate-cut)-/,"").replace(/-leaf$/,"")];
+      switch (s.id) {
+        case "ingress": return out({read:{ip:["DSCP","ECN"],l4:["src port"]}});
+        case "post": return out({read:{bth:["dest QP"]}});
+        case "classify": return out({read:{ip:["DSCP"],...(s.drop?{icrc:["value"]}:{})}});
+        case "lookup": return out(local?{stack:hop(base,D(mac(sLeaf.id,dNic.leafPort)),M(dNic.mac)),read:{ip:["dst"]}}
+          :{stack:hop(base,D(mac(sLeaf.id,c.uplink?.port??sNic.leafPort)),D(sp?mac(sp,up(sLeaf.id,sp).spinePort):"next hop MAC")),read:{ip:["dst"],l4:["src port"],...(c.mode==="high-entropy"?{bth:["dest QP"]}:{})}});
+        case "uplink": return out({stack:ce(base),read:{ip:["ECN"]}});
+        case "transit": return out({stack:hop(base,D(mac(sp,up(dLeaf.id,sp).spinePort)),D(mac(dLeaf.id,up(dLeaf.id,sp).port))),read:{ip:["dst","DSCP"]}});
+        case "queue": { let st=local?base:hop(base,D(mac(dLeaf.id,dNic.leafPort)),M(dNic.mac)); if (c.mark==="queue") st=ce(st); return out({stack:st,read:{ip:["DSCP","ECN"]}}); }
+        case "deliver": return out({read:{ip:["ECN"],bth:["PSN"],icrc:["value"]}});
+        case "cnp": return out({stack:cnp(sNic,c.sQp,0,M(dNic.mac),D(mac(dLeaf.id,dNic.leafPort))),read:{bth:["opcode","dest QP"]}});
+        case "cnp-leaf": return out({stack:local?hop(base,D(mac(dLeaf.id,sNic.leafPort)),M(sNic.mac)):hop(base,D(mac(dLeaf.id,up(dLeaf.id,sp).port)),D(mac(sp,up(dLeaf.id,sp).spinePort))),read:{ip:["DSCP"]}});
+        case "cnp-spine": return out({stack:hop(base,D(mac(sp,up(sLeaf.id,sp).spinePort)),D(mac(sLeaf.id,up(sLeaf.id,sp).port))),read:{ip:["dst","DSCP"]}});
+        case "cnp-leaf-2": return out({stack:hop(base,D(mac(sLeaf.id,sNic.leafPort)),M(sNic.mac)),read:{ip:["dst","DSCP"]}});
+        case "rate-cut": return out({read:{bth:["dest QP"]}});
+        case "pause": return out({stack:c.held?pause(mac(dLeaf.id,up(dLeaf.id,c.st.from).port)):pause(mac(sLeaf.id,sNic.leafPort)),read:pfcRead});
+        case "pause-2": return out({read:pfcRead});
+        case "pause-3": return out({stack:pause(mac(sp,up(sLeaf.id,sp).spinePort)),read:pfcRead});
+        case "pause-4": return out({stack:pause(mac(sLeaf.id,sNic.leafPort)),read:pfcRead});
+        case "stop": return out();
+        default: {
+          if (!br) return out();
+          if (s.id==="cnp-"+br.sfx) return out({stack:cnp(br.nic,br.qp,2,D(mac(br.spine,up(br.leaf,br.spine).spinePort)),D(mac(br.leaf,up(br.leaf,br.spine).port))),read:{bth:["dest QP"],ip:["dst"]}});
+          if (s.id==="cnp-"+br.sfx+"-leaf") return out({stack:hop(base,D(mac(br.leaf,br.nic.leafPort)),M(br.nic.mac)),read:{ip:["dst"]}});
+          if (br.leaf===dLeaf.id) return out({stack:cnp(br.nic,br.qp,1,D(mac(dLeaf.id,br.nic.leafPort)),M(br.nic.mac)),read:{bth:["dest QP"]}});
+          return out({read:{bth:["dest QP"]}});
+        }
+      }
+    });
+  }
 
   return {trace,lib:{T,R,lb,classify,MODE}};
 })();
