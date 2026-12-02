@@ -17,7 +17,8 @@ const AwsHybrid = (() => {
   function resolveName(cfg,rec,flow) {
     const R=cfg.dns.resolver;
     if (flow.resolverForward) return {name:rec.name,ip:rec.private,public:false,text:rec.name+" → "+rec.private+" (Resolver inbound endpoint "+R.inbound[0]+")",
-      detail:"The on-prem DNS server forwards "+R.domain+" to the Route 53 Resolver inbound endpoint ("+R.inbound.join(", ")+"), which answers from the private hosted zone: "+rec.private+"."};
+      detail:"The on-prem DNS server forwards "+R.domain+" to the Route 53 Resolver inbound endpoint ("+R.inbound.join(", ")+"), which answers from the private hosted zone: "+rec.private+". "+
+        "The DNS query itself (UDP or TCP 53 to "+R.inbound[0]+") crosses the same Direct Connect and TGW path, allowed by the subnet's network ACL and the endpoint's security group "+R.securityGroup+"; it is not walked here (≈)."};
     return {name:rec.name,ip:rec.public,public:true,text:rec.name+" → "+rec.public+" (public zone)",
       detail:flow.dnsPublic?"The on-prem DNS server forwards every query to an Internet resolver, so the public zone answers: "+rec.public+".":
         "The on-prem DNS server has no conditional forwarder for "+R.domain+": the query goes to the Internet and the public zone answers "+rec.public+" (the Amazon DNS server answers only inside the VPC, R29)."};
@@ -79,7 +80,7 @@ const AwsHybrid = (() => {
     const order=[];
     for (const s of steps) { const k=legKind(s); if (order.at(-1)!==k) order.push(k); s.leg=order.length; }
     const legs=order.map((k)=>({...LEGS[k]}));
-    // Scene: the nodes the walk uses are open; the DXGW of the VIF in use is drawn as the route reflector beside it.
+    // Scene: the nodes the walk uses are open; the DXGW of the VIF in use is drawn above it (a BGP route server, never a step).
     const used=new Set(steps.map((s)=>s.at)), vif=path?.startsWith("vif:")?path.slice(4):null;
     if (vif) used.add(index.vifs.get(vif).dxgw);
     const side=(e,isSrc)=>{

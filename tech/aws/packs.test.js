@@ -59,15 +59,19 @@ test("every step names its command; AWS steps explain themselves; AWS drops carr
     const r = run(p), where = u.id + "/" + p.id;
     for (const s of r.steps) {
       assert.ok(s.check?.on && s.check.cmd && s.check.why, where + "/" + s.id);
-      assert.ok(allowed.has(s.check.on), where + "/" + s.id + ": " + s.check.on);
-      if (ONPREM.has(s.at)) { assert.match(s.check.cmd, /^show /, where + "/" + s.id); continue; }
+      if (ONPREM.has(s.at)) { assert.ok(allowed.has(s.check.on), where + "/" + s.id); assert.match(s.check.cmd, /^show /, where + "/" + s.id); continue; }
+      // An ICMP walk's first AWS step: Reachability Analyzer has no ICMP, so the check is a ping with DF on the instance.
+      if (r.protocol === "ICMP" && s.check.on !== "AWS CLI") { assert.ok(demo.instances.some((i) => i.name === s.check.on), where + "/" + s.id); assert.match(s.check.cmd, /^ping -M do -s \d+ /); continue; }
       assert.equal(s.check.on, "AWS CLI", where + "/" + s.id);
       assert.match(s.check.cmd, /^aws /, where + "/" + s.id);
+    }
+    for (const s of r.steps.filter((s) => !ONPREM.has(s.at))) {
       assert.ok(fact(s, "On-prem equivalent"), where + "/" + s.id + " has an On-prem equivalent");
       if (s.drop) assert.ok(fact(s, "Flow log"), where + "/" + s.id + " has a Flow log record");
     }
     const firstAws = r.steps.find((s) => /^(tgw|vgw|vpc)/.test(s.at));
-    if (firstAws) assert.match(firstAws.check.cmd, /create-network-insights-path .*start-network-insights-analysis/, where + "/" + firstAws.id);
+    if (firstAws && r.protocol === "ICMP") assert.doesNotMatch(firstAws.check.cmd, /network-insights/, where + ": Reachability Analyzer has no ICMP");
+    else if (firstAws) assert.match(firstAws.check.cmd, /create-network-insights-path .*start-network-insights-analysis/, where + "/" + firstAws.id);
   }
 });
 

@@ -27,7 +27,7 @@ const AwsLab = (() => {
   }
 
   // ---- Layout: on-prem (core, firewall, CE) left, the DX location and the Internet in the middle, AWS right. Each gateway (TGW,
-  // VGW) has a lane with its VPCs; the lane the walk uses is in front. DXGWs are raised above, outside the data path (R9). ----
+  // VGW) has a lane with its VPCs; the lane the walk uses is in front. DXGWs (BGP route servers) are raised above, outside the data path (R9). ----
   function layout(cfg,index,{used,web,app,vif,faults}) {
     const O=cfg.onprem, dev=(r)=>O.devices.find((d)=>d.role===r), core=dev("core"), fw=dev("firewall"), ce=dev("ce");
     const nodes={}, links=[];
@@ -49,7 +49,7 @@ const AwsLab = (() => {
         put(v,{type:"VPC",label:vpc.name,tag:vpc.cidr,accent:"steel"},[11.5+i*6,.6,z],["Route","NACL","SG"]); });
       // DXGWs associated with this gateway, raised; VPN connections attached to it, beside the DX location.
       cfg.dx.gateways.filter((d)=>d.associations.some((a)=>a.to===g.id)).forEach((d,i)=>{ if (nodes[d.id]) return;
-        nodes[d.id]={type:"Controller",label:d.name+" · ASN "+d.asn,tag:"route reflector",xyz:[2.4+i*2.6,4.6,z-1.8],...(used.has(d.id)?{}:{compact:true})}; });
+        nodes[d.id]={type:"Controller",label:d.name+" · ASN "+d.asn,tag:"BGP route server",xyz:[2.4+i*2.6,4.6,z-1.8],...(used.has(d.id)?{}:{compact:true})}; });
       cfg.vpn.connections.filter((c)=>(c.attach.tgw??c.attach.vgw)===g.id).forEach((c,i)=>
         put(Lib.node.vpn(cfg,c.id),{type:"VPN endpoint",label:c.name,size:"slim"},[2+i*2.4,.6,z-2.9],["IPsec"]));
     });
@@ -66,7 +66,7 @@ const AwsLab = (() => {
       for (const v of vifs) {
         const d=index.dxgws.get(v.dxgw);
         for (const a of d.associations) if (nodes[a.to]&&!links.some(([p,q])=>p===dxn&&q===a.to)) links.push([dxn,a.to]);
-        if (!links.some(([p,q])=>p===dxn&&q===d.id)) links.push([dxn,d.id,{kind:"control",label:"BGP · route reflector"}]);
+        if (!links.some(([p,q])=>p===dxn&&q===d.id)) links.push([dxn,d.id,{kind:"control",label:"BGP route server"}]);
         for (const a of d.associations) if (nodes[a.to]&&!links.some(([p,q])=>p===d.id&&q===a.to)) links.push([d.id,a.to,{kind:"control",label:"BGP"}]);
       }
     }

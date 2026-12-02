@@ -48,6 +48,8 @@ test("TGW: longest prefix first, then static > prefix list > DXGW > VPN (R3)", (
   assert.equal(sample.route.attachment, "att-dxgw");
   assert.deepEqual(sample.candidates.map((c) => [c.prefix, c.attachment, c.type]), [["10.10.0.0/16", "att-dxgw", "dxgw"], ["10.10.0.0/16", "att-vpn", "vpn"]]);
   assert.match(sample.why, /static.*prefix list.*Direct Connect gateway.*VPN/);
+  // R3, the full order: a VPC-propagated route beats a DXGW-propagated one for the same CIDR.
+  assert.deepEqual(["static", "system", "prefix-list", "vpc", "dxgw", "connect", "vpn-dx", "vpn"].map((t) => L.RANK[t]), [1, 2, 3, 4, 5, 6, 7, 8]);
   // specificOverVpn: on-prem advertises 10.10.20.0/24 over the VPN only; the /24 wins before any preference.
   const lpm = L.tgwRoute(demo, index, "rt-vpc", "10.10.20.15", ctx({advertise: [...adv, {prefix: "10.10.20.0/24", path: "vpn:vpn-tgw", asPath: [65010]}]}));
   assert.equal(lpm.route.prefix, "10.10.20.0/24");
@@ -105,7 +107,7 @@ test("NACL: first match by rule number, * deny, same subnet not evaluated, ephem
   const ok = L.nacl(demo, index, "acl-app", "in", tcp("10.10.20.15", "10.20.1.10", 51000, 443));
   assert.deepEqual([ok.action, ok.rule], ["allow", 100]);
   const ssh = L.nacl(demo, index, "acl-app", "in", tcp("10.10.20.15", "10.20.1.10", 51000, 22));
-  assert.deepEqual([ssh.action, ssh.rule, ssh.evaluated], ["deny", "*", [100, 110, 120, "*"]]);
+  assert.deepEqual([ssh.action, ssh.rule, ssh.evaluated], ["deny", "*", [100, 110, 120, 130, 140, "*"]]);
   assert.equal(L.naclApplies("sn-app-a", "sn-app-a"), false);
   assert.equal(L.naclApplies("sn-tgw-a", "sn-app-a"), true);
   const cfg = clone();

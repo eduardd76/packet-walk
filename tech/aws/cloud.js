@@ -13,6 +13,8 @@ const AwsCloud = (() => {
   const EQ="On-prem equivalent";
   const pktOf=(f)=>({src:f.srcIp,dst:f.dstIp,proto:f.protocol.toLowerCase(),sport:f.srcPort,dport:f.dstPort,bytes:x.length(f)});
   const vtiEq=(conn)=>"The far end of a route-based IPsec VTI with "+(conn.routing==="bgp"?"BGP over the tunnel.":"static routes on both ends.");
+  // I5: a TGW VPN attachment load-balances equal BGP paths across both tunnels (how-transit-gateways-work).
+  const ecmp=(conn)=>conn.attach.tgw?[["ECMP","VpnEcmpSupport is enabled by default: equal BGP paths on both tunnels → ECMP per flow; a stateful customer gateway must treat both tunnels as one zone."]]:[];
   const gwName=(index,id)=>{const g=index.tgws.get(id)??index.vgws.get(id);return g?g.name+" ("+g.awsId+")":id;};
   const what=(f)=>f.protocol==="ICMP"?"ICMP echo "+(f.reply?"reply":"request"):f.protocol+" "+f.srcPort+" → "+f.dstPort;
 
@@ -25,7 +27,8 @@ const AwsCloud = (() => {
       if (!Lib.vifUp(index,v.id,faults)) continue;
       const g=index.dxgws.get(v.dxgw);
       for (const a of g.associations) {
-        if (v.type==="transit"&&index.tgws.has(a.to)) for (const p of a.allowed) out.push({prefix:p,path:"vif:"+v.id,from:"dxgw:"+g.id,asPath:[g.asn]});
+        // The path starts with the DXGW's ASN; whether the TGW's ASN follows it is not documented (≈).
+        if (v.type==="transit"&&index.tgws.has(a.to)) for (const p of a.allowed) out.push({prefix:p,path:"vif:"+v.id,from:"dxgw:"+g.id,asPath:[g.asn],approx:true});
         if (v.type==="private"&&index.vgws.has(a.to)) {
           const cidr=index.vpcs.get(index.vgws.get(a.to).vpc).cidr;
           if (a.allowed.some((p)=>Lib.covers(p,cidr.split("/")[0])&&Number(cidr.split("/")[1])>=Number(p.split("/")[1]))) out.push({prefix:cidr,path:"vif:"+v.id,from:"dxgw:"+g.id,asPath:[g.asn],approx:true});
@@ -50,11 +53,17 @@ const AwsCloud = (() => {
       if (!w.firstAws) return fallback;
       w.firstAws=false;
       const dst=index.instanceByIp(flow.dstIp), p=pktOf(flow);
-      const proto=p.proto==="udp"?"udp":"tcp", port=p.proto==="icmp"?"":" --destination-port "+p.dport;
+      // Reachability Analyzer analyses TCP and UDP only and never checks MTU: an ICMP walk gets the tool that does.
+      if (p.proto==="icmp") {
+        const no="Reachability Analyzer has no ICMP and no MTU check, so it cannot analyse this walk.";
+        if (fallback) return {...fallback,why:fallback.why+". "+no};
+        const src=index.instanceByIp(flow.srcIp);
+        return {on:src.name,cmd:"ping "+(flow.df?"-M do ":"")+"-s "+(flow.size-28)+" "+flow.dstIp,why:no+" On "+src.name+", ping with DF set ("+flow.size+" bytes with the 28-byte header) shows where the path MTU breaks; the TGW flow log counts packets-lost-mtu-exceeded.",approx:false};
+      }
+      const proto=p.proto==="udp"?"udp":"tcp", port=" --destination-port "+p.dport;
       return ck("aws ec2 create-network-insights-path --source "+source+(index.instanceByIp(flow.srcIp)?"":" --source-ip "+flow.srcIp)+(dst?" --destination "+dst.awsId:" --destination-ip "+flow.dstIp)+" --protocol "+proto+port+
         " · aws ec2 start-network-insights-analysis --network-insights-path-id nip-…",
-        "Reachability Analyzer is the AWS packet-tracer: it checks the AWS side only (TGW route tables, VPC route tables, network ACLs, security groups) and names the component that blocks; it cannot see on-prem (R26)."+
-        (p.proto==="icmp"?" It analyses TCP or UDP only: for this ICMP walk it checks the route and the filters for TCP.":""));
+        "Reachability Analyzer is the AWS packet-tracer: it checks the AWS side only (TGW route tables, VPC route tables, network ACLs, security groups) and names the component that blocks; it cannot see on-prem (R26).");
     };
     w.done=(r={})=>({outcome:w.outcome,...r,steps:Lib.stacks(w.steps,arrival),arrival});
     return w;
@@ -111,7 +120,8 @@ const AwsCloud = (() => {
     const mss=f.protocol==="TCP"?Number(x.get(w.stack,"l4","MSS")):null, clampTo=out.type==="vpn"?1406:8460, clamp=mss!==null&&mss>clampTo;
     w.add(tgw.id,"tgw-route","Route table",tgw.name+": "+d.route.prefix+" → "+out.id,d.why+" The packet leaves on "+out.id+" ("+Lib.typeName[out.type]+")."+
       (clamp?" The TGW clamps the TCP MSS: "+mss+" becomes "+clampTo+" (≈ the value; R5 documents the clamping, not the number).":""),
-      [...facts,...(clamp?[["MSS",mss+" → "+clampTo+" (≈)"]]:[])],ck(cmd,"the route "+d.route.prefix+" → "+out.awsId+" ("+out.id+"), type "+d.route.origin+(same.length?"; the TGW lists only the preferred route for "+d.route.prefix:"")),
+      [...facts,...(clamp?[["MSS",mss+" → "+clampTo+" (≈)"]]:[]),...(["dxgw","vpn"].includes(out.type)&&d.candidates.some((c)=>["dxgw","vpn"].includes(c.type))?[["Lesson",
+        "AS-path prepend or MED cannot move AWS-to-on-prem traffic from Direct Connect to the VPN: only a longer prefix or a static route can, because the attachment type is compared before any BGP attribute. The local-preference communities 7224:7100/7200/7300 choose between Direct Connect paths only."]]:[])],ck(cmd,"the route "+d.route.prefix+" → "+out.awsId+" ("+out.id+"), type "+d.route.origin+(same.length?"; the TGW lists only the preferred route for "+d.route.prefix:"")),
       badge?{badge:{text:badge,tone:"permit"}}:{},clamp?{stack:x.mark(x.set(w.stack,"l4","MSS",String(clampTo)),"l4","MSS"),read:{ip:["dst"]}}:{read:{ip:["dst"]}});
     return out;
   }
@@ -122,7 +132,7 @@ const AwsCloud = (() => {
     const gw=dsn?dsn.cidr.split("/")[0].replace(/\d+$/,(n)=>String(Number(n)+1)):"the subnet's .1", vsn=index.subnets.get(viaSubnet??dst?.subnet);
     const tsn=tgwEni&&index.subnets.get(tgwEni.subnet);
     const rtFacts=[["Route table",rtb.id+" ("+rtb.awsId+")"+(vsn?" of "+vsn.id+(tsn?" (the TGW subnet)":""):"")],["Route",r.route?r.route.prefix+" "+r.route.target:"none"],["Why",r.why],
-      ...(tsn?[["TGW ENI",tgwEni.ip+" in "+tsn.id+" ("+tsn.az+(dsn&&tsn.az===dsn.az?", the destination's AZ":"")+")"]]:[]),[EQ,"The default gateway at "+gw+" that every subnet has; it is distributed, never a box you can log in to."]];
+      ...(tsn?[["TGW ENI",tgwEni.ip+" in "+tsn.id+" ("+tsn.az+(dsn&&tsn.az===dsn.az?", the destination's AZ":"")+"; ≈ AWS does not document which TGW ENI receives traffic from Direct Connect or a VPN)"]]:[]),[EQ,"The default gateway at "+gw+" that every subnet has; it is distributed, never a box you can log in to."]];
     const rtCheck=ck("aws ec2 describe-route-tables --filters Name=association.subnet-id,Values="+(vsn??index.vpcSubnets.get(vpc.id)[0]).awsId,"the route "+(r.route?.prefix??"")+" with GatewayId local");
     if (!r.route||r.route.target!=="local"||!dst||dst.subnet&&index.subnets.get(dst.subnet).vpc!==vpc.id) {
       w.add(vpc.id,"stop","Route",vpc.name+": nothing answers "+f.dstIp,(r.route?.target==="local"?r.why+" No instance in "+vpc.name+" has "+f.dstIp+", so the packet goes nowhere.":r.why),rtFacts,rtCheck);
@@ -166,13 +176,14 @@ const AwsCloud = (() => {
   // ---- The transports, as AWS sees them ----
   function dxTransit(w,vif,dir) {
     const {cfg,index}=w, conn=index.dxcons.get(vif.connection), g=index.dxgws.get(vif.dxgw);
-    const reflects=dir==="in"?w.ctx.advertise.filter((a)=>a.path==="vif:"+vif.id).map((a)=>a.prefix):[];
+    const learned=dir==="in"?w.ctx.advertise.filter((a)=>a.path==="vif:"+vif.id).map((a)=>a.prefix):[];
     const toOnprem=advertised(cfg,index,w.ctx.faults).filter((a)=>a.path==="vif:"+vif.id).map((a)=>a.prefix);
     const assoc=g.associations.map((a)=>(index.tgws.get(a.to)??index.vgws.get(a.to)).name).join(", ");
     const facts=[["VIF",vif.awsId+" · "+vif.type+" · VLAN "+vif.vlan+" · MTU "+vif.mtu],["Connection",conn.name+" ("+conn.awsId+") · "+conn.bandwidth+" · "+conn.location],
-      ["DXGW",g.name+" (ASN "+g.asn+") reflects "+toOnprem.join(", ")+" to on-prem"+(reflects.length?" and "+[...new Set(reflects)].join(", ")+" to "+assoc:"")+": a route reflector, never on the data path (R9)"],
+      ["DXGW",g.name+" (ASN "+g.asn+"): a control-plane-only eBGP route server with its own ASN; toward on-prem it advertises the association's allowed prefixes ("+toOnprem.join(", ")+"); no VIF-to-VIF transit without SiteLink; never on the data path (R9, R10)"+
+        (learned.length?". It passes on-prem's "+[...new Set(learned)].join(", ")+" to "+assoc:"")],
       ["Inside AWS","the packet travels in AWS's own encapsulation, which is not visible to customers (not modelled)"],
-      [EQ,"A dot1q sub-interface on a carrier-neutral cross-connect with eBGP to the provider; the DXGW is a route reflector: it reflects routes and never forwards packets."]];
+      [EQ,"A dot1q sub-interface on a carrier-neutral cross-connect with eBGP to the provider; the DXGW is a control-plane-only eBGP route server with its own ASN: it advertises routes and never forwards packets."]];
     const check=ck("aws directconnect describe-virtual-interfaces --virtual-interface-id "+vif.awsId,"vlan "+vif.vlan+", mtu "+vif.mtu+", virtualInterfaceState available, bgpPeers bgpStatus up, directConnectGatewayId "+g.awsId);
     return {facts,check,conn,g};
   }
@@ -185,7 +196,7 @@ const AwsCloud = (() => {
     if (kind==="vif") {
       const vif=index.vifs.get(rest), d=dxTransit(w,vif,"in");
       w.add(Lib.node.dx(cfg,vif.connection),"transit","VIF "+vif.vlan,d.conn.name+": VLAN "+vif.vlan+" into AWS","The frame arrives on "+d.conn.name+" with VLAN "+vif.vlan+": AWS maps the tag to the "+vif.type+" virtual interface "+vif.awsId+" and removes the Ethernet header and the tag. "+
-        d.g.name+" learned the route to "+f.dstIp+"'s network for on-prem and reflected on-prem's prefixes inward; it never touches the packet (R9).",d.facts,d.check,{},{stack:x.inner(w.stack),read:{}});
+        d.g.name+", an eBGP route server with its own ASN, advertised "+f.dstIp+"'s network to on-prem and passes on-prem's prefixes to the gateway behind it; it never touches the packet (R9).",d.facts,d.check,{},{stack:x.inner(w.stack),read:{}});
       gw=d.g.associations.map((a)=>index.tgws.get(a.to)??index.vgws.get(a.to)).find(Boolean);
       if (index.tgws.has(gw.id)) {
         const att=gw.attachments.find((a)=>a.type==="dxgw"&&a.resource===d.g.id);
@@ -199,9 +210,9 @@ const AwsCloud = (() => {
       ck("aws ec2 describe-vpn-connections --vpn-connection-ids "+conn.awsId+" --query \"VpnConnections[0].VgwTelemetry\"","Status UP for OutsideIpAddress "+t.outside+", AcceptedRouteCount per tunnel"),{},{read:{"outer-ip":["dst"]}});
     const other=conn.tunnels[2-n];
     w.add(Lib.node.vpn(cfg,conn.id),"vpn-in","IPsec",conn.name+": decrypt tunnel "+n,"The AWS endpoint "+t.outside+" finds the security association by its SPI, decrypts the packet and removes the ESP header and trailer. "+
-      (w.ctx.faults.tunnels.has(conn.id+"/"+(3-n))?"Tunnel "+(3-n)+" ("+other.outside+") is down; this is the only one left.":"Both tunnels are up; the twin draws tunnel "+n+" (≈ 13: which tunnel carries traffic depends on the BGP attributes and the customer side).")+
+      (w.ctx.faults.tunnels.has(conn.id+"/"+(3-n))?"Tunnel "+(3-n)+" ("+other.outside+") is down; this is the only one left.":"Both tunnels are up; "+(conn.attach.tgw?"with VPN ECMP the TGW spreads flows across them, and ":"")+"the twin draws tunnel "+n+" (≈ 13: which tunnel carries a given flow depends on the BGP attributes, ECMP hashing and the customer side).")+
       " "+(conn.routing==="bgp"?"BGP runs inside each tunnel ("+t.inside+").":"The connection uses static routes ("+conn.staticRoutes.join(", ")+")."),
-      [["Tunnel",n+" · "+t.outside+" · inside "+t.inside],["IKE",conn.ike+" · "+conn.phase2],["Routing",conn.routing==="bgp"?"BGP":"static "+conn.staticRoutes.join(", ")],[EQ,vtiEq(conn)]],
+      [["Tunnel",n+" · "+t.outside+" · inside "+t.inside],["IKE",conn.ike+" · "+conn.phase2],["Routing",conn.routing==="bgp"?"BGP":"static "+conn.staticRoutes.join(", ")],...ecmp(conn),[EQ,vtiEq(conn)]],
       ck("aws ec2 describe-vpn-connections --vpn-connection-ids "+conn.awsId+" --query \"VpnConnections[0].Options.TunnelOptions\"","OutsideIpAddress "+t.outside+", TunnelInsideCidr "+t.inside+", the IKE and phase 2 options"),{},
       {stack:x.inner(w.stack),read:{esp:["SPI"]}});
     if (conn.attach.tgw) {
@@ -319,8 +330,8 @@ const AwsCloud = (() => {
     const {cfg,index,f}=w, {n,t}=tunnelOf(cfg,index,conn,w), cgw=index.cgws.get(conn.cgw), at=Lib.node.vpn(cfg,conn.id);
     const z=Lib.espSize(conn.phase2,x.length(f));
     w.add(at,"vpn-out","IPsec",conn.name+": encrypt on tunnel "+n,"The AWS endpoint "+t.outside+" encrypts the packet into tunnel "+n+" toward the customer gateway "+cgw.ip+": ESP in tunnel mode, "+conn.phase2+", "+z.outer+" bytes on the wire. "+
-      (w.ctx.faults.tunnels.has(conn.id+"/"+(3-n))?"Tunnel "+(3-n)+" is down.":"Both tunnels are up; the twin draws tunnel "+n+" (≈ 13)."),
-      [["Tunnel",n+" · "+t.outside+" → "+cgw.ip+" · inside "+t.inside],["ESP",conn.phase2+" · "+z.outer+" bytes outer"],[EQ,vtiEq(conn)]],
+      (w.ctx.faults.tunnels.has(conn.id+"/"+(3-n))?"Tunnel "+(3-n)+" is down.":"Both tunnels are up; "+(conn.attach.tgw?"with VPN ECMP the TGW spreads flows across them, and ":"")+"the twin draws tunnel "+n+" (≈ 13).")+(conn.attach.vgw?" MSS clamping on the VGW side is not modelled (≈).":""),
+      [["Tunnel",n+" · "+t.outside+" → "+cgw.ip+" · inside "+t.inside],["ESP",conn.phase2+" · "+z.outer+" bytes outer"],...ecmp(conn),[EQ,vtiEq(conn)]],
       ck("aws ec2 describe-vpn-connections --vpn-connection-ids "+conn.awsId+" --query \"VpnConnections[0].Options.TunnelOptions\"","OutsideIpAddress "+t.outside+", TunnelInsideCidr "+t.inside),{badge:{text:"→ Tunnel "+n,tone:"permit"}},
       {stack:x.esp(w.stack,t.outside,cgw.ip,conn.phase2,Lib.spi(t.outside,cgw.ip)),read:{ip:["length"]}});
     w.add(Lib.node.inet,"transit","Internet","Internet: ESP "+t.outside+" → "+cgw.ip,"The ESP packet crosses the Internet to the customer gateway "+cgw.ip+".",[["Underlay",t.outside+" → "+cgw.ip+" · ESP"],[EQ,"The Internet underlay between two IPsec peers."]],

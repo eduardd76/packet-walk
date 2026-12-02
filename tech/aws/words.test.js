@@ -32,7 +32,13 @@ test("AWS steps use no on-prem command words, except in the On-prem equivalent f
 });
 
 test("the on-prem edge uses on-prem commands only on on-prem nodes", () => {
-  for (const [name, r] of runs) for (const s of r.steps) assert.equal(ONPREM.has(s.at), s.check.on !== "AWS CLI", name + " " + s.id);
+  const names = new Set(demo.onprem.devices.map((d) => d.name));
+  for (const [name, r] of runs) for (const s of r.steps) assert.equal(ONPREM.has(s.at), names.has(s.check.on), name + " " + s.id);
+});
+
+test("the Direct Connect gateway is never called a route reflector (it is an eBGP route server with its own ASN)", () => {
+  const all = JSON.stringify(runs) + JSON.stringify(tech.ui.notes) + JSON.stringify(kit.packs);
+  assert.doesNotMatch(all, /route reflector|reflects|reflected/i);
 });
 
 test("no vendor or product name anywhere; the notes may say IOS XE-style syntax once", () => {

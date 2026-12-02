@@ -36,8 +36,16 @@ test("dx: App-Srv-1 → App-1 over Direct Connect and TGW-1", () => {
   }
   for (const s of run.steps.filter((s) => ONPREM.has(s.at))) assert.ok(["Core-1", "FW-1", "CE-1"].includes(s.check.on), s.id);
   assert.ok(!run.steps.some((s) => s.at.startsWith("dxgw")), "the DXGW is never on the data path (R9)");
-  assert.deepEqual(run.links.find(([a, b]) => a === "dx" && b === "dxgw1")?.[2], {kind: "control", label: "BGP · route reflector"});
-  assert.match(fact(step(run, "transit"), "DXGW"), /DXGW-Hub .*never on the data path/);
+  assert.deepEqual(run.links.find(([a, b]) => a === "dx" && b === "dxgw1")?.[2], {kind: "control", label: "BGP route server"});
+  assert.match(fact(step(run, "transit"), "DXGW"), /DXGW-Hub \(ASN 64600\): a control-plane-only eBGP route server with its own ASN; toward on-prem it advertises the association's allowed prefixes \(10\.20\.0\.0\/16\); no VIF-to-VIF transit without SiteLink; never on the data path/);
+  assert.equal(run.nodes.dxgw1.tag, "BGP route server");
+  // I1: the iBGP next hop is CE-1, resolved recursively through FW-1.
+  assert.equal(fact(step(run, "ingress"), "Next hop"), "CE-1 10.255.0.2 (iBGP), recursive via FW-1 10.10.0.2");
+  assert.match(step(run, "ingress").detail, /next hop is CE-1 10\.255\.0\.2, resolved recursively via FW-1 10\.10\.0\.2/);
+  // M4: which TGW ENI receives traffic from DX or VPN is not documented.
+  assert.match(fact(step(run, "vpc-route"), "TGW ENI"), /≈/);
+  // M6: the AS path on a transit VIF: the DXGW's ASN; whether the TGW's ASN follows is not documented.
+  assert.match(fact(step(run, "handoff"), "Route"), /AS path 64600 ≈/);
   assert.equal(run.nodes.dxgw1.type, "Controller");
   assert.equal(run.nodes.vgw1.compact, true);
   assert.deepEqual(run.legs.map((l) => l.label), ["On-prem", "Direct Connect", "AWS"]);
@@ -53,7 +61,9 @@ test("dx-reply: App-1 → App-Srv-1, the reply in the same connection", () => {
   const tr = step(run, "tgw-route");
   assert.match(fact(tr, "Candidates"), /10\.10\.0\.0\/16 → att-dxgw \(Direct Connect gateway\).*10\.10\.0\.0\/16 → att-vpn \(Site-to-Site VPN\)/);
   assert.match(fact(tr, "Route"), /10\.10\.0\.0\/16 → att-dxgw/);
-  assert.match(fact(tr, "Why"), /static, then prefix list, then Direct Connect gateway, then Site-to-Site VPN/);
+  assert.match(fact(tr, "Why"), /static, then system \(1:1 NAT\), then prefix list, then VPC-propagated, then Direct Connect gateway-propagated, then Connect, then VPN over Direct Connect, then Site-to-Site VPN/);
+  assert.match(fact(tr, "Why"), /same attachment type, BGP decides: shorter AS path, then lower MED \(default MED 0 on Direct Connect, 100 on VPN and Connect\)/);
+  assert.match(fact(tr, "Lesson"), /AS-path prepend or MED cannot move AWS-to-on-prem traffic from Direct Connect to the VPN: only a longer prefix or a static route can/);
   assert.equal(tr.badge.text, "DXGW wins over VPN");
   assert.equal(fact(step(run, "fw"), "Session"), "hit (INSIDE-AWS-DX)");
   assert.equal(step(run, "edge-in").at, "ce1");
@@ -99,6 +109,10 @@ test("dx-down: DX-FRA-1 unavailable, the same flow over the Site-to-Site VPN", (
   assert.equal(run.outcome, "deliver");
   assert.equal(run.spine, "inet");
   assert.match(fact(step(run, "ingress"), "Route"), /via FW-1 \(iBGP, local-pref 100\)/);
+  assert.match(step(run, "ingress").detail, /Only the VPN path \(local-pref 100\) is left; the Direct Connect path was withdrawn/);
+  assert.equal(fact(step(run, "ingress"), "Next hop"), "FW-1 10.10.0.2 (iBGP)");
+  assert.deepEqual(step(run, "fw").packet.map((l) => l.id), ["ip", "l4"]);
+  assert.match(fact(step(run, "vpn-in"), "ECMP"), /VpnEcmpSupport is enabled by default: equal BGP paths on both tunnels → ECMP per flow; a stateful customer gateway must treat both tunnels as one zone/);
   const h = step(run, "handoff");
   assert.equal(h.at, "fw1");
   assert.deepEqual(h.packet.map((l) => l.id), ["outer-ip", "esp", "ip", "l4", "esp-trailer"]);
@@ -124,6 +138,7 @@ test("dx-down-reply: the reply leaves on the VPN too, and FW-1 finds the session
   assert.equal(layer(step(run, "tgw-route"), "l4").MSS, "1406");
   assert.equal(layer(step(run, "edge-in"), "l4").MSS, "1379");
   assert.equal(run.returnPath, "same path (VPN)");
+  assert.match(fact(step(run, "vpn-out"), "ECMP"), /VpnEcmpSupport/);
 });
 
 test("static-wins: a static route left from a migration sends the reply over the VPN; FW-1 drops it (asymmetric)", () => {
@@ -194,14 +209,20 @@ test("jumbo: 8600 bytes with DF leave App-1 (MTU 9001) and stop at TGW-1 (8500):
   assert.match(fact(last(run), "Flow log"), /packets-lost-mtu-exceeded/);
   assert.equal(run.outcome, "unreachable");
   assert.equal(layer(run.steps[0], "ip").length, "8600");
+  const ra = run.steps[0].check;
+  assert.doesNotMatch(ra.cmd, /network-insights/);
+  assert.equal(ra.cmd, "ping -M do -s 8572 10.10.20.15");
+  assert.match(ra.why, /Reachability Analyzer has no ICMP and no MTU check/);
+  assert.match(last(run).check.cmd, /describe-transit-gateway-attachments/);
 });
 
-test("vpn-mtu: 1500 bytes with DF do not fit Tunnel1 (1446): FW-1 drops and answers ICMP (R7)", () => {
+test("vpn-mtu: 1500 bytes with DF do not fit Tunnel1 (ip mtu 1400): FW-1 drops and answers ICMP (R7)", () => {
   const run = trace({source: "srv1", destination: "app1", traffic: "ping-df", size: 1500, unavailableSpine: "dx:dxcon1"});
   assert.deepEqual(ids(run), ["ingress", "fw", "handoff"]);
   assert.equal(step(run, "handoff").drop, true);
   assert.equal(step(run, "handoff").at, "fw1");
-  assert.equal(fact(step(run, "handoff"), "ICMP"), "Fragmentation Needed, MTU 1446 to 10.10.20.15");
+  assert.equal(fact(step(run, "handoff"), "ICMP"), "Fragmentation Needed, MTU 1400 to 10.10.20.15");
+  assert.equal(fact(step(run, "handoff"), "IP MTU"), "1400 (AWS's sample configuration; 1446 is the maximum, R7)");
   assert.equal(step(run, "handoff").check.cmd, "show interfaces Tunnel1 | include MTU");
   assert.equal(run.outcome, "unreachable");
 });
@@ -234,10 +255,10 @@ test("nacl-ok and nacl-ephemeral: a strict outbound NACL lets the request in and
 test("dns-public: the name resolves to the public address and the flow leaves through the Internet edge", () => {
   const run = trace({source: "user1", destination: "app-dns", dnsPublic: true});
   assert.match(fact(step(run, "ingress"), "DNS"), /203\.0\.113\.30/);
-  assert.deepEqual(ids(run), ["ingress", "fw", "stop"]);
+  assert.deepEqual(ids(run), ["ingress", "fw", "deliver"]);
   assert.equal(last(run).at, "fw1");
-  assert.equal(run.outcome, "unsupported");
-  assert.equal(run.stopText, "Left via the Internet edge, not Direct Connect");
+  assert.equal(run.outcome, "deliver");
+  assert.equal(run.deliverText, "Left the hybrid scope via the Internet edge, not Direct Connect");
   assert.equal(layer(step(run, "fw"), "ip").src, "198.51.100.10");
   assert.equal(run.nodes.app.shape, "cloud");
 });
@@ -248,6 +269,7 @@ test("dns-resolver: the Resolver inbound endpoint answers the private address, a
   assert.deepEqual(ids(run), DX_IN);
   assert.equal(run.outcome, "deliver");
   assert.equal(run.dns.ip, "10.20.1.10");
+  assert.match(step(run, "ingress").detail, /crosses the same Direct Connect and TGW path.* not walked here \(≈\)/);
 });
 
 test("overlap: from App-1, 10.20.9.5 is inside VPC-App's local route; on-prem's /24 never wins (R2)", () => {
@@ -276,7 +298,7 @@ test("legacy: App-Srv-1 → Legacy-1 over the private VIF 802 and VGW-Legacy", (
   assert.equal(step(run, "handoff").at, "ce1");
   assert.equal(layer(step(run, "handoff"), "dot1q").VLAN, "802");
   assert.match(fact(step(run, "handoff"), "Interface"), /Gi0\/0\/1\.802 · VLAN 802 · MTU 9001/);
-  assert.match(fact(step(run, "transit"), "DXGW"), /DXGW-Legacy .*reflects 10\.50\.0\.0\/16/);
+  assert.match(fact(step(run, "transit"), "DXGW"), /DXGW-Legacy .*advertises the association's allowed prefixes \(10\.50\.0\.0\/16\)/);
   assert.equal(step(run, "vgw-in").at, "vgw1");
   assert.match(step(run, "vgw-in").check.cmd, /create-network-insights-path --source vgw-0b77a1b2c3d4e5f60 .*--destination i-0a51b2c3d4e5f6a71/);
   assert.equal(fact(step(run, "vpc-route"), "Route"), "10.50.0.0/16 local");
@@ -305,6 +327,8 @@ test("legacy-dx-down: with DX down the VGW uses the VPN's static route; FW-1 per
   assert.match(fact(step(run, "vgw-out"), "Route"), /via VPN-Legacy/);
   assert.equal(step(run, "vpn-out").at, "vpnl");
   assert.equal(layer(step(run, "vpn-out"), "outer-ip").src, "192.0.2.30");
+  assert.match(step(run, "vpn-out").detail, /MSS clamping on the VGW side is not modelled \(≈\)/);
+  assert.equal(fact(step(run, "vpn-out"), "ECMP"), undefined);
   assert.equal(step(run, "edge-in").at, "fw1");
   assert.match(fact(step(run, "edge-in"), "Tunnel"), /Tunnel3/);
   assert.equal(fact(step(run, "fw"), "Zone pair"), "AWS-VPN-INSIDE");

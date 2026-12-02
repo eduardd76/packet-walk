@@ -24,10 +24,10 @@ const AwsConfig = (() => {
           {id:"inside",name:"Gi0/0/0",ip:"10.10.0.2/24",zone:"INSIDE",peer:"core1"},
           {id:"dx",name:"Gi0/0/1",ip:"10.255.0.1/30",zone:"AWS-DX",peer:"ce1"},
           {id:"internet",name:"Gi0/0/2",ip:"198.51.100.10/24",zone:"INTERNET",gateway:"198.51.100.1"},
-          {id:"tu1",name:"Tunnel1",ip:"169.254.10.2/30",zone:"AWS-VPN",vpn:"vpn-tgw",tunnel:1,peer:"192.0.2.10",mtu:1446,mss:1379,transform:"AES256-GCM-16"},
-          {id:"tu2",name:"Tunnel2",ip:"169.254.11.2/30",zone:"AWS-VPN",vpn:"vpn-tgw",tunnel:2,peer:"192.0.2.20",mtu:1446,mss:1379,transform:"AES256-GCM-16"},
-          {id:"tu3",name:"Tunnel3",ip:"169.254.12.2/30",zone:"AWS-VPN",vpn:"vpn-legacy",tunnel:1,peer:"192.0.2.30",mtu:1446,mss:1379,transform:"AES256-GCM-16"},
-          {id:"tu4",name:"Tunnel4",ip:"169.254.13.2/30",zone:"AWS-VPN",vpn:"vpn-legacy",tunnel:2,peer:"192.0.2.40",mtu:1446,mss:1379,transform:"AES256-GCM-16"}]},
+          {id:"tu1",name:"Tunnel1",ip:"169.254.10.2/30",zone:"AWS-VPN",vpn:"vpn-tgw",tunnel:1,peer:"192.0.2.10",mtu:1400,mss:1379,transform:"AES256-GCM-16"},
+          {id:"tu2",name:"Tunnel2",ip:"169.254.11.2/30",zone:"AWS-VPN",vpn:"vpn-tgw",tunnel:2,peer:"192.0.2.20",mtu:1400,mss:1379,transform:"AES256-GCM-16"},
+          {id:"tu3",name:"Tunnel3",ip:"169.254.12.2/30",zone:"AWS-VPN",vpn:"vpn-legacy",tunnel:1,peer:"192.0.2.30",mtu:1400,mss:1379,transform:"AES256-GCM-16"},
+          {id:"tu4",name:"Tunnel4",ip:"169.254.13.2/30",zone:"AWS-VPN",vpn:"vpn-legacy",tunnel:2,peer:"192.0.2.40",mtu:1400,mss:1379,transform:"AES256-GCM-16"}]},
         {id:"ce1",name:"CE-1",role:"ce",interfaces:[
           {id:"down",name:"Gi0/0/0",ip:"10.255.0.2/30",peer:"fw1"},
           {id:"vif801",name:"Gi0/0/1.801",ip:"169.254.100.2/30",vlan:801,vif:"vif-transit",neighbor:"169.254.100.1",mtu:8500},
@@ -88,7 +88,8 @@ const AwsConfig = (() => {
     nacls:[
       {id:"acl-app",awsId:"acl-0a81b2c3d4e5f6a70",vpc:"vpc-app",
         inbound:[{rule:100,proto:"tcp",ports:"443",cidr:"10.10.0.0/16",action:"allow"},{rule:110,proto:"tcp",ports:"1024-65535",cidr:"0.0.0.0/0",action:"allow"},
-          {rule:120,proto:"icmp",cidr:"10.10.0.0/16",action:"allow"}],
+          {rule:120,proto:"icmp",cidr:"10.10.0.0/16",action:"allow"},
+          {rule:130,proto:"udp",ports:"53",cidr:"10.10.0.0/16",action:"allow"},{rule:140,proto:"tcp",ports:"53",cidr:"10.10.0.0/16",action:"allow"}],
         outbound:[allIn("0.0.0.0/0")]},
       {id:"acl-tgw",awsId:"acl-0a82b2c3d4e5f6a70",vpc:"vpc-app",inbound:[allIn("0.0.0.0/0")],outbound:[allIn("0.0.0.0/0")]},
       {id:"acl-legacy",awsId:"acl-0a85b2c3d4e5f6a71",vpc:"vpc-legacy",
@@ -98,14 +99,16 @@ const AwsConfig = (() => {
       {id:"sg-app",awsId:"sg-0a91b2c3d4e5f6a70",vpc:"vpc-app",name:"sg-app",
         inbound:[{proto:"tcp",ports:"443",source:"10.10.0.0/16"},{proto:"icmp",source:"10.10.0.0/16"}],outbound:[{proto:"all",dest:"0.0.0.0/0"}]},
       {id:"sg-legacy",awsId:"sg-0a95b2c3d4e5f6a71",vpc:"vpc-legacy",name:"sg-legacy",
-        inbound:[{proto:"tcp",ports:"443",source:"10.10.0.0/16"},{proto:"tcp",ports:"22",source:"10.10.0.0/16"}],outbound:[{proto:"all",dest:"0.0.0.0/0"}]}],
+        inbound:[{proto:"tcp",ports:"443",source:"10.10.0.0/16"},{proto:"tcp",ports:"22",source:"10.10.0.0/16"}],outbound:[{proto:"all",dest:"0.0.0.0/0"}]},
+      {id:"sg-resolver",awsId:"sg-0a93b2c3d4e5f6a70",vpc:"vpc-app",name:"sg-resolver",
+        inbound:[{proto:"udp",ports:"53",source:"10.10.0.0/16"},{proto:"tcp",ports:"53",source:"10.10.0.0/16"}],outbound:[{proto:"all",dest:"0.0.0.0/0"}]}],
     instances:[
       {id:"app1",awsId:"i-0a61b2c3d4e5f6a70",name:"App-1",subnet:"sn-app-a",ip:"10.20.1.10",eni:"eni-0d61a2b3c4d5e6f70",mac:"02:1a:2b:3c:4d:61",sgs:["sg-app"],srcDestCheck:true,mtu:9001,os:"linux"},
       {id:"app2",awsId:"i-0a62b2c3d4e5f6a70",name:"App-2",subnet:"sn-app-a",ip:"10.20.1.11",eni:"eni-0d62a2b3c4d5e6f70",mac:"02:1a:2b:3c:4d:62",sgs:["sg-app"],srcDestCheck:true,mtu:9001,os:"linux"},
       {id:"legacy1",awsId:"i-0a51b2c3d4e5f6a71",name:"Legacy-1",subnet:"sn-leg-a",ip:"10.50.1.20",eni:"eni-0d51a2b3c4d5e6f71",mac:"02:1a:2b:3c:50:14",sgs:["sg-legacy"],srcDestCheck:true,mtu:9001,os:"linux"}],
     // DNS: one name with a private answer (private hosted zone) and a public one (public zone); the Resolver inbound endpoint.
     dns:{records:[{id:"app-dns",name:"app.corp.example",private:"10.20.1.10",public:"203.0.113.30"}],
-      resolver:{inbound:["10.20.1.53","10.20.2.53"],domain:"corp.example"}},
+      resolver:{inbound:["10.20.1.53","10.20.2.53"],securityGroup:"sg-resolver",domain:"corp.example"}},
     internet:{hosts:[]},
     // Mistakes: applied only when the matching option is set; the sample itself is healthy.
     mistakes:{
@@ -252,7 +255,7 @@ const AwsConfig = (() => {
       check(vpn&&(t.tunnel===1||t.tunnel===2),fwDev.name+" "+t.name+": vpn "+t.vpn+" and tunnel 1 or 2.");
       const aws=vpn.tunnels?.[t.tunnel-1];
       check(aws&&aws.outside===t.peer&&inPrefix(parsePrefix(aws.inside),ipNumber(t.ip.split("/")[0])),fwDev.name+" "+t.name+": the peer "+t.peer+" and inside address must match tunnel "+t.tunnel+" of "+t.vpn+".");
-      check(integer(t.mtu,576,1500)&&integer(t.mss,500,1460),fwDev.name+" "+t.name+": mtu and mss.");
+      check(integer(t.mtu,576,1446)&&integer(t.mss,500,1406),fwDev.name+" "+t.name+": ip mtu at most 1446 and adjust-mss at most 1406, the Site-to-Site VPN maxima (R7).");
     }
     for (const s of ceDev.interfaces.filter((i)=>i.vif)) {
       const vif=index.vifs.get(s.vif);
@@ -343,7 +346,17 @@ const AwsConfig = (() => {
 
     // ---- DNS and mistakes ----
     for (const r of list(cfg.dns?.records,"dns.records")) check(idOk(r.id)&&text(r.name,253)&&ipv4(r.private)&&ipv4(r.public),"dns record "+r.id+": name, private and public answers.");
-    check((cfg.dns?.resolver?.inbound??[]).every(ipv4),"dns.resolver.inbound lists addresses.");
+    const R=cfg.dns?.resolver;
+    if (R) {
+      check(index.sgs.has(R.securityGroup),"dns.resolver.securityGroup "+R.securityGroup+" does not exist.");
+      for (const ip of list(R.inbound,"dns.resolver.inbound",1,6)) {
+        const s=ipv4(ip)&&cfg.subnets.find((x)=>inPrefix(parsePrefix(x.cidr),ipNumber(ip)));
+        check(s&&s.vpc===index.sgs.get(R.securityGroup).vpc,"Resolver inbound endpoint "+ip+" must be in a subnet of the security group's VPC.");
+        check(!reserved(s,ip),"Resolver inbound endpoint "+ip+" is reserved in subnet "+s.id+" (R19).");
+        const used=cfg.instances.find((i)=>i.ip===ip);
+        check(!used,"Resolver inbound endpoint "+ip+" is used by "+used?.name+".");
+      }
+    }
     const M=cfg.mistakes??{}, mis=(k,ok)=>check(M[k]===undefined||ok(M[k]),"mistakes."+k+" names objects that do not exist.");
     mis("staticOverride",(m)=>index.tgwRts.has(m.routeTable)&&prefix(m.prefix)&&index.attachments.has(m.attachment));
     mis("specificOverVpn",(m)=>prefix(m.prefix)&&/^vpn:/.test(m.path)&&index.vpns.has(m.path.slice(4)));

@@ -647,15 +647,15 @@ Pick vendor **AWS** in the header (or open `?tech=aws&flavor=hybrid`). The Hybri
 | `no-prop` | App-1 → App-Srv-1 | TCP/443, no propagation | rtb-app sends it to TGW-1; rt-vpc has no route for 10.10.20.15 → dropped on `tgw-route` (TGW flow log `packets-lost-no-route`) |
 | `blackhole` | App-1 → App-Srv-1 | TCP/443, blackhole route | rt-vpc 10.10.20.0/24 blackhole (static, more specific) → dropped (`packets-lost-blackhole`) |
 | `jumbo` | App-1 → App-Srv-1 | ping-df, size 8600 | EC2 MTU 9001 lets it out; TGW-1 MTU 8500, entering on a VPC attachment → dropped on `tgw-in`, ICMP Fragmentation Needed (MTU 8500) returned to App-1 (R5) |
-| `vpn-mtu` | App-Srv-1 → App-1 | ping-df, size 1500, DX unavailable | FW-1 Tunnel 1 IP MTU 1446 (R7): DF set → dropped on `handoff`, ICMP Fragmentation Needed to App-Srv-1 (on-prem behaviour) |
-| `vpn-mss` | App-Srv-1 → App-1 | TCP/443 SYN, DX unavailable | MSS 1460 → 1379 on Tunnel 1 (`ip tcp adjust-mss`, ≈); delivered |
+| `vpn-mtu` | App-Srv-1 → App-1 | ping-df, size 1500, DX unavailable | FW-1 Tunnel 1 ip mtu 1400 (AWS's sample configuration; the maximum is 1446, R7): DF set → dropped on `handoff`, ICMP Fragmentation Needed to App-Srv-1 (on-prem behaviour) |
+| `vpn-mss` | App-Srv-1 → App-1 | TCP/443 SYN, DX unavailable | MSS 1460 → 1379 on Tunnel 1 (`ip tcp adjust-mss 1379` with `ip mtu 1400`, AWS's sample configuration; maxima 1406/1446); delivered |
 | `nacl-ok` | App-Srv-1 → App-1 | TCP/443, strict NACL | Inbound rule 100 allows 443; delivered |
 | `nacl-ephemeral` | App-1 → App-Srv-1 | reply 443 → 51000, strict NACL | SG allows (tracked); acl-app outbound has only 443 → `*` deny on `nacl-out`; Flow log REJECT record; dropped |
-| `dns-public` | User-PC → app.corp.example | TCP/443, DNS forwards everything out | Resolved to 203.0.113.30 (public): Core-1 0.0.0.0/0 → FW-1 INSIDE→INTERNET, PAT 198.51.100.10 → `stop` on FW-1: left via the Internet edge, not Direct Connect |
+| `dns-public` | User-PC → app.corp.example | TCP/443, DNS forwards everything out | Resolved to 203.0.113.30 (public): Core-1 0.0.0.0/0 → FW-1 INSIDE→INTERNET, PAT 198.51.100.10 → delivered to the Internet: the flow left the hybrid scope via the Internet edge, not Direct Connect |
 | `dns-resolver` | User-PC → app.corp.example (App-1) | TCP/443, forward to the Resolver | On-prem DNS forwards corp.example to the Resolver inbound endpoint 10.20.1.53 → 10.20.1.10 → DX path; delivered |
 | `overlap` | App-1 → Lab-Host | TCP/22 | rtb-app: 10.20.9.5 is inside 10.20.0.0/16 (local) → `stop` at VPC-App: the local route wins over any on-prem route (R2) |
 | `overlap-onprem` | App-Srv-1 → 10.20.9.5 | TCP/22 | Core-1: connected VLAN 209 beats the BGP route 10.20.0.0/16 → delivered to Lab-Host on-prem; AWS never sees it |
-| `legacy` | App-Srv-1 → Legacy-1 | TCP/443 | CE-1 .802 private VIF (MTU 9001) → DX → VGW-Legacy (DXGW-Legacy reflects 10.50.0.0/16) → rtb-legacy local → delivered |
+| `legacy` | App-Srv-1 → Legacy-1 | TCP/443 | CE-1 .802 private VIF (MTU 9001) → DX → VGW-Legacy (DXGW-Legacy, an eBGP route server, advertises 10.50.0.0/16) → rtb-legacy local → delivered |
 | `legacy-pref` | Legacy-1 → App-Srv-1 | TCP/443 | rtb-legacy propagated 10.10.0.0/16 from VGW-Legacy; VGW: DX BGP beats VPN static (R1) → DX; delivered |
 | `legacy-dx-down` | Legacy-1 → App-Srv-1 | TCP/443, DX unavailable | VPN static route used; vpn-out on VPN-Legacy tunnel 1; FW-1 AWS-VPN→INSIDE permits 443; delivered |
 | (test-only) | — | on-prem advertises 101 prefixes on the transit VIF | `validate` reports that the transit VIF's BGP session would go idle (DOWN) above 100 prefixes (R12) |

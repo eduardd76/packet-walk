@@ -111,11 +111,17 @@ const AwsOnprem = (() => {
         {stack:[x.eth(core.name+" "+best.iface+" MAC",target?.mac??"the host's MAC",target?["src"]:["src","dst"]),...x.inner(stack)],read:{eth:["dst"]}});
       return done({outcome:"deliver",deliverText:"Delivered on-prem to "+(target?.name??f.dstIp)+" ("+best.iface+")",arrival});
     }
-    // Routed toward the firewall: the next hop of every non-connected route is FW-1 (the CE sits behind it).
-    add(core.id,"ingress","Route",core.name+": route to "+f.dstIp,head+"Best route: "+routeText(cfg,best)+"."+(others?" Also in the table: "+others+".":"")+
-      " "+(best.code==="B"?"Both BGP paths are iBGP (distance 200); the higher local preference wins: "+(best.localPref>100?"Direct Connect is preferred over the VPN.":"the VPN path is the one left."):best.floating?"The floating static route (AD "+best.ad+") is used only because no BGP route covers "+f.dstIp+".":"")+
-      " Next hop: "+fw.name+" "+addr(fwIn.ip)+".",
-      [["Interface",svi.name],["Route",routeText(cfg,best)],...(others?[["Other routes",others]]:[]),["Next hop",fw.name+" "+addr(fwIn.ip)],...dnsFact],routeCheck,{},
+    // Routed toward the firewall. A BGP route learned from the CE has the CE as iBGP next hop, resolved recursively via FW-1
+    // (the CE sits behind the firewall); one learned from the firewall (VPN) has FW-1 itself; a static route points at FW-1.
+    const ceDown=ce.interfaces.find((i)=>i.peer===fw.id), viaCe=best.code==="B"&&best.via===ce.id;
+    const nextHop=viaCe?ce.name+" "+addr(ceDown.ip)+" (iBGP), recursive via "+fw.name+" "+addr(fwIn.ip):fw.name+" "+addr(fwIn.ip)+(best.code==="B"?" (iBGP)":"");
+    const bgpPaths=routes.filter((r)=>r.code==="B"&&r.prefix===best.prefix), kind=(r)=>r.exit.startsWith("vif:")?"Direct Connect":"VPN";
+    const choice=best.code!=="B"?(best.floating?"The floating static route (AD "+best.ad+") is used only because no BGP route covers "+f.dstIp+".":""):
+      bgpPaths.length>1?"Both BGP paths are iBGP (distance 200); the higher local preference wins: "+kind(best)+" (local-pref "+best.localPref+") over "+bgpPaths.filter((r)=>r!==best).map((r)=>kind(r)+" (local-pref "+r.localPref+")").join(", ")+".":
+      kind(best)==="VPN"&&fl.dx.size?"Only the VPN path (local-pref "+best.localPref+") is left; the Direct Connect path was withdrawn.":"Only the "+kind(best)+" path (local-pref "+best.localPref+") offers "+best.prefix+".";
+    add(core.id,"ingress","Route",core.name+": route to "+f.dstIp,head+"Best route: "+routeText(cfg,best)+"."+(others?" Also in the table: "+others+".":"")+" "+choice+
+      (viaCe?" The iBGP next hop is "+ce.name+" "+addr(ceDown.ip)+", resolved recursively via "+fw.name+" "+addr(fwIn.ip)+": the packet goes to "+fw.name+" first.":" Next hop: "+fw.name+" "+addr(fwIn.ip)+"."),
+      [["Interface",svi.name],["Route",routeText(cfg,best)],...(others?[["Other routes",others]]:[]),["Next hop",nextHop],...dnsFact],routeCheck,{},
       {stack:[x.eth(core.name+" "+up.name+" MAC",fw.name+" "+fwIn.name+" MAC",["src","dst"]),...x.inner(stack)],read:{ip:["dst"]}});
     const out=egress(cfg,best.exit,fl), zp={from:fwIn.zone,to:out.zone}, pkt=pktOf(f), d=firewall(cfg,zp,pkt,f.session);
     const fwCheck=d.action==="drop"?ck(fw.name,"show platform hardware qfp active feature firewall drop all","≈ a drop counter for "+(d.rule==="no session"?"a TCP segment with no session (not a SYN)":"the zone pair's class-default")+" grows; the exact counter name varies by release",true)
@@ -131,11 +137,11 @@ const AwsOnprem = (() => {
       const pub=addr(out.ip), pat=f.protocol==="ICMP"?null:"≈1024";
       add(fw.id,"fw","Zone pair",fw.name+": "+d.name+", PAT to "+pub,d.why+" NAT overload on "+out.name+" (ip nat outside) translates the source to "+pub+" (PAT): the packet leaves for the Internet through "+out.gateway+".",
         [...fwFacts,["Translation",f.srcIp+(pat?":"+f.srcPort:"")+" → "+pub+(pat?":"+pat:"")+" (PAT)"]],fwCheck,{badge:{text:"PAT → "+pub,tone:"rewrite"}},
-        {stack:x.mark(x.set(f.protocol==="ICMP"?x.set(stack,"ip","src",pub):x.set(x.set(stack,"ip","src",pub),"l4","ports",pat+" → "+f.dstPort),"eth","src",fw.name+" "+out.name+" MAC"),"l4","ports"),read:{l4:["ports"]}});
-      add(fw.id,"stop","Internet edge","Left via the Internet edge, not Direct Connect",f.dstIp+" is a public address, so "+core.name+" used its default route and "+fw.name+" sent the flow to the Internet. It never reaches Direct Connect or the VPN: "+
+        {stack:x.mark(x.set(f.protocol==="ICMP"?x.set(stack,"ip","src",pub):x.set(x.set(stack,"ip","src",pub),"l4","ports",pat+" → "+f.dstPort),"eth","src",fw.name+" "+out.name+" MAC").map((l)=>l.id==="eth"?{...l,fields:[["src",fw.name+" "+out.name+" MAC"],["dst","Internet gateway "+out.gateway+" MAC"]],desc:["src","dst"]}:l),"l4","ports"),read:{l4:["ports"]}});
+      add(fw.id,"deliver","Internet edge","Left the hybrid scope via the Internet edge, not Direct Connect",f.dstIp+" is a public address, so "+core.name+" used its default route and "+fw.name+" sent the flow to the Internet. It never reaches Direct Connect or the VPN: "+
         (f.dns?.public?"the name resolved to the public answer, and whatever is behind it (a public load balancer) is outside this hybrid walk.":"nothing in the hybrid path covers this address."),
         [["Exit",out.name+" (zone "+out.zone+")"],["Translated source",pub]],ck(fw.name,"show ip nat translations","≈ an entry "+pub+(pat?":"+pat:"")+" ↔ "+f.srcIp+(pat?":"+f.srcPort:"")+" for "+f.dstIp,true));
-      return done({outcome:"unsupported",stopText:"Left via the Internet edge, not Direct Connect",session,arrival});
+      return done({outcome:"deliver",deliverText:"Left the hybrid scope via the Internet edge, not Direct Connect",session,arrival});
     }
 
     const vif=/^vif:(.+)$/.exec(best.exit)?.[1];
@@ -153,7 +159,7 @@ const AwsOnprem = (() => {
         return done({outcome:"unreachable",session,arrival});
       }
       add(ce.id,"handoff","VIF "+sub.vlan,ce.name+": eBGP to AWS on VLAN "+sub.vlan,ce.name+" has "+best.prefix+" from its eBGP neighbour "+sub.neighbor+" (AS path "+best.asPath.join(" ")+(best.approx?" ≈":"")+") and sends the packet on "+sub.name+": an 802.1Q sub-interface, VLAN "+sub.vlan+", MTU "+sub.mtu+", on the Direct Connect cross-connect. "+
-        "The frame carries the VLAN tag the virtual interface was created with; nothing else marks it as AWS traffic.",
+        "The frame carries the VLAN tag the virtual interface was created with; nothing else marks it as AWS traffic."+(best.approx?" ≈ The AS path starts with the Direct Connect gateway's ASN; whether the gateway behind it adds its own ASN is not documented.":""),
         [["Route","eBGP "+best.prefix+" via "+sub.neighbor+", AS path "+best.asPath.join(" ")+(best.approx?" ≈":"")],["Interface",sub.name+" · VLAN "+sub.vlan+" · MTU "+sub.mtu],["Local address",sub.ip]],
         ck(ce.name,"show bgp ipv4 unicast "+f.dstIp,bgpWhy),{badge:{text:"→ VIF "+sub.vlan,tone:"permit"}},
         {stack:[x.eth(ce.name+" "+sub.name+" MAC","AWS VIF MAC",["src","dst"]),x.dot1q(sub.vlan),...x.inner(stack)],read:{ip:["dst"]}});
@@ -164,10 +170,10 @@ const AwsOnprem = (() => {
     const vpn=/^vpn:(.+)$/.exec(best.exit)[1], t=out, other=fw.interfaces.find((i)=>i.vpn===vpn&&i.tunnel!==t.tunnel);
     const inet=fw.interfaces.find((i)=>i.id===cfg.onprem.firewall.pat.interface), pub=addr(inet.ip);
     add(fw.id,"fw","Zone pair",fw.name+": "+d.name+" "+(d.sessionHit?"session hit":d.action),d.why+" Out of "+t.name+" (zone "+t.zone+"), the route-based tunnel to "+t.peer+".",fwFacts,fwCheck,
-      {badge:{text:d.sessionHit?"✓ session hit":"✓ "+d.action+" "+d.name,tone:"permit"}},{read:{l4:pkt.proto==="icmp"?["type"]:["ports"]}});
-    const size=x.length(f), tFacts=[["Tunnel",t.name+" · "+t.ip+" → peer "+t.peer+(fl.tunnels.has(vpn+"/"+other.tunnel)?" ("+other.name+" is down)":"")],["IP MTU",t.mtu+" (the AWS limit, R7)"]];
+      {badge:{text:d.sessionHit?"✓ session hit":"✓ "+d.action+" "+d.name,tone:"permit"}},{stack:x.inner(stack),read:{l4:pkt.proto==="icmp"?["type"]:["ports"]}});
+    const size=x.length(f), tFacts=[["Tunnel",t.name+" · "+t.ip+" → peer "+t.peer+(fl.tunnels.has(vpn+"/"+other.tunnel)?" ("+other.name+" is down)":"")],["IP MTU",t.mtu+" (AWS's sample configuration; 1446 is the maximum, R7)"]];
     if (size>t.mtu&&f.df) {
-      add(fw.id,"handoff",t.name,fw.name+": "+size+" bytes do not fit "+t.name,t.name+" has ip mtu "+t.mtu+" (the Site-to-Site VPN limit, R7). The packet is "+size+" bytes with DF set: "+fw.name+" cannot fragment it, drops it and sends ICMP Fragmentation Needed (MTU "+t.mtu+") back to "+f.srcIp+". "+
+      add(fw.id,"handoff",t.name,fw.name+": "+size+" bytes do not fit "+t.name,t.name+" has ip mtu "+t.mtu+" (AWS's sample configuration; the Site-to-Site VPN maximum is 1446, R7). The packet is "+size+" bytes with DF set: "+fw.name+" cannot fragment it, drops it and sends ICMP Fragmentation Needed (MTU "+t.mtu+") back to "+f.srcIp+". "+
         "That is on-prem behaviour: AWS itself sends no ICMP for a VPN attachment (no PMTUD there, R5, R7).",
         [...tFacts,["ICMP","Fragmentation Needed, MTU "+t.mtu+" to "+f.srcIp]],ck(fw.name,"show interfaces "+t.name+" | include MTU","≈ Tunnel transport MTU, and ip mtu "+t.mtu+" bytes: a "+size+"-byte packet with DF cannot enter "+t.name,true),
         {drop:true,badge:{text:"✗ DF set, MTU "+t.mtu,tone:"deny"}},{read:{ip:["length","flags"]}});
@@ -179,7 +185,7 @@ const AwsOnprem = (() => {
     const sealed=x.esp(inner,pub,t.peer,t.transform,Lib.spi(pub,t.peer)), z=Lib.espSize(t.transform,size);
     add(fw.id,"handoff",t.name,fw.name+": encrypt on "+t.name,fw.name+" is the customer gateway ("+pub+"). The route points into "+t.name+", a route-based IPsec tunnel (IKEv2, "+t.transform+") to the AWS endpoint "+t.peer+
       (fl.tunnels.has(vpn+"/"+other.tunnel)?"; "+other.name+" is down, so this is the only tunnel left":"; both tunnels are up and BGP runs over each, "+t.name+" is the one in use")+". "+
-      (clamp?"ip tcp adjust-mss "+t.mss+" on the tunnel lowers the SYN's MSS from "+mss+" to "+t.mss+" (≈ the value AWS's sample configuration uses), so neither end sends a segment that would not fit the tunnel. ":"")+
+      (clamp?"ip tcp adjust-mss "+t.mss+" on the tunnel (AWS's sample configuration pairs it with ip mtu "+t.mtu+"; the maximum MSS is 1406, R7) lowers the SYN's MSS from "+mss+" to "+t.mss+", so neither end sends a segment that would not fit the tunnel. ":"")+
       "ESP in tunnel mode wraps the whole IP packet: "+size+" bytes inside, "+z.outer+" bytes on the wire (20 outer IP + 8 ESP + "+z.iv+" IV + "+z.pad+" pad + 2 + "+z.icv+" ICV), from "+pub+" to "+t.peer+".",
       [...tFacts,...(clamp?[["MSS",mss+" → "+t.mss+" (≈)"]]:[]),["ESP",t.transform+" · "+z.outer+" bytes outer"]],
       ck(fw.name,"show crypto ipsec sa peer "+t.peer,"≈ #pkts encaps grows on the SA to "+t.peer+"; local crypto endpt "+pub+", remote "+t.peer,true),

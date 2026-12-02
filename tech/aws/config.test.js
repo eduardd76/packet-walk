@@ -18,6 +18,23 @@ test("the sample validates", () => {
   assert.equal(index.hostById("app1").name, "App-1");
 });
 
+test("the Resolver inbound endpoints accept DNS from on-prem: NACL rules and their security group", () => {
+  const acl = byId(demo.nacls, "acl-app").inbound;
+  for (const [rule, proto] of [[130, "udp"], [140, "tcp"]]) assert.deepEqual(acl.find((r) => r.rule === rule), {rule, proto, ports: "53", cidr: "10.10.0.0/16", action: "allow"});
+  assert.equal(demo.dns.resolver.securityGroup, "sg-resolver");
+  assert.deepEqual(byId(demo.securityGroups, "sg-resolver").inbound.map((r) => r.proto + " " + r.ports + " " + r.source), ["udp 53 10.10.0.0/16", "tcp 53 10.10.0.0/16"]);
+  rejects((c) => { c.dns.resolver.securityGroup = "sg-nope"; }, /dns\.resolver\.securityGroup/);
+  rejects((c) => { c.dns.resolver.inbound[0] = "10.20.1.1"; }, /Resolver inbound endpoint 10\.20\.1\.1 is reserved/);
+  rejects((c) => { c.dns.resolver.inbound[0] = "10.20.1.10"; }, /Resolver inbound endpoint 10\.20\.1\.10 is used by App-1/);
+});
+
+test("Tunnel IP MTU and MSS stay within the Site-to-Site VPN maxima (R7)", () => {
+  const tu1 = (c) => c.onprem.devices.find((d) => d.id === "fw1").interfaces.find((i) => i.id === "tu1");
+  assert.deepEqual([tu1(demo).mtu, tu1(demo).mss], [1400, 1379]);
+  rejects((c) => { tu1(c).mtu = 1500; }, /1446/);
+  rejects((c) => { tu1(c).mss = 1420; }, /1406/);
+});
+
 test("reserved subnet addresses are rejected with the reason (R19)", () => {
   const at = (ip, re) => rejects((c) => { byId(c.instances, "app1").ip = ip; }, re);
   at("10.20.1.1", /reserved for the VPC router/);

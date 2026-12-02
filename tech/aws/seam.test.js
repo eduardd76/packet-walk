@@ -45,7 +45,7 @@ test("outbound over DX ends in handoff with the wire stack", () => {
   assert.equal(out.session.name, "INSIDE-AWS-DX");
   // What AWS learns from on-prem, and what on-prem learns from AWS (R10: the allowed prefixes, from the DXGW ASN).
   assert.deepEqual(Onprem.advertise(demo)[0], {prefix: "10.10.0.0/16", path: "vif:vif-transit", asPath: [65010]});
-  assert.deepEqual(Cloud.advertised(demo, index, Lib.faults()).filter((a) => a.path === "vif:vif-transit"), [{prefix: "10.20.0.0/16", path: "vif:vif-transit", from: "dxgw:dxgw1", asPath: [64600]}]);
+  assert.deepEqual(Cloud.advertised(demo, index, Lib.faults()).filter((a) => a.path === "vif:vif-transit"), [{prefix: "10.20.0.0/16", path: "vif:vif-transit", from: "dxgw:dxgw1", asPath: [64600], approx: true}]);
 });
 
 test("FW-1 sessions are bound to the zone pair", () => {

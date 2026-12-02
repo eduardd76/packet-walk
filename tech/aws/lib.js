@@ -82,13 +82,16 @@ const AwsLib = (() => {
   }
 
   // ---- TGW route table (R3, R4) ----
-  const RANK={static:1,"prefix-list":2,dxgw:3,"private-ip-vpn":4,vpn:5,vpc:3};
+  // R3: static, system (1:1 NAT), prefix list, VPC-, DXGW-, Connect-, VPN-over-DX-, then VPN-propagated.
+  const RANK={static:1,system:2,"prefix-list":3,vpc:4,dxgw:5,connect:6,"vpn-dx":7,vpn:8};
+  const ORDER="static, then system (1:1 NAT), then prefix list, then VPC-propagated, then Direct Connect gateway-propagated, then Connect, then VPN over Direct Connect, then Site-to-Site VPN";
+  const BGP="Within the same attachment type, BGP decides: shorter AS path, then lower MED (default MED 0 on Direct Connect, 100 on VPN and Connect).";
   const typeName={static:"static","prefix-list":"prefix list",dxgw:"Direct Connect gateway",vpn:"Site-to-Site VPN",vpc:"VPC"};
   function tgwRoutes(cfg,index,rtId,ctx) {
     const fl=F(ctx), tgw=index.tgwOf.get(rtId), rt=index.tgwRts.get(rtId), out=[];
     for (const s of rt.static) out.push(s.blackhole?{prefix:s.prefix,attachment:null,type:"static",origin:"static",rank:1,blackhole:true}:
       {prefix:s.prefix,attachment:s.attachment,type:"static",origin:"static",rank:1});
-    for (const p of rt.prefixLists??[]) out.push({prefix:p.prefix,attachment:p.attachment,type:"prefix-list",origin:"prefix-list",rank:2});
+    for (const p of rt.prefixLists??[]) out.push({prefix:p.prefix,attachment:p.attachment,type:"prefix-list",origin:"prefix-list",rank:3});
     for (const a of tgw.attachments.filter((a)=>(a.propagateTo??[]).includes(rtId))) {
       const add=(prefix)=>out.push({prefix,attachment:a.id,type:a.type,origin:"propagated",rank:RANK[a.type]});
       if (a.type==="vpc") add(index.vpcs.get(a.resource).cidr);
@@ -104,8 +107,8 @@ const AwsLib = (() => {
     const why=!route?"No route for "+dst+" in "+index.tgwRts.get(rtId).name+": the TGW drops it (R4).":
       route.blackhole?"The most specific match, "+route.prefix+", is a blackhole route: the TGW drops matching traffic (R4).":
       candidates.some((c)=>len(c.prefix)<len(route.prefix))?"Longest prefix first: "+route.prefix+" wins before any preference is compared (R3).":
-      same.length>1&&route.origin==="static"&&same.some((c)=>c.origin==="propagated")?"Same prefix: static beats propagated, then prefix list, then Direct Connect gateway, then VPN (R3).":
-      same.length>1?"Same prefix from several attachments: static, then prefix list, then Direct Connect gateway, then Site-to-Site VPN (R3). The "+typeName[route.type]+" route wins; the TGW keeps only the preferred one.":
+      same.length>1&&route.origin==="static"&&same.some((c)=>c.origin==="propagated")?"Same prefix: static beats propagated. AWS's order for one CIDR from different attachment types: "+ORDER+" (R3). "+BGP:
+      same.length>1?"Same prefix from several attachment types, in AWS's order: "+ORDER+" (R3). The "+typeName[route.type]+" route wins; the TGW shows only the preferred one. "+BGP:
       "The only route for "+dst+" is "+route.prefix+".";
     return {route,blackhole:Boolean(route?.blackhole),candidates,why};
   }
@@ -210,7 +213,7 @@ const AwsLib = (() => {
   // A TGW flow log record's identifying fields and the loss counter (R18); the counts are illustrative.
   const tgwFlowLog=(tgw,att,p,counter)=>"tgw-id "+tgw.awsId+" · tgw-attachment-id "+att.awsId+" · srcaddr "+p.src+" · dstaddr "+p.dst+" · "+counter+" 1 (≈ count)";
 
-  return {x,spi,stacks,node,flowLog,tgwFlowLog,faults,vifUp,activeTunnel,pathUp,SOURCES,sourceName,vgwRoutes,vgwSelect,routesOf,vpcRoute,tgwRoutes,tgwRoute,typeName,
+  return {RANK,x,spi,stacks,node,flowLog,tgwFlowLog,faults,vifUp,activeTunnel,pathUp,SOURCES,sourceName,vgwRoutes,vgwSelect,routesOf,vpcRoute,tgwRoutes,tgwRoute,typeName,
     nacl,naclApplies,tgwSubnetNacl,naclRuleText,sg,pathMtu,espSize,covers};
 })();
 
