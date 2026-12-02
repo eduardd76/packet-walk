@@ -267,3 +267,46 @@ test("overlap-onprem: from App-Srv-1, Core-1's connected VLAN 209 beats the BGP 
   assert.match(step(run, "deliver").detail, /AWS never sees it/);
   assert.match(run.deliverText, /Lab-Host/);
 });
+
+// ---- The virtual private gateway design (VPC-Legacy) ----
+test("legacy: App-Srv-1 → Legacy-1 over the private VIF 802 and VGW-Legacy", () => {
+  const run = trace({source: "srv1", destination: "legacy1"});
+  assert.deepEqual(ids(run), ["ingress", "fw", "handoff", "transit", "vgw-in", "vpc-route", "nacl-in", "sg-in", "deliver"]);
+  assert.equal(run.outcome, "deliver");
+  assert.equal(step(run, "handoff").at, "ce1");
+  assert.equal(layer(step(run, "handoff"), "dot1q").VLAN, "802");
+  assert.match(fact(step(run, "handoff"), "Interface"), /Gi0\/0\/1\.802 · VLAN 802 · MTU 9001/);
+  assert.match(fact(step(run, "transit"), "DXGW"), /DXGW-Legacy .*reflects 10\.50\.0\.0\/16/);
+  assert.equal(step(run, "vgw-in").at, "vgw1");
+  assert.match(step(run, "vgw-in").check.cmd, /create-network-insights-path --source vgw-0b77a1b2c3d4e5f60 .*--destination i-0a51b2c3d4e5f6a71/);
+  assert.equal(fact(step(run, "vpc-route"), "Route"), "10.50.0.0/16 local");
+  assert.equal(run.nodes.vgw1.pipeline, true);
+  assert.equal(run.nodes.tgw1.compact, true);
+  assert.equal(run.nodes.vgw1.xyz[2], 0.1, "the lane the walk uses is in front");
+});
+
+test("legacy-pref: Legacy-1 → App-Srv-1: the VGW prefers Direct Connect BGP over VPN static (R1)", () => {
+  const run = trace({source: "legacy1", destination: "srv1"});
+  assert.deepEqual(ids(run), ["ingress", "sg-out", "nacl-out", "vpc-route", "vgw-out", "transit", "edge-in", "fw", "core", "deliver"]);
+  assert.equal(run.outcome, "deliver");
+  assert.match(fact(step(run, "vpc-route"), "Route"), /10\.10\.0\.0\/16 → vgw1 \(propagated, Direct Connect BGP\)/);
+  const v = step(run, "vgw-out");
+  assert.equal(fact(v, "Candidates"), "10.10.0.0/16 Direct Connect BGP · 10.10.0.0/16 VPN static");
+  assert.match(fact(v, "Route"), /via VIF 802/);
+  assert.equal(v.badge.text, "DX BGP wins");
+  assert.equal(layer(step(run, "transit"), "dot1q").VLAN, "802");
+  assert.equal(fact(step(run, "fw"), "Zone pair"), "AWS-DX-INSIDE");
+});
+
+test("legacy-dx-down: with DX down the VGW uses the VPN's static route; FW-1 permits 443 from AWS-VPN", () => {
+  const run = trace({source: "legacy1", destination: "srv1", unavailableSpine: "dx:dxcon1"});
+  assert.deepEqual(ids(run), ["ingress", "sg-out", "nacl-out", "vpc-route", "vgw-out", "vpn-out", "transit", "edge-in", "fw", "core", "deliver"]);
+  assert.equal(run.outcome, "deliver");
+  assert.match(fact(step(run, "vgw-out"), "Route"), /via VPN-Legacy/);
+  assert.equal(step(run, "vpn-out").at, "vpnl");
+  assert.equal(layer(step(run, "vpn-out"), "outer-ip").src, "192.0.2.30");
+  assert.equal(step(run, "edge-in").at, "fw1");
+  assert.match(fact(step(run, "edge-in"), "Tunnel"), /Tunnel3/);
+  assert.equal(fact(step(run, "fw"), "Zone pair"), "AWS-VPN-INSIDE");
+  assert.equal(fact(step(run, "fw"), "Session"), "created (AWS-VPN-INSIDE)");
+});

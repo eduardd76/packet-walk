@@ -12,6 +12,7 @@ const AwsCloud = (() => {
   const ck=(cmd,why,approx=false)=>({on:"AWS CLI",cmd,why,approx});
   const EQ="On-prem equivalent";
   const pktOf=(f)=>({src:f.srcIp,dst:f.dstIp,proto:f.protocol.toLowerCase(),sport:f.srcPort,dport:f.dstPort,bytes:x.length(f)});
+  const vtiEq=(conn)=>"The far end of a route-based IPsec VTI with "+(conn.routing==="bgp"?"BGP over the tunnel.":"static routes on both ends.");
   const gwName=(index,id)=>{const g=index.tgws.get(id)??index.vgws.get(id);return g?g.name+" ("+g.awsId+")":id;};
   const what=(f)=>f.protocol==="ICMP"?"ICMP echo "+(f.reply?"reply":"request"):f.protocol+" "+f.srcPort+" → "+f.dstPort;
 
@@ -200,7 +201,7 @@ const AwsCloud = (() => {
     w.add(Lib.node.vpn(cfg,conn.id),"vpn-in","IPsec",conn.name+": decrypt tunnel "+n,"The AWS endpoint "+t.outside+" finds the security association by its SPI, decrypts the packet and removes the ESP header and trailer. "+
       (w.ctx.faults.tunnels.has(conn.id+"/"+(3-n))?"Tunnel "+(3-n)+" ("+other.outside+") is down; this is the only one left.":"Both tunnels are up; the twin draws tunnel "+n+" (≈ 13: which tunnel carries traffic depends on the BGP attributes and the customer side).")+
       " "+(conn.routing==="bgp"?"BGP runs inside each tunnel ("+t.inside+").":"The connection uses static routes ("+conn.staticRoutes.join(", ")+")."),
-      [["Tunnel",n+" · "+t.outside+" · inside "+t.inside],["IKE",conn.ike+" · "+conn.phase2],["Routing",conn.routing==="bgp"?"BGP":"static "+conn.staticRoutes.join(", ")],[EQ,"The far end of a route-based IPsec VTI with BGP over the tunnel."]],
+      [["Tunnel",n+" · "+t.outside+" · inside "+t.inside],["IKE",conn.ike+" · "+conn.phase2],["Routing",conn.routing==="bgp"?"BGP":"static "+conn.staticRoutes.join(", ")],[EQ,vtiEq(conn)]],
       ck("aws ec2 describe-vpn-connections --vpn-connection-ids "+conn.awsId+" --query \"VpnConnections[0].Options.TunnelOptions\"","OutsideIpAddress "+t.outside+", TunnelInsideCidr "+t.inside+", the IKE and phase 2 options"),{},
       {stack:x.inner(w.stack),read:{esp:["SPI"]}});
     if (conn.attach.tgw) {
@@ -226,7 +227,7 @@ const AwsCloud = (() => {
   }
   function intoVgw(w,vgw,how) {
     const {cfg,index,f}=w, vpc=index.vpcs.get(vgw.vpc), dst=index.instanceByIp(f.dstIp);
-    w.add(vgw.id,"vgw-in","VGW",vgw.name+": into "+vpc.name,"The packet arrives at "+vgw.name+" ("+vgw.awsId+", ASN "+vgw.asn+"), the gateway of "+vpc.name+", over the "+how+". A VGW has no route tables of its own: it hands the packet to the VPC router.",
+    w.add(vgw.id,"vgw-in","VGW",vgw.name+": into "+vpc.name,"The packet arrives at "+vgw.name+" ("+vgw.awsId+", ASN "+vgw.asn+"), the gateway of "+vpc.name+", over the "+how+". A VGW has no route table you configure: it hands the packet to the VPC router.",
       [["VGW",vgw.name+" · "+vgw.awsId],["From",how],[EQ,"A PE's VRF interface toward one customer site: one gateway per VPC, routes only for that VPC."]],
       w.analyzer(vgw.awsId,ck("aws ec2 describe-vpn-gateways --vpn-gateway-ids "+vgw.awsId,"State available, VpcAttachments "+vpc.awsId+" attached")),{},{read:{ip:["dst"]}});
     const dsn=dst&&index.subnets.get(dst.subnet);
@@ -319,7 +320,7 @@ const AwsCloud = (() => {
     const z=Lib.espSize(conn.phase2,x.length(f));
     w.add(at,"vpn-out","IPsec",conn.name+": encrypt on tunnel "+n,"The AWS endpoint "+t.outside+" encrypts the packet into tunnel "+n+" toward the customer gateway "+cgw.ip+": ESP in tunnel mode, "+conn.phase2+", "+z.outer+" bytes on the wire. "+
       (w.ctx.faults.tunnels.has(conn.id+"/"+(3-n))?"Tunnel "+(3-n)+" is down.":"Both tunnels are up; the twin draws tunnel "+n+" (≈ 13)."),
-      [["Tunnel",n+" · "+t.outside+" → "+cgw.ip+" · inside "+t.inside],["ESP",conn.phase2+" · "+z.outer+" bytes outer"],[EQ,"The far end of a route-based IPsec VTI with BGP over the tunnel."]],
+      [["Tunnel",n+" · "+t.outside+" → "+cgw.ip+" · inside "+t.inside],["ESP",conn.phase2+" · "+z.outer+" bytes outer"],[EQ,vtiEq(conn)]],
       ck("aws ec2 describe-vpn-connections --vpn-connection-ids "+conn.awsId+" --query \"VpnConnections[0].Options.TunnelOptions\"","OutsideIpAddress "+t.outside+", TunnelInsideCidr "+t.inside),{badge:{text:"→ Tunnel "+n,tone:"permit"}},
       {stack:x.esp(w.stack,t.outside,cgw.ip,conn.phase2,Lib.spi(t.outside,cgw.ip)),read:{ip:["length"]}});
     w.add(Lib.node.inet,"transit","Internet","Internet: ESP "+t.outside+" → "+cgw.ip,"The ESP packet crosses the Internet to the customer gateway "+cgw.ip+".",[["Underlay",t.outside+" → "+cgw.ip+" · ESP"],[EQ,"The Internet underlay between two IPsec peers."]],
