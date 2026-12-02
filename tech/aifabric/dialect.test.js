@@ -47,6 +47,7 @@ const DOTTED = /(?<![0-9a-f]\.)\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b(?!\.[0-
 // NX-OS (and Nexus hardware) words that must never reach NVIDIA text.
 const NOT_CUMULUS = [/qos-group/, /network-qos/, /pfc-cos/, /show queuing/, /tx-queue/, /\bEthernet\d/, /\bEth1\//, /priority-flow-control/, /\bDLB\b/, /\bPLB\b/,
   /static pinning/i, DOTTED, /NX-OS/, /Nexus/, /CloudScale/, /Silicon One/, /hardware profile/, /random-detect/, /policy-map/, /class-map/, /\bshow ip\b/, /show routing/,
+  /matches class/, /Policy matches/, /Fix the match/, /\bKmin\b/, /\bKmax\b/, /WRED/,
   /(?<!nv )show interface/, /\bCisco\b/, /N9364/, /\bG200\b/, /priority level/, /class-default/, /watch-dog/, /load-sharing/, /\bCVD\b/, /\bNDFC\b/];
 // NVIDIA (and EOS) words that must never reach NX-OS text. Not "adaptive routing": Cisco's own guide uses it for what
 // hardware profile spectrum-x turns on in the NIC (the NX-OS verify line and the out-of-order text say so, pinned in the baseline).
@@ -112,4 +113,45 @@ test("presets NVIDIA has no source for are unavailable with a reason; adaptive r
   const lookup = cu.trace(cfg, index, cu.useCases.resolveFlow(spray, cfg)).steps.find((s) => s.id === "lookup");
   assert.match(lookup.detail, /adaptive routing/);
   assert.match(lookup.check.cmd, /^nv show router adaptive-routing/);
+});
+
+// ---- NVIDIA review fixes ----
+const cuRun = (id) => {
+  const cu = variant("cumulus"), cfg = cu.sample, p = cu.useCases.packs.flatMap((u) => u.presets).find((x) => x.id === id);
+  return cu.trace(cfg, cu.validate(cfg), cu.useCases.resolveFlow(p, cfg));
+};
+const step = (run, id) => run.steps.find((s) => s.id === id);
+
+test("NVIDIA PAUSE commands name the switch's own port and the direction: sent on pause, received on pause-2 and pause-3", () => {
+  let seen = 0;
+  for (const id of ["pfc-victim", "pfc-spread", "hot-uplink"]) for (const s of cuRun(id).steps.filter((x) => /^pause(-[23])?$/.test(x.id))) {
+    const port = (s.facts.find(([k]) => k === "Out")?.[1] ?? s.facts.find(([k]) => k === "Paused")[1]).match(/\bswp\d+/)[0];
+    assert.match(s.check.cmd, new RegExp("^nv show interface " + port + " counters qos pfc-stats$"), id + "/" + s.id);
+    assert.match(s.check.why, s.id === "pause" ? /tx-pause-frames/ : /rx-pause-frames/, id + "/" + s.id);
+    seen++;
+  }
+  assert.equal(seen, 6);
+});
+
+test("NVIDIA texts follow NVIDIA's documentation: ECN above the max-threshold, cut-through, adaptive routing on Spectrum-X only", () => {
+  const kmax = step(cuRun("ecn-kmax"), "queue");
+  assert.match(kmax.detail, /every ECN-capable packet/);
+  assert.doesNotMatch(kmax.detail, /≈: NVIDIA/);
+  const crc = step(cuRun("crc"), "classify");
+  assert.match(crc.detail, /cut-through \(always on for Spectrum\)/);
+  assert.match(JSON.stringify(crc.facts), /always on for Spectrum/);
+  const cx7 = step(cuRun("hot-uplink-spray"), "deliver");
+  assert.match(cx7.detail, /only on the NVIDIA Spectrum-X networking platform/);
+  assert.match(cx7.detail, /unsupported/);
+  assert.match(cx7.detail, /go-back-N/);
+  assert.match(step(cuRun("selective-spray"), "lookup").detail, /same feature/);
+  assert.deepEqual(step(cuRun("rail-local"), "classify").facts[0], ["Trust", "pcp,dscp (nv set qos roce)"]);
+  for (const s of [step(cuRun("hot-uplink"), "uplink"), step(cuRun("incast"), "queue")]) assert.equal(s.check.approx, true, s.id + ": the RoCE counter rows are ≈");
+  const notes = variant("cumulus").ui.notes.join(" ");
+  for (const re of [/reloads switchd/, /mutually exclusive with resilient hashing/, /one microsecond/, /70 %/, /Cut-through is always on/]) assert.match(notes, re);
+  assert.doesNotMatch(variant("cumulus").useCases.packs.find((u) => u.id === "ecn").summary, /≈/);
+});
+
+test("the failures use case does not say a dead spine withdraws routes, in either dialect", () => {
+  for (const d of ["nxos", "cumulus"]) assert.doesNotMatch(variant(d).useCases.packs.find((u) => u.id === "failures").summary, /BGP withdraws/, d);
 });

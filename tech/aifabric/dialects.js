@@ -16,7 +16,7 @@
 //   class 3 (RoCE, DWRR 50 %), switch priority 6 → traffic class 6 (CNP, strict priority), PFC on switch priority 3 (lossless
 //   only), RoCE DSCP 26 and CNP DSCP 48 (nv show interface <id> qos roce status), DSCP 24–31 → switch priority 3, trust pcp,dscp,
 //   ECN on traffic class 3: min-threshold 146.48 KB, max-threshold 1.43 MB, probability 100 (the lab keeps its own 150/3000 KB, 7).
-//   Behaviour above the max-threshold is not stated (≈). Counters: nv show interface <id> qos roce counters (tx-ecn-stats
+//   Above the max-threshold Cumulus Linux "marks all ECN-capable packets" (Quality of Service page). Counters: nv show interface <id> qos roce counters (tx-ecn-stats
 //   ecn-marked-packets, tx-cnp-stats, rx-/tx-pfc-stats pause-packets).
 //   https://docs.nvidia.com/networking-ethernet-software/cumulus-linux/Layer-1-and-Switch-Ports/Quality-of-Service/RDMA-over-Converged-Ethernet-RoCE/
 // - QoS: nv show interface <id> counters qos egress-queue-stats (tx-uc-buffer-discards, wred-discards) | pfc-stats (rx-/tx-pause-frames)
@@ -26,16 +26,24 @@
 // - ECMP: nv show system forwarding ecmp-hash (source and destination port on by default; no RoCEv2 BTH field), sudo cl-ecmpcalc
 //   for the next hop of one flow, nv show vrf default router rib ipv4 route <prefix>. No flowlet mode and no static pinning are
 //   documented: those presets are unavailable on NVIDIA.
-// - Cut-through and CRC stomping on Spectrum: not found in NVIDIA's docs (≈).
+// - Cut-through: "Cut-through is disabled by default on all chips with the exception of Spectrum" and cannot be disabled on
+//   Spectrum (Quality of Service page). CRC stomping on Spectrum is not documented (≈).
+// - Adaptive routing "is only supported on the NVIDIA Spectrum-X networking platform"; enabling or disabling it reloads switchd;
+//   "Resilient hashing and adaptive routing are mutually exclusive"; the port decision takes one microsecond (fixed); a custom
+//   profile sets the link-utilization threshold (default 70 %) (ECMP page and NVUE reference above).
 const AiDialects = (() => {
   // Port names: the lab's Eth1/N (or Ethernet1/N) is swpN on Cumulus Linux; anything else is kept.
   const swp=(p)=>String(p).replace(/^(?:Eth|Ethernet)1\/(\d+)$/,"swp$1");
   const swpText=(t)=>typeof t==="string"?t.replace(/\b(?:Ethernet|Eth)1\/(\d+)\b/g,"swp$1"):t;
   // Lab text (state names) the Cumulus way: swpN ports, and the lossy class is traffic class 0.
-  const labText=(t)=>typeof t==="string"?swpText(t).replace(/\bclass-default\b/g,"traffic class 0"):t;
+  const labText=(t)=>typeof t==="string"?swpText(t).replace(/\bclass-default\b/g,"traffic class 0").replace(/\bKmin\b/g,"the min-threshold").replace(/\bKmax\b/g,"the max-threshold"):t;
 
   const terms={
     nxos:{
+      trust:"dscp", trusts:(leaf,dscp,id,g,cls)=>leaf+" trusts DSCP: "+dscp+" matches class "+id+" → "+cls,
+      policyFact:(d)=>["Policy matches","DSCP "+d+" for the RoCE class"], fix:"Fix the match",
+      kmin:"Kmin", kmax:"Kmax", wred:"WRED-ECN", wredKey:"WRED", wredMarks:"WRED with ECN marks instead of dropping ECN-capable packets.",
+      ct:"(≈ for the G200)", ctFact:"cut-through (400G → 400G, ≈): CRC stomped", stompNote:"",
       class:(g)=>"qos-group "+g, port:(p)=>p, cmdPort:(p)=>p.replace(/^Eth/,"ethernet"),
       noDrop:(p)=>"pause pfc-cos "+p, cnpClass:"qos-group 7, priority level 1 (strict)",
       pauseMac:"0180.c200.0001",
@@ -53,14 +61,18 @@ const AiDialects = (() => {
       noLb:[],
     },
     cumulus:{
+      trust:"pcp,dscp (nv set qos roce)", trusts:(leaf,dscp,id,g,cls)=>leaf+" trusts PCP and DSCP (trust pcp,dscp): its DSCP map puts "+dscp+" in switch priority "+g+" → "+cls,
+      policyFact:(d)=>["DSCP map","DSCP "+d+" → switch priority 3 (the RoCE class)"], fix:"Fix the map",
+      kmin:"min-threshold", kmax:"max-threshold", wred:"ECN (congestion-control)", wredKey:"ECN", wredMarks:"With ECN on, the switch marks ECN-capable packets instead of dropping them.",
+      ct:"(always on for Spectrum)", ctFact:"cut-through (always on for Spectrum): CRC stomped ≈", stompNote:"; ≈ on Spectrum, where NVIDIA does not document it",
       class:(g)=>"traffic class "+g, port:swp, cmdPort:swp,
       noDrop:(p)=>"PFC on switch priority "+p+", RoCE lossless pool", cnpClass:"switch priority 6 → traffic class 6 (strict priority)",
       pauseMac:"0180.c200.0001",
       dflt:"traffic class 0", lossy:(g)=>"switch priority "+g+" → traffic class "+g+" (lossy, no PFC)", asic:"Spectrum-4",
-      aboveKmax:"Above the ECN max-threshold every ECT packet of the queue is marked CE (≈: NVIDIA's RoCE page gives probability 100 at the max-threshold but does not describe the queue above it); it is not dropped (≈).",
+      aboveKmax:"Above the ECN max-threshold the switch marks every ECN-capable packet of the queue CE (NVIDIA: Cumulus Linux \"marks all ECN-capable packets when buffer congestion crosses this threshold\"); it does not drop them.",
       pmax:(e)=>"marking probability "+e.pmax+" % at the max-threshold (the lab's value; nv set qos roce defaults to probability 100)",
       oooYes:(n)=>n.name+" places out-of-order packets directly in memory (out-of-order placement: the Spectrum-X pairing of Spectrum-4 adaptive routing with BlueField-3 SuperNICs relies on it).",
-      oooNo:(n)=>n.name+" ("+n.model+") has out-of-order placement off (not a SuperNIC in the Spectrum-X pairing, ≈), so a PSN ahead of the expected one is a sequence error: it discards the packet.",
+      oooNo:(n)=>n.name+" ("+n.model+") is not a SuperNIC: NVIDIA supports adaptive routing only on the NVIDIA Spectrum-X networking platform (Spectrum-4 switches with BlueField-3 SuperNICs as the endpoints), so adaptive routing toward this NIC is an unsupported combination, not just a slow one. Its out-of-order placement is off, so a PSN ahead of the expected one is a sequence error: it discards the packet.",
       mismatch:(leaf,dscps,dscp,g)=>leaf+"'s DSCP map was edited by hand (DSCP "+dscps+" → switch priority 3, the value of some vendors' examples) and meets NICs left at NVIDIA's default "+dscp+": both values are valid, they only have to agree. Here they do not: "+dscp+" maps to switch priority "+g+" → traffic class "+g+": lossy, no PFC. (nv set qos roce alone maps DSCP 24–31 to switch priority 3, so this mistake needs a hand-edited map.)",
       watchdog:(port)=>"The PFC watchdog (nv set interface "+port+" qos pfc-watchdog, enabled here; it polls every 100 ms and acts after 3 intervals by default) declares traffic class 3 in DEADLOCK: it stops processing the PAUSE frames received for that priority and discards the packets for that egress queue until the storm clears, so the pause does not spread through the fabric.",
       anomaly:"This is the classic AI-fabric anomaly, \"server-facing interfaces congested, with ECN and PFC counts\", traced back to an uplink hash imbalance: the ECN marks are counted here on the uplink, the PFC pause on the server port.",
@@ -68,7 +80,7 @@ const AiDialects = (() => {
       mode:{ecmp:"ECMP (5-tuple hash)",spray:"adaptive routing (per packet, Spectrum-4)","selective-spray":"adaptive routing (AR-eligible RoCEv2 only)"},
       noLb:["high-entropy","dlb","pinning"],
       // Adaptive routing in place of NX-OS per-packet and policy-driven DLB.
-      ar:(selective,dscp,port)=>(selective?"Adaptive routing acts only on adaptive-routing-eligible packets, RoCEv2 unicast (how the ASIC decides eligibility is not documented, ≈); other traffic keeps the ECMP hash. This packet ("+"DSCP "+dscp+", RoCEv2) is eligible. ":"")+
+      ar:(selective,dscp,port)=>(selective?"On Cumulus Linux, spraying only the RoCE class is the same feature as plain adaptive routing: adaptive routing always acts only on adaptive-routing-eligible packets, RoCEv2 unicast (how the ASIC decides eligibility is not documented, ≈), and other traffic keeps the ECMP hash; there is no separate selective knob. This packet (DSCP "+dscp+", RoCEv2) is eligible. ":"")+
         "Adaptive routing (Spectrum-4; nv set router adaptive-routing state enabled and the same on each uplink, e.g. nv set interface "+port+" router adaptive-routing state enabled: off by default) sends each eligible packet to the less loaded uplink, by queue occupancy and port utilization.",
       notAr:(dscp)=>"Adaptive routing acts only on adaptive-routing-eligible RoCEv2 packets (≈: the eligibility rule is not documented). This packet is in traffic class 0, not the RoCE class, so the twin keeps it on the ECMP hash: ",
     },
@@ -107,7 +119,7 @@ const AiDialects = (() => {
     cumulus(s,c,h) {
       const {index,sNic,dNic,dLeaf,sLeaf}=c, H=c.cfg.hostQos, {ck,dev}=h, P=swp;
       const p31=(ip)=>{const n=ip.split(".").map(Number);n[3]-=n[3]%2;return n.join(".")+"/31";};
-      const roce=(port,why)=>ck(dev(s.at),"nv show interface "+P(port)+" qos roce counters",why);
+      const roce=(port,why,approx=false)=>ck(dev(s.at),"nv show interface "+P(port)+" qos roce counters",why,approx);
       const pfc=(port,rx)=>ck(dev(s.at),"nv show interface "+P(port)+" counters qos pfc-stats","switch-priority "+H.pfcPriority+": "+(rx?"rx-pause-frames":"tx-pause-frames")+" grow: PAUSE frames "+(rx?"received":"sent")+" on "+P(port));
       const up=(leaf,spine)=>index.uplinks.get(leaf).find((u)=>u.spine===spine);
       const out=s.facts.find(([k])=>k==="Out")?.[1];
@@ -120,15 +132,15 @@ const AiDialects = (() => {
           if (c.lbr.why==="spray") return ck(dev(s.at),"nv show router adaptive-routing","state enabled; each uplink too (nv show interface "+P(c.uplink.port)+" router adaptive-routing)");
           return ck(dev(s.at),"sudo cl-ecmpcalc -i "+P(sNic.leafPort)+" -s "+sNic.ip+" -d "+dNic.ip+" -p udp --sport "+c.srcPort+" --dport 4791","the uplink the hardware hash picks for this 5-tuple (the twin's own hash is ≈)");
         }
-        case "uplink": return roce(c.uplink.port,"tx-ecn-stats ecn-marked-packets and tx-roce-stats tc-usage grow on the uplink to "+index.spines.get(c.spine).name);
+        case "uplink": return roce(c.uplink.port,"tx-ecn-stats ecn-marked-packets grows, and tx-roce-stats shows the traffic class's buffer usage (≈ row names), on the uplink to "+index.spines.get(c.spine).name,true);
         case "transit": return c.held?pfc(up(dLeaf.id,c.spine).spinePort,true)
           :ck(dev(s.at),"nv show interface "+P(up(dLeaf.id,c.spine).spinePort)+" counters qos egress-queue-stats","traffic-class 3: tx-frames grow toward "+dLeaf.name);
         case "queue": return s.badge?.text==="PFC watchdog: drop"?ck(dev(s.at),"nv show interface "+P(dNic.leafPort)+" qos pfc-watchdog","traffic class 3: status DEADLOCK, deadlock-count grows")
           :s.drop?ck(dev(s.at),"nv show interface "+P(dNic.leafPort)+" counters qos egress-queue-stats","traffic-class 0: tx-uc-buffer-discards grow")
-          :roce(dNic.leafPort,"tx-roce-stats tc-usage for the queue; tx-ecn-stats ecn-marked-packets grows when it marks");
+          :roce(dNic.leafPort,"tx-roce-stats: the traffic class's buffer usage for the queue (≈ row names); tx-ecn-stats ecn-marked-packets grows when it marks",true);
         case "pause": return pfc(c.held?up(dLeaf.id,c.st.from).port:sNic.leafPort,false);
         case "pause-2": return pfc(up(dLeaf.id,c.spine).spinePort,true);
-        case "pause-3": return pfc(up(sLeaf.id,c.spine).spinePort,false);
+        case "pause-3": return pfc(up(sLeaf.id,c.spine).port,true);
         default:
           if (s.id.startsWith("cnp")) return roce((out??"Eth1/1").split(" ")[0],"tx-cnp-stats cnp-packets grow: CNPs out in switch priority "+H.cnpPriority+" → traffic class "+H.cnpPriority+" (strict priority), ahead of the data");
           return ck(dev(s.at)??s.at,"nv show interface","the port");

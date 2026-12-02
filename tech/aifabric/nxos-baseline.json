@@ -1322,7 +1322,7 @@
     "id": "failures",
     "group": "Failures and separation",
     "title": "Failures and separation",
-    "summary": "A spine down: BGP withdraws its routes and ECMP rehashes onto the others. Storage marked with the RoCE DSCP shares the no-drop class with the collectives: a separate network or class keeps them apart.",
+    "summary": "A spine down: the leaves remove it as a next hop when its links go down (or BFD or the BGP hold timer fires), and ECMP rehashes onto the others. Storage marked with the RoCE DSCP shares the no-drop class with the collectives: a separate network or class keeps them apart.",
     "presets": [
      {
       "id": "spine-down",

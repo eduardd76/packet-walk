@@ -163,16 +163,16 @@ const AiLab = (() => {
     // the next hop discards the frame. Store-and-forward (a speed change) would discard it at the ingress MAC.
     c.crc=crc;
     if (crc) add(sLeaf.id,"classify","Classify","Bad FCS on "+T.port(sNic.leafPort)+": CRC stomped",
-      sLeaf.name+" receives the frame from "+sNic.name+" on "+T.port(sNic.leafPort)+" with a bad FCS (a CRC error from a bad optic). Every port in the sample is 400G, so the leaf forwards cut-through (≈ for "+T.asic+"): it has already started sending the frame on before the FCS arrives. When the FCS turns out bad it stomps the CRC (rewrites it to a known-bad value) so the next hop counts and drops the frame; "+T.port(sNic.leafPort)+" counts an input (FCS) error, the egress port a stomped CRC. A store-and-forward hop (a speed change, e.g. 400G in and 100G out) would discard it right here at the ingress MAC. Lossless is about congestion: PFC pauses a sender when a buffer fills; PFC cannot prevent a bit error on a link.",
-      [["FCS","bad (CRC error)"],["Port",T.port(sNic.leafPort)+" from "+sNic.name],["Forwarding","cut-through (400G → 400G, ≈): CRC stomped"],["PFC","cannot help: not congestion"]],{badge:{text:"CRC stomped",tone:"deny"}});
-    const clsFacts=(cls,dev)=>[["Trust","dscp"],["DSCP",String(dscp)],["Class",cls.noDrop?cls.id+" → "+T.class(cls.group)+" (no-drop, PFC priority "+cls.pfcPriority+")":T.lossy(cls.group)],
-      ...(cls.noDrop?[["No-drop",T.noDrop(cls.pfcPriority)]]:[]),...(index.profileOf(dev,flow).mistaken?[["Policy matches","DSCP "+roceCls.match.dscp.join(", ")+" for the RoCE class"]]:[])];
+      sLeaf.name+" receives the frame from "+sNic.name+" on "+T.port(sNic.leafPort)+" with a bad FCS (a CRC error from a bad optic). Every port in the sample is 400G, so the leaf forwards cut-through "+T.ct+": it has already started sending the frame on before the FCS arrives. When the FCS turns out bad it stomps the CRC (rewrites it to a known-bad value"+T.stompNote+") so the next hop counts and drops the frame; "+T.port(sNic.leafPort)+" counts an input (FCS) error, the egress port a stomped CRC. A store-and-forward hop (a speed change, e.g. 400G in and 100G out) would discard it right here at the ingress MAC. Lossless is about congestion: PFC pauses a sender when a buffer fills; PFC cannot prevent a bit error on a link.",
+      [["FCS","bad (CRC error)"],["Port",T.port(sNic.leafPort)+" from "+sNic.name],["Forwarding",T.ctFact],["PFC","cannot help: not congestion"]],{badge:{text:"CRC stomped",tone:"deny"}});
+    const clsFacts=(cls,dev)=>[["Trust",T.trust],["DSCP",String(dscp)],["Class",cls.noDrop?cls.id+" → "+T.class(cls.group)+" (no-drop, PFC priority "+cls.pfcPriority+")":T.lossy(cls.group)],
+      ...(cls.noDrop?[["No-drop",T.noDrop(cls.pfcPriority)]]:[]),...(index.profileOf(dev,flow).mistaken?[T.policyFact(roceCls.match.dscp.join(", "))]:[])];
     if (!crc&&roce) add(sLeaf.id,"classify","Classify","DSCP "+dscp+" → "+T.class(sCls.group)+", no-drop",
-      sLeaf.name+" trusts DSCP: "+dscp+" matches class "+sCls.id+" → "+T.class(sCls.group)+", the no-drop class ("+T.noDrop(sCls.pfcPriority)+"): this port's ingress buffer for priority "+sCls.pfcPriority+" may send PFC PAUSE upstream instead of dropping, and the egress queue has WRED-ECN. Classic view: a DSCP-to-queue policy, as for voice; the difference is that this queue never drops for congestion."+
+      T.trusts(sLeaf.name,dscp,sCls.id,sCls.group,T.class(sCls.group))+", the no-drop class ("+T.noDrop(sCls.pfcPriority)+"): this port's ingress buffer for priority "+sCls.pfcPriority+" may send PFC PAUSE upstream instead of dropping, and the egress queue has "+T.wred+". Classic view: a DSCP-to-queue policy, as for voice; the difference is that this queue never drops for congestion."+
         (src.storage?" Storage traffic marked with the same DSCP shares TC3 with the GPU collectives: a storage burst can mark and pause the training traffic. Keep storage on its own network or its own class.":""),
       clsFacts(sCls,sLeaf.id),src.storage?{badge:{text:"shares no-drop TC3",tone:"rewrite"}}:{});
     else if (!crc) add(sLeaf.id,"classify","Classify","DSCP "+dscp+" → "+T.dflt+" (lossy)",
-      T.mismatch(sLeaf.name,roceCls.match.dscp.join(", "),dscp,sCls.group)+" Nothing fails yet: the packet is forwarded. Under congestion this queue tail-drops instead of marking or pausing, and RoCE recovers only by go-back-N. Fix the match (or the NIC's DSCP) so both sides agree.",
+      T.mismatch(sLeaf.name,roceCls.match.dscp.join(", "),dscp,sCls.group)+" Nothing fails yet: the packet is forwarded. Under congestion this queue tail-drops instead of marking or pausing, and RoCE recovers only by go-back-N. "+T.fix+" (or the NIC's DSCP) so both sides agree.",
       clsFacts(sCls,sLeaf.id),{badge:{text:"lossy class!",tone:"deny"}});
 
     // ---- Route and the uplink decision ----
@@ -229,9 +229,9 @@ const AiLab = (() => {
       // Hot uplink: the egress queue toward the spine is over Kmin; the server port's ingress buffer crosses xoff.
       if (collide) {
         c.mark="uplink";
-        add(sLeaf.id,"uplink","Uplink queue",T.port(u.port)+" to "+S(u.spine)+": over Kmin, CE",
-          "The egress queue of "+T.port(u.port)+", the one 400G member to "+S(u.spine)+" that both elephants hash onto, holds both: TC3 is above Kmin, so WRED-ECN marks this ECT packet CE (ECN 10 → 11) instead of dropping it. The mark is made here, at the congested egress queue; the receiving NIC will see it. "+T.anomaly,
-          [["Queue",T.class(3)+" on "+T.port(u.port)],["Depth","above Kmin "+roceCls.ecn.kminKB+" KB"],["ECN","10 → 11 (CE)"],["WRED",T.pmax(roceCls.ecn)]],{badge:{text:"ECN CE",tone:"rewrite"}});
+        add(sLeaf.id,"uplink","Uplink queue",T.port(u.port)+" to "+S(u.spine)+": over "+T.kmin+", CE",
+          "The egress queue of "+T.port(u.port)+", the one 400G member to "+S(u.spine)+" that both elephants hash onto, holds both: TC3 is above "+T.kmin+", so "+T.wred+" marks this ECT packet CE (ECN 10 → 11) instead of dropping it. The mark is made here, at the congested egress queue; the receiving NIC will see it. "+T.anomaly,
+          [["Queue",T.class(3)+" on "+T.port(u.port)],["Depth","above "+T.kmin+" "+roceCls.ecn.kminKB+" KB"],["ECN","10 → 11 (CE)"],[T.wredKey,T.pmax(roceCls.ecn)]],{badge:{text:"ECN CE",tone:"rewrite"}});
       }
       // The spine.
       const xoff=st?.kind==="xoff"&&st.leaf===dLeaf.id&&st.from===u.spine&&roce;
@@ -268,22 +268,22 @@ const AiLab = (() => {
       }
       qFacts.push(["Depth",st.depthKB+" KB"]);
       if (e) {
-        qFacts.push(["WRED-ECN","Kmin "+e.kminKB+" KB, Kmax "+e.kmaxKB+" KB, "+T.pmax(e)]);
-        if (st.depthKB<e.kminKB) qDetail+="The queue holds "+st.depthKB+" KB, below Kmin ("+e.kminKB+" KB): no mark, the packet keeps ECN 10.";
+        qFacts.push([T.wred,T.kmin+" "+e.kminKB+" KB, "+T.kmax+" "+e.kmaxKB+" KB, "+T.pmax(e)]);
+        if (st.depthKB<e.kminKB) qDetail+="The queue holds "+st.depthKB+" KB, below "+T.kmin+" ("+e.kminKB+" KB): no mark, the packet keeps ECN 10.";
         else if (st.depthKB<=e.kmaxKB) {
           const p=Math.round(e.pmax*(st.depthKB-e.kminKB)/(e.kmaxKB-e.kminKB)*10)/10;
           marked=st.thisPacket==="marked";
-          qDetail+="The queue holds "+st.depthKB+" KB, between Kmin ("+e.kminKB+" KB) and Kmax ("+e.kmaxKB+" KB): WRED-ECN marks ECT packets with a probability rising linearly to "+e.pmax+" % at Kmax, ≈ "+p+" % at this depth. "+(marked?"The walk follows one of the roughly 1 in "+Math.round(100/p)+" packets that get marked CE (ECN 10 → 11).":"This packet is not marked.")+" WRED with ECN marks instead of dropping ECN-capable packets.";
+          qDetail+="The queue holds "+st.depthKB+" KB, between "+T.kmin+" ("+e.kminKB+" KB) and "+T.kmax+" ("+e.kmaxKB+" KB): "+T.wred+" marks ECT packets with a probability rising linearly to "+e.pmax+" % at "+T.kmax+", ≈ "+p+" % at this depth. "+(marked?"The walk follows one of the roughly 1 in "+Math.round(100/p)+" packets that get marked CE (ECN 10 → 11).":"This packet is not marked.")+" "+T.wredMarks+"";
           qFacts.push(["Mark probability","≈ "+p+" %"]);
-        } else { marked=true; c.kmax=true; qDetail+="The queue holds "+st.depthKB+" KB, above Kmax ("+e.kmaxKB+" KB). "+T.aboveKmax+" ECN 10 → 11."; }
+        } else { marked=true; c.kmax=true; qDetail+="The queue holds "+st.depthKB+" KB, above "+T.kmax+" ("+e.kmaxKB+" KB). "+T.aboveKmax+" ECN 10 → 11."; }
         if (st.senders?.length) qDetail+=" It is an incast: "+[src.name,...senders.map((x)=>index.gpus.get(x.b.src).name)].join(" and ")+" both send to "+dst.name+" through this one 400G port.";
       } else qDetail+="The state puts "+st.depthKB+" KB in this lossy queue: no ECN, it just waits.";
       if (marked) { c.mark="queue"; badge={text:"ECN CE",tone:"rewrite"}; qFacts.push(["ECN","10 → 11 (CE)"]); }
       qDetail+=" ECN is decided here, at the egress queue, never at ingress and never by the receiving NIC.";
     } else if (on("queue")) qDetail+="The congestion state is on "+T.class(st.group)+" of this port; this packet is in "+T.class(dCls.group)+", so that queue does not touch it.";
     else if (st?.kind==="queue"||st?.kind==="storm") qDetail+="The congestion state is on "+L(st.leaf)+" "+T.port(st.port)+", not on this packet's egress port.";
-    else qDetail+=c.mark==="uplink"?"This port is not congested: the packet keeps the CE mark it got on the uplink.":"No congestion on this port: the queue is shallow, below Kmin, so no mark.";
-    add(dLeaf.id,"queue","Egress queue",qTitle+(marked?(c.kmax?": above Kmax, CE":": above Kmin, CE"):""),qDetail.trim(),qFacts,badge?{badge}:{});
+    else qDetail+=c.mark==="uplink"?"This port is not congested: the packet keeps the CE mark it got on the uplink.":"No congestion on this port: the queue is shallow, below "+T.kmin+", so no mark.";
+    add(dLeaf.id,"queue","Egress queue",qTitle+(marked?(c.kmax?": above "+T.kmax+", CE":": above "+T.kmin+", CE"):""),qDetail.trim(),qFacts,badge?{badge}:{});
 
     // ---- The receiving NIC ----
     const r=c.lbr, ooo=r&&r.moved&&(r.why==="spray"), mk=Boolean(c.mark);
