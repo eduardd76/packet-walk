@@ -126,7 +126,7 @@ const AwsOnprem = (() => {
 
     if (best.exit==="internet") {
       const pub=addr(out.ip), pat=f.protocol==="ICMP"?null:"≈1024";
-      add(fw.id,"fw","Zone pair",fw.name+": "+d.name+", PAT to "+pub,d.why+" Zone pair "+d.name+" also translates the source to "+out.name+"'s address "+pub+" (PAT): the packet leaves for the Internet through "+out.gateway+".",
+      add(fw.id,"fw","Zone pair",fw.name+": "+d.name+", PAT to "+pub,d.why+" NAT overload on "+out.name+" (ip nat outside) translates the source to "+pub+" (PAT): the packet leaves for the Internet through "+out.gateway+".",
         [...fwFacts,["Translation",f.srcIp+(pat?":"+f.srcPort:"")+" → "+pub+(pat?":"+pat:"")+" (PAT)"]],fwCheck,{badge:{text:"PAT → "+pub,tone:"rewrite"}},
         {stack:x.mark(x.set(f.protocol==="ICMP"?x.set(stack,"ip","src",pub):x.set(x.set(stack,"ip","src",pub),"l4","ports",pat+" → "+f.dstPort),"eth","src",fw.name+" "+out.name+" MAC"),"l4","ports"),read:{l4:["ports"]}});
       add(fw.id,"stop","Internet edge","Left via the Internet edge, not Direct Connect",f.dstIp+" is a public address, so "+core.name+" used its default route and "+fw.name+" sent the flow to the Internet. It never reaches Direct Connect or the VPN: "+

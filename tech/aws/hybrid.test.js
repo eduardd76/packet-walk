@@ -161,3 +161,109 @@ test("tunnel 1 down (with DX down) uses tunnel 2", () => {
   assert.deepEqual(run.links.filter(([a, b]) => a === "fw1" && b === "vpn").map(([, , s]) => s), [{kind: "down", label: "Tunnel 1 down"}, {kind: "tunnel", label: "Tunnel 2 · 169.254.11.0/30"}]);
   assert.match(step(run, "vpn-in").detail, /Tunnel 1 .* is down/);
 });
+
+// ---- Route table faults, MTU and MSS, NACL ephemeral ports, DNS, overlapping CIDRs ----
+const last = (run) => run.steps.at(-1);
+
+test("no-prop: rt-vpc without propagations has no route to on-prem (R4)", () => {
+  const run = trace({source: "app1", destination: "srv1", noPropagation: true});
+  assert.deepEqual(ids(run), DX_OUT.slice(0, 6));
+  assert.equal(run.outcome, "unreachable");
+  assert.equal(last(run).id, "tgw-route");
+  assert.equal(last(run).drop, true);
+  assert.match(fact(last(run), "Flow log"), /tgw-id tgw-0c30a1b2c3d4e5f60 .*tgw-attachment-id tgw-attach-0e01a1b2c3d4e5f60 .*packets-lost-no-route/);
+  assert.equal(fact(last(run), "Propagations into rt-vpc"), "none");
+  assert.match(last(run).check.cmd, /get-transit-gateway-route-table-propagations/);
+});
+
+test("blackhole: a more specific static blackhole route drops the flow (R4)", () => {
+  const run = trace({source: "app1", destination: "srv1", blackhole: true});
+  assert.equal(run.outcome, "unreachable");
+  assert.equal(last(run).id, "tgw-route");
+  assert.match(fact(last(run), "Route"), /10\.10\.20\.0\/24 → blackhole/);
+  assert.match(fact(last(run), "Flow log"), /packets-lost-blackhole/);
+  assert.equal(last(run).badge.text, "✗ blackhole");
+});
+
+test("jumbo: 8600 bytes with DF leave App-1 (MTU 9001) and stop at TGW-1 (8500): ICMP back to App-1 (R5)", () => {
+  const run = trace({source: "app1", destination: "srv1", traffic: "ping-df", size: 8600});
+  assert.equal(run.protocol, "ICMP");
+  assert.deepEqual(ids(run), DX_OUT.slice(0, 5));
+  assert.equal(last(run).drop, true);
+  assert.equal(fact(last(run), "ICMP"), "Fragmentation Needed, MTU 8500 to 10.20.1.10");
+  assert.match(fact(last(run), "Flow log"), /packets-lost-mtu-exceeded/);
+  assert.equal(run.outcome, "unreachable");
+  assert.equal(layer(run.steps[0], "ip").length, "8600");
+});
+
+test("vpn-mtu: 1500 bytes with DF do not fit Tunnel1 (1446): FW-1 drops and answers ICMP (R7)", () => {
+  const run = trace({source: "srv1", destination: "app1", traffic: "ping-df", size: 1500, unavailableSpine: "dx:dxcon1"});
+  assert.deepEqual(ids(run), ["ingress", "fw", "handoff"]);
+  assert.equal(step(run, "handoff").drop, true);
+  assert.equal(step(run, "handoff").at, "fw1");
+  assert.equal(fact(step(run, "handoff"), "ICMP"), "Fragmentation Needed, MTU 1446 to 10.10.20.15");
+  assert.equal(step(run, "handoff").check.cmd, "show interfaces Tunnel1 | include MTU");
+  assert.equal(run.outcome, "unreachable");
+});
+
+test("vpn-mss: the SYN's MSS is clamped to 1379 on Tunnel1 (≈ 4)", () => {
+  const run = trace({source: "srv1", destination: "app1", unavailableSpine: "dx:dxcon1"});
+  const h = step(run, "handoff");
+  assert.equal(h.badge.text, "→ Tunnel 1 · MSS 1460 → 1379");
+  assert.equal(layer(step(run, "fw"), "l4").MSS, "1460");
+  assert.equal(layer(h, "l4").MSS, "1379");
+  assert.ok(h.packet.find((l) => l.id === "l4").approx.includes("MSS"));
+  assert.equal(run.outcome, "deliver");
+});
+
+test("nacl-ok and nacl-ephemeral: a strict outbound NACL lets the request in and drops the reply (R13)", () => {
+  const ok = trace({source: "srv1", destination: "app1", strictNacl: true});
+  assert.equal(ok.outcome, "deliver");
+  assert.equal(fact(step(ok, "nacl-in"), "Rule"), "100");
+  const run = trace({...reply, strictNacl: true});
+  assert.deepEqual(ids(run), DX_OUT.slice(0, 3));
+  assert.equal(fact(step(run, "sg-out"), "Rule"), "tracked connection (response to an allowed flow)");
+  const n = step(run, "nacl-out");
+  assert.equal(n.drop, true);
+  assert.equal(fact(n, "Rule"), "*");
+  assert.match(fact(n, "Flow log"), /^2 111122223333 eni-0d61a2b3c4d5e6f70 10\.20\.1\.10 10\.10\.20\.15 443 51000 6 .*REJECT OK/);
+  assert.match(n.detail, /ephemeral/);
+  assert.equal(run.outcome, "deny");
+});
+
+test("dns-public: the name resolves to the public address and the flow leaves through the Internet edge", () => {
+  const run = trace({source: "user1", destination: "app-dns", dnsPublic: true});
+  assert.match(fact(step(run, "ingress"), "DNS"), /203\.0\.113\.30/);
+  assert.deepEqual(ids(run), ["ingress", "fw", "stop"]);
+  assert.equal(last(run).at, "fw1");
+  assert.equal(run.outcome, "unsupported");
+  assert.equal(run.stopText, "Left via the Internet edge, not Direct Connect");
+  assert.equal(layer(step(run, "fw"), "ip").src, "198.51.100.10");
+  assert.equal(run.nodes.app.shape, "cloud");
+});
+
+test("dns-resolver: the Resolver inbound endpoint answers the private address, and the flow takes Direct Connect (R29)", () => {
+  const run = trace({source: "user1", destination: "app-dns", resolverForward: true});
+  assert.match(fact(step(run, "ingress"), "DNS"), /10\.20\.1\.10 .*10\.20\.1\.53/);
+  assert.deepEqual(ids(run), DX_IN);
+  assert.equal(run.outcome, "deliver");
+  assert.equal(run.dns.ip, "10.20.1.10");
+});
+
+test("overlap: from App-1, 10.20.9.5 is inside VPC-App's local route; on-prem's /24 never wins (R2)", () => {
+  const run = trace({source: "app1", destination: "lab1", dstPort: 22});
+  assert.deepEqual(ids(run), ["ingress", "sg-out", "nacl-out", "stop"]);
+  assert.equal(last(run).at, "vpc-app");
+  assert.equal(run.outcome, "unreachable");
+  assert.match(fact(last(run), "Why"), /local route 10\.20\.0\.0\/16/);
+  assert.match(last(run).detail, /R2/);
+});
+
+test("overlap-onprem: from App-Srv-1, Core-1's connected VLAN 209 beats the BGP route; AWS never sees it", () => {
+  const run = trace({source: "srv1", destination: "ext", externalIp: "10.20.9.5", dstPort: 22});
+  assert.deepEqual(ids(run), ["ingress", "deliver"]);
+  assert.equal(run.outcome, "deliver");
+  assert.match(fact(step(run, "ingress"), "Route"), /^C 10\.20\.9\.0\/24 is directly connected, Vlan209/);
+  assert.match(step(run, "deliver").detail, /AWS never sees it/);
+  assert.match(run.deliverText, /Lab-Host/);
+});
