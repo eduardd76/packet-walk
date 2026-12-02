@@ -21,6 +21,28 @@ const AiLab = (() => {
     class:(g)=>"qos-group "+g, port:(p)=>p, cmdPort:(p)=>p.replace(/^Eth/,"ethernet"),
   };
 
+  // The uplink decision on the ingress leaf. o = {leaf, up (usable uplinks in config order), srcIp, dstIp, srcPort, qp (BTH
+  // destination QP), downlink (the server port), mode, roce (the packet is in the no-drop class), hot (the loaded spine), gap}.
+  // hashUplink: where the model hash (≈) puts this QP, i.e. where its previous packet went. moved: the uplink differs from it.
+  function lb(cfg,index,o) {
+    const n=o.up.length, at=(h)=>o.up[h%n];
+    const hashUplink=at(Config.hash(o.srcIp,o.dstIp,o.srcPort)), pick=(u,why,extra)=>({uplink:u,hashUplink,mode:o.mode,why,moved:u!==hashUplink,...extra});
+    // Least loaded: the uplinks after the hash's, in order, skipping the loaded one (ties: the next one, as a per-packet rotation).
+    const after=o.up.indexOf(hashUplink), ring=[...o.up.slice(after+1),...o.up.slice(0,after+1)];
+    const least=()=>ring.find((u)=>u.spine!==o.hot)??hashUplink;
+    switch (o.mode) {
+      case "high-entropy": return pick(at(Config.hash(o.srcIp,o.dstIp,o.srcPort,o.qp)),"bth");
+      case "dlb": return o.gap?pick(hashUplink.spine===o.hot?least():hashUplink,"flowlet-gap"):pick(hashUplink,"flowlet-no-gap");
+      case "spray": return pick(least(),"spray");
+      case "selective-spray": return o.roce?pick(least(),"spray",{selective:true}):pick(hashUplink,"not-roce",{selective:true});
+      case "pinning": {
+        const pin=(cfg.loadBalancing.pins??[]).find((p)=>p.leaf===o.leaf&&p.downlink===o.downlink), u=pin&&o.up.find((x)=>x.spine===pin.uplink);
+        return u?pick(u,"pinned",{pin}):pick(hashUplink,pin?"pin-down":"no-pin",{pin});
+      }
+      default: return pick(hashUplink,"hash");
+    }
+  }
+
   function trace(cfg,index,flow) {
     const src=index.endpoints.get(flow.source), dst=index.endpoints.get(flow.destination);
     if (!src||!dst) throw new Error("Pick a source and a destination GPU.");
@@ -101,7 +123,8 @@ const AiLab = (() => {
         outcome="unreachable";
         return result();
       }
-      const h=Config.hash(sNic.ip,dNic.ip,srcPort), u=up[h%up.length];
+      c.lb=lb(cfg,index,{leaf:sLeaf.id,up,srcIp:sNic.ip,dstIp:dNic.ip,srcPort,qp:dQp,downlink:sNic.leafPort,mode:flow.lb??cfg.loadBalancing.mode,roce:true});
+      const u=c.lb.uplink;
       spine=u.spine;
       add(sLeaf.id,"lookup","Route + LB","Uplink "+T.port(u.port)+" to "+index.spines.get(u.spine).name,"",[]);
       add(u.spine,"transit","Spine","Spine","",[]);
@@ -112,7 +135,7 @@ const AiLab = (() => {
   }
   const hex=(n)=>"0x"+n.toString(16);
 
-  return {trace,lib:{T}};
+  return {trace,lib:{T,lb}};
 })();
 
 if (typeof module!=="undefined") module.exports=AiLab;
