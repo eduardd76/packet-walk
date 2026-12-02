@@ -893,8 +893,20 @@ function renderTechChrome() {
   };
   fitHeader();
 }
-// The header stays one row: when the tabs do not fit (more vendors or technologies, a long flavor name), the selects take over.
-function fitHeader(){ const top=document.querySelector(".top"); if (!top) return; top.classList.remove("squeeze"); if (top.scrollWidth>top.clientWidth+1) top.classList.add("squeeze"); }
+// The header stays one row: when the tabs do not fit (more vendors or technologies, a long flavor name), first the breadcrumb
+// and the labels go and the tabs tighten (.tight), then the selects take over (.squeeze). Above 600px a taller header is a wrap.
+function fitHeader(){
+  const top=document.querySelector(".top"); if (!top) return;
+  // Over: the row is wider than the header's content box (wide screens keep a padded 1440px column), a part overflows its own
+  // box (the breadcrumb does not wrap), or the row wrapped.
+  const over=()=>{
+    const right=top.getBoundingClientRect().left+top.clientWidth-parseFloat(getComputedStyle(top).paddingRight), parts=[...top.children].filter((e)=>e.offsetWidth);
+    return top.scrollWidth>top.clientWidth+1||(innerWidth>600&&top.offsetHeight>60)||parts.some((e)=>e.getBoundingClientRect().right>right+1||e.scrollWidth>e.clientWidth+1);
+  };
+  top.classList.remove("squeeze","tight");
+  if (over()) top.classList.add("tight");
+  if (over()) top.classList.add("squeeze");
+}
 addEventListener("resize",()=>requestAnimationFrame(fitHeader)); document.fonts?.ready.then(fitHeader);
 renderTechChrome();
 

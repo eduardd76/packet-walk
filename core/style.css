@@ -418,7 +418,11 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 /* Eight technologies no longer fit as tabs below 1300px: the vendor and technology selects take over (as on phones). */
 @media(max-width:1300px){.tech-tabs{display:none}.tech-picker select{display:block;color:var(--tech);border-color:var(--tech-line);background:#120f22;font-weight:600}
   .tech-picker select#vendor{color:var(--vendor);border-color:var(--vendor-line);background:#1d1608;font-weight:700}}
-/* Fit, not a fixed width: app.js sets .squeeze when the tabs would push the header past one row. */
+/* Fit, not a fixed width: app.js sets .tight, then .squeeze, when the tabs would push the header past one row (ten vendors).
+   .tight: the breadcrumb and the labels go and the tabs tighten, as below 1600px; .squeeze: the selects take over. */
+.top:has(#vendor-group:not([hidden])) .brand>span{white-space:nowrap}
+.top.tight .brand>span,.top.tight .tech-picker .tp-label{display:none}
+.top.tight .tech-tabs a,.top.tight .tab-menu-button{padding:6px 9px;font-size:12.5px}
 .top.squeeze .tech-tabs,.top.squeeze .tp-label{display:none}.top.squeeze .tech-picker select{display:block;color:var(--tech);border-color:var(--tech-line);background:#120f22;font-weight:600}
 .top.squeeze .tech-picker select#vendor{color:var(--vendor);border-color:var(--vendor-line);background:#1d1608;font-weight:700}
 /* The diagram is the point of the page: on a desktop it takes most of the screen height, with the x-ray ribbon docked inside. */
