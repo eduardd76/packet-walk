@@ -421,3 +421,22 @@ details{font-size:13px;color:var(--sub);margin:17px 0 4px}summary{cursor:pointer
 /* Fit, not a fixed width: app.js sets .squeeze when the tabs would push the header past one row. */
 .top.squeeze .tech-tabs,.top.squeeze .tp-label{display:none}.top.squeeze .tech-picker select{display:block;color:var(--tech);border-color:var(--tech-line);background:#120f22;font-weight:600}
 .top.squeeze .tech-picker select#vendor{color:var(--vendor);border-color:var(--vendor-line);background:#1d1608;font-weight:700}
+/* The diagram is the point of the page: on a desktop it takes most of the screen height, with the x-ray ribbon docked inside. */
+@media(min-width:1100px){.workspace-views .viewport{min-height:max(520px,calc(100dvh - 300px))}.viewport:has(>.xray:not([hidden])){min-height:max(680px,calc(100dvh - 140px))}}
+@media(max-width:1099px){.workspace-views .viewport{min-height:max(380px,62dvh)}}
+/* Expanded (⤢): the walkthrough over the whole window. Wide screens: the diagram the full height on the left, the step text,
+   its command and the timeline in a column on the right. Narrow screens: stacked, the diagram taking what the rest leaves. */
+body.diagram-max{overflow:hidden}
+body.diagram-max .workspace-views{position:fixed;inset:0;z-index:40;padding:10px 12px;gap:8px;background:var(--bg);overflow:auto}
+body.diagram-max .view-switch,body.diagram-max .stages{display:none}
+body.diagram-max .workspace-views .viewport{flex:1 1 auto;min-height:max(360px,60dvh)}
+body.diagram-max .transport{margin-top:0;padding:8px 12px}
+@media(min-width:1100px){
+  body.diagram-max .workspace-views{display:grid;grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:max-content max-content max-content 1fr;align-content:start;align-items:start}
+  body.diagram-max .workspace-views .viewport{grid-column:1;grid-row:1/-1;height:calc(100dvh - 20px);min-height:0}
+  body.diagram-max .workspace-views .step-content{grid-column:2;grid-row:1}
+  body.diagram-max .cli{grid-column:2;grid-row:2}
+  body.diagram-max .transport{grid-column:2;grid-row:3}
+}
+#expand-view[aria-pressed=true]{color:var(--mint);border-color:#39765f}
+

@@ -542,6 +542,15 @@ $("restart").onclick=()=>jump(0);
 $("reset-view").onclick=scene.reset;
 $("zoom-in").onclick=()=>scene.zoom(1.4);
 $("zoom-out").onclick=()=>scene.zoom(1/1.4);
+// Expanded view: the walkthrough column (step text, diagram, commands, timeline) over the whole window; Esc or ⤢ returns.
+function expandView(on) {
+  document.body.classList.toggle("diagram-max",on);
+  const b=$("expand-view"); b.setAttribute("aria-pressed",String(on));
+  b.setAttribute("aria-label",on?"Return to the page":"Expand the diagram"); b.textContent=on?"⤡":"⤢";
+  placeXray();
+}
+$("expand-view").onclick=()=>expandView(!document.body.classList.contains("diagram-max"));
+addEventListener("keydown",(e)=>{ if (e.key==="Escape"&&document.body.classList.contains("diagram-max")&&!document.querySelector("dialog[open]")) expandView(false); });
 $("play").onclick=()=>{
   if(step===run.steps.length-1) jump(0);
   playing=!playing;
