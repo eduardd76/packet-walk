@@ -313,6 +313,7 @@ function createScene(canvas, onSelect) {
     function flush(reserved=[]) {
       const placed=[...reserved];
       const overlaps=(r)=>placed.some((q)=>r.x<q.x+q.w&&q.x<r.x+r.w&&r.y<q.y+q.h&&q.y<r.y+r.h);
+      const covered=(r)=>placed.reduce((sum,q)=>sum+Math.max(0,Math.min(r.x+r.w,q.x+q.w)-Math.max(r.x,q.x))*Math.max(0,Math.min(r.y+r.h,q.y+q.h)-Math.max(r.y,q.y)),0);
       ctx.textAlign="center";
       ctx.textBaseline="middle";
       for (const item of queue.sort((a,b)=>a.prio-b.prio)) {
@@ -320,25 +321,30 @@ function createScene(canvas, onSelect) {
         ctx.font="650 "+px.toFixed(1)+"px ui-monospace, monospace";
         const text=fit(item.text,item.maxWidth,px);
         const tw=Math.min(ctx.measureText(text).width,item.maxWidth??Infinity)+(item.pill?14:4), th=px+(item.pill?8:2);
-        let spot=null;
-        for (const point of [item.point,...(item.alts??[])]) {
-          const p=project(point);
-          for (const dy of item.force?[0]:[0,-(th+1),th+1]) {
-            const r={x:p.x-tw/2,y:p.y+dy-th/2,w:tw,h:th};
-            if (item.force||!overlaps(r)) { spot={x:p.x,y:p.y+dy,r}; break; }
+        let spot=null, best=null;
+        // Each point with a nudge of one line up or down first; only if none is free, two lines (a label that must show
+        // moves a little further rather than land on another one).
+        for (const nudges of item.force?[[0]]:[[0,-(th+1),th+1],[-2*(th+1),2*(th+1)]]) {
+          for (const point of [item.point,...(item.alts??[])]) {
+            const p=project(point);
+            for (const dy of nudges) {
+              // Kept inside the canvas first, so the overlap test sees where the label will really be.
+              const x=p.x+Math.max(2-(p.x-tw/2),Math.min(0,w-2-(p.x+tw/2)));
+              const y=p.y+dy+Math.max(2-(p.y+dy-th/2),Math.min(0,h-bottomInset-2-(p.y+dy+th/2)));
+              const r={x:x-tw/2,y:y-th/2,w:tw,h:th};
+              if (item.force||!overlaps(r)) { spot={x,y,r}; break; }
+              const c=covered(r);
+              if (!best||c<best.c) best={c,x,y,r};
+            }
+            if (spot) break;
           }
           if (spot) break;
         }
+        // Nothing free: an optional label is left out, any other takes the spot that covers the least of the others.
         if (!spot) {
           if (item.optional) continue;
-          const p=project(item.point);
-          spot={x:p.x,y:p.y,r:{x:p.x-tw/2,y:p.y-th/2,w:tw,h:th}};
+          spot=best;
         }
-        // Never past the canvas edge.
-        const shift=Math.max(2-spot.r.x,Math.min(0,w-2-(spot.r.x+tw)));
-        spot.x+=shift; spot.r.x+=shift;
-        const lift=Math.max(2-spot.r.y,Math.min(0,h-bottomInset-2-(spot.r.y+th)));
-        spot.y+=lift; spot.r.y+=lift;
         placed.push(spot.r);
         ctx.globalAlpha=item.alpha??1;
         if (item.pill) {
@@ -413,11 +419,15 @@ function createScene(canvas, onSelect) {
         // an ember accent it takes that colour. A control-plane link ({kind:"control"}): thin, dashed and dim, so a
         // controller never looks like part of the data path (SD-WAN: the edges' sessions to vSmart).
         if (style?.kind==="control") { line(xyz(a),xyz(b),faint?"rgba(124,246,201,.12)":"rgba(124,246,201,.30)",1,[3,5]); continue; }
-        // An STP-blocked link ({kind:"blocked"}, an alternate/blocking port): amber dashes and a ⊘ at its midpoint.
+        // An STP-blocked link ({kind:"blocked"}, an alternate/blocking port): amber dashes and a ⊘ at its midpoint,
+        // or, with style.at naming the end whose port blocks, next to that port (so links that cross keep their labels apart).
         if (style?.kind==="blocked") {
-          const pa=xyz(a), pb=xyz(b), mid=pa.map((v,i)=>(v+pb[i])/2);
+          const pa=xyz(a), pb=xyz(b), from=style.at===b?pb:pa, to=from===pa?pb:pa;
+          const along=(t,up)=>{ const p=from.map((v,i)=>v+(to[i]-v)*t); return [p[0],p[1]+up,p[2]]; };
           line(pa,pb,"rgba(240,180,92,.7)",1.5,[5,5]);
-          put("⊘ "+(style.label??"blocked"),[mid[0],mid[1]+.35,mid[2]],"#f0c27a",small?8:10,3,{alts:[[mid[0],mid[1]+.7,mid[2]]]});
+          const near=style.at===a||style.at===b;
+          put("⊘ "+(style.label??"blocked"),near?along(.3,.35):along(.5,.35),"#f0c27a",small?8:10,3,
+            {alts:near?[along(.42,.35),along(.2,.35),along(.5,.35)]:[along(.5,.7)]});
           continue;
         }
         // A failed link ({kind:"down"}, e.g. MPLS fast reroute): broken red dashes and a ✕ at its midpoint.
@@ -566,7 +576,8 @@ function createScene(canvas, onSelect) {
           .forEach(({stage,index},k)=>put(stage.badge.text,[x,y+1.0+k*.48,z],tones[stage.badge.tone]??"#ccdedf",small?8:10,1,
             {pill:true,alpha:index===step?1:.8,maxWidth:small?scale*4:scale*5.2}));
       } else if (node.compact) {
-        put(node.label,[x,y-.08,z+.1],"#8ca7ab",showFabric?(small?7:10):13,3,{maxWidth:scale*2.3});
+        // A device the walk does not use: its name gives way where the diagram is crowded.
+        put(node.label,[x,y-.08,z+.1],"#8ca7ab",showFabric?(small?7:10):13,3,{maxWidth:scale*2.3,optional:true});
       } else {
         const name=(id==="app"?run.host:node.label)+(id===run.unavailableSpine?" · down":"");
         const color=id===run.unavailableSpine?red:"#e3faf4", width=scale*(node.type==="Endpoint"?3.0:2.6);
@@ -581,7 +592,7 @@ function createScene(canvas, onSelect) {
           const [lx,ly,lz]=xyz(leaf), at=(t)=>[x+(lx-x)*t,y+(ly-y)*t,z+(lz-z)*t];
           const onPort=(id==="web"&&current.id==="ingress")||id===(current.to??(current.id==="deliver"?"app":null));
           if (!small||onPort) put(node.port,at(.36),onPort?mint:"#9fc3bd",showFabric?(small?8:10):12,onPort?2:5,
-            {alts:[at(.5),at(.22),at(.62),at(.12)],optional:small&&!onPort,maxWidth:scale*3.8});
+            {alts:[at(.5),at(.22),at(.62),at(.12)],optional:!onPort,maxWidth:scale*3.8});
         }
       }
     }

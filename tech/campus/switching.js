@@ -563,7 +563,9 @@ const CampusSwitching = (() => {
       if (tr.id===fail.trunk) { links.push([tr.a,tr.b,{kind:"down",label:tr.aPort+" down"}]); continue; }
       if (tr.a===fail.sw||tr.b===fail.sw) { links.push([tr.a,tr.b,{kind:"down",label:N(fail.sw)+" down"}]); continue; }
       const alt=walked.filter((v)=>Object.values(tree(v).roles.get(tr.id)??{}).includes("Altn"));
-      links.push(alt.length?[tr.a,tr.b,{kind:"blocked",label:"VLAN "+alt.join(" · ")+" alternate"}]:[tr.a,tr.b]);
+      // The ⊘ sits by the alternate port when one end blocks for every VLAN shown.
+      const ends=[...new Set(alt.flatMap((v)=>Object.entries(tree(v).roles.get(tr.id)).filter(([,r])=>r==="Altn").map(([sw])=>sw)))];
+      links.push(alt.length?[tr.a,tr.b,{kind:"blocked",label:"VLAN "+alt.join(" · ")+" alternate",...(ends.length===1?{at:ends[0]}:{})}]:[tr.a,tr.b]);
     }
     const hsrpConv=routed&&gw&&!gw.plain&&baseGw.active&&gw.active&&baseGw.active.switch!==gw.active.switch?(cx?downInterval(gw.hello,gw.active.hsrpPriority??100):gw.hold):0;
     const context=[["VLAN",routed?src.vlan+" ("+srcVlan.name+") → "+dst.vlan+" ("+dstVlan.name+")":src.vlan+" ("+srcVlan.name+")"],

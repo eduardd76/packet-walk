@@ -97,3 +97,56 @@ test("radio and tunnel links: their own strokes and labels; a run without them h
   assert.ok(!a.strokes.some((s) => /rgba\((92,200,230|178,140,255)/.test(s.color)), "nothing of either without them");
   assert.ok(!a.calls.some(([k]) => k === "arc"));
 });
+
+// Labels the scene places (names, tags, ports, link labels) never land on one another on the Campus Multicast and
+// Wireless diagrams at the docked width; the block labels inside a chassis are fixed and left out.
+function placedLabels(run, width, height) {
+  const out = [];
+  let font = "";
+  const px = () => parseFloat(font.split(" ")[1]) || 10;
+  const ctx = new Proxy({}, {
+    get: (_, k) => k === "measureText" ? (s) => ({width: String(s).length * px() * .6}) : (...a) => {
+      if (k === "fillText") out.push({text: a[0], x: a[1], y: a[2], w: Math.min(String(a[0]).length * px() * .6, a[3] ?? Infinity), h: px()});
+    },
+    set: (_, k, v) => { if (k === "font") font = v; return true; },
+  });
+  const canvas = {getContext: () => ctx, clientWidth: width, clientHeight: height, width: 0, height: 0, addEventListener() {}, getBoundingClientRect: () => ({left: 0, top: 0})};
+  createScene(canvas, () => {}).draw(run, 0, 1);
+  const blocks = new Set([...run.steps.map((s) => s.label), ...Object.values(run.nodes).flatMap((n) => n.standby ?? [])]);
+  const isBlock = (t) => blocks.has(t) || (t.endsWith("…") && [...blocks].some((b) => b.startsWith(t.slice(0, -1))));
+  return out.filter((o) => !isBlock(o.text));
+}
+const overlapping = (labels) => labels.flatMap((a, i) => labels.slice(i + 1).filter((b) =>
+  a.x - a.w / 2 < b.x + b.w / 2 && b.x - b.w / 2 < a.x + a.w / 2 && a.y - a.h / 2 < b.y + b.h / 2 && b.y - b.h / 2 < a.y + a.h / 2).map((b) => a.text + " × " + b.text));
+
+test("Campus Multicast and Wireless: no placed label covers another (ports, tags, names, link labels)", () => {
+  require("../tech/campus/pack.js");
+  for (const flavor of ["multicast", "wireless"]) {
+    const tech = PacketWalk.tech("campus", undefined, flavor), index = tech.validate(tech.sample);
+    for (const p of tech.useCases.packs.flatMap((u) => u.presets).slice(0, 4)) {
+      const run = tech.trace(tech.sample, index, tech.useCases.resolveFlow(p, tech.sample));
+      run.revision = 1;
+      assert.deepEqual(overlapping(placedLabels(run, 1037, 300)), [], flavor + " / " + p.id);
+    }
+  }
+});
+
+test("an STP-blocked link with style.at puts its ⊘ label by that end's port", () => {
+  require("../tech/campus/pack.js");
+  const tech = PacketWalk.tech("campus", undefined, "wireless"), index = tech.validate(tech.sample);
+  const run = tech.trace(tech.sample, index, tech.useCases.resolveFlow(tech.useCases.packs[0].presets[0], tech.sample));
+  run.revision = 1;
+  const blocked = run.links.filter(([, , st]) => st?.kind === "blocked");
+  assert.ok(blocked.length === 4 && blocked.every(([a, , st]) => st.at === a), "the access end blocks");
+  // The amber dashed lines, drawn from the blocking end; each ⊘ label is in the half of its line nearest that end.
+  const lines = draw(run, 0).strokes.filter((x) => x.color === "rgba(240,180,92,.7)");
+  const alts = placedLabels(run, 1200, 700).filter((o) => o.text.startsWith("⊘ "));
+  assert.equal(alts.length, 4);
+  for (const o of alts) {
+    const fit = lines.map(({from: [ax, ay], to: [bx, by]}) => {
+      const dx = bx - ax, dy = by - ay, t = ((o.x - ax) * dx + (o.y - ay) * dy) / (dx * dx + dy * dy);
+      return {t, d: Math.abs((o.x - ax) * dy - (o.y - ay) * dx) / Math.hypot(dx, dy)};
+    }).sort((p, q) => p.d - q.d)[0];
+    assert.ok(fit.t < .5, o.text + " sits at t=" + fit.t.toFixed(2) + " from the blocking end");
+  }
+});

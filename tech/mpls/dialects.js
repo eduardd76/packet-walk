@@ -137,6 +137,7 @@ const MplsDialects = (() => {
       if (s.check) s.check={...s.check,why:srosWords(s.check.why)};
     }
     for (const k of ["stopText","deliverText","service"]) if (run[k]) run[k]=srosTitle(srosWords(run[k]),sdp);
+    for (const n of Object.values(run.nodes??{})) if (n.standby) n.standby=n.standby.map((t)=>srosTitle(t,sdp));
     return deepLabels(Core.net.colonRun(run));
   }
   // Service IDs: a VPRN takes its RD's assigned number (10.0.0.1:100 → 100); an Epipe or a VPLS 1000 + its vc-id (pwId).

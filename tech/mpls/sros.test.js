@@ -487,3 +487,14 @@ describe("SR OS dynamic labels", () => {
     assert.doesNotMatch([...e.steps.flatMap((s) => [s.label, s.title])].join(" "), /\bPW\b|\bAC\b/);
   });
 });
+
+// The blocks an idle router shows before the packet reaches it use SR OS words too (SAP, service label, VPRN lookup).
+test("SR OS: the standby blocks on every router are in SR OS terms in every flavor", () => {
+  const seen = new Set();
+  for (const f of FLAVORS) for (const [id, run] of runsOf(variant("sros", f), false)) for (const n of Object.values(run.nodes))
+    for (const t of n.standby ?? []) {
+      seen.add(t);
+      assert.ok(!/^AC$|\bPW\b|\bVRF\b/.test(t), id + ": " + n.label + " shows " + t);
+    }
+  for (const t of ["SAP", "service label", "VPRN lookup"]) assert.ok(seen.has(t), "no standby block says " + t);
+});
