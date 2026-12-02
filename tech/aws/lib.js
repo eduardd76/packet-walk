@@ -1,0 +1,165 @@
+"use strict";
+// AWS decisions: the only place where routes, filters and MTUs are decided. Every function is pure and cites its rule (R1–R30 in
+// docs/design/specs/2026-12-02-aws-hybrid-vpc-design.md). ctx = {advertise, faults}: advertise is the seam's list of what on-prem
+// advertises ([{prefix, path:"vif:<id>"|"vpn:<id>", asPath}]), faults what is down (faults(flow.unavailableSpine)).
+const AwsLib = (() => {
+  const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
+  const {ipNumber,parsePrefix,inPrefix}=Core.net;
+  const covers=(cidr,ip)=>{const p=parsePrefix(cidr),n=ipNumber(ip);return Boolean(p)&&n!==null&&inPrefix(p,n);};
+  const len=(cidr)=>parsePrefix(cidr).length;
+
+  // flow.unavailableSpine: "dx:<connection>" (the connection and every VIF on it), "tunnel:<vpn>/<1|2>".
+  function faults(down) {
+    const f={dx:new Set(),tunnels:new Set()}, m=/^(dx|tunnel):(.+)$/.exec(String(down??""));
+    if (m?.[1]==="dx") f.dx.add(m[2]); else if (m) f.tunnels.add(m[2]);
+    return f;
+  }
+  const F=(ctx)=>ctx?.faults??faults();
+  const vifUp=(index,vifId,fl)=>{const v=index.vifs.get(vifId);return Boolean(v)&&!fl.dx.has(v.connection);};
+  // The tunnel AWS and the CGW use: the first one up (both up: Tunnel 1, ≈ 13); null when both are down.
+  const activeTunnel=(cfg,index,vpnId,fl)=>[1,2].find((n)=>!fl.tunnels.has(vpnId+"/"+n))??null;
+  // Is an advertised path usable: its VIF's connection is up, or its VPN has a tunnel up.
+  const pathUp=(cfg,index,path,fl)=>{
+    const [kind,id]=path.split(":");
+    return kind==="vif"?vifUp(index,id,fl):activeTunnel(cfg,index,id,fl)!==null;
+  };
+
+  // ---- VGW: the on-prem routes it holds, by source (R1: DX BGP, then VPN static, then VPN BGP) ----
+  const SOURCES=["dx","vpn-static","vpn-bgp"];
+  const sourceName={dx:"Direct Connect BGP","vpn-static":"VPN static","vpn-bgp":"VPN BGP"};
+  function vgwRoutes(cfg,index,vgwId,ctx) {
+    const fl=F(ctx), out=[];
+    const vifs=cfg.dx.vifs.filter((v)=>index.dxgws.get(v.dxgw)?.associations.some((a)=>a.to===vgwId));
+    for (const v of vifs) if (vifUp(index,v.id,fl)) for (const a of ctx.advertise) if (a.path==="vif:"+v.id) out.push({prefix:a.prefix,path:a.path,source:"dx"});
+    for (const c of cfg.vpn.connections.filter((c)=>c.attach.vgw===vgwId)) {
+      if (activeTunnel(cfg,index,c.id,fl)===null) continue;
+      if (c.routing==="static") for (const p of c.staticRoutes) out.push({prefix:p,path:"vpn:"+c.id,source:"vpn-static"});
+      else for (const a of ctx.advertise) if (a.path==="vpn:"+c.id) out.push({prefix:a.prefix,path:a.path,source:"vpn-bgp"});
+    }
+    return out;
+  }
+  const bySource=(a,b)=>len(b.prefix)-len(a.prefix)||SOURCES.indexOf(a.source)-SOURCES.indexOf(b.source);
+  function vgwSelect(cfg,index,vgwId,dst,ctx) {
+    const candidates=vgwRoutes(cfg,index,vgwId,ctx).filter((r)=>covers(r.prefix,dst)).sort(bySource), route=candidates[0]??null;
+    const why=!route?"The VGW holds no route for "+dst+".":candidates.length===1?"Only "+sourceName[route.source]+" offers "+route.prefix+".":
+      candidates.some((c)=>len(c.prefix)!==len(route.prefix))?"Longest prefix first: "+route.prefix+" ("+sourceName[route.source]+").":
+      "Same prefix from several sources: Direct Connect BGP, then VPN static, then VPN BGP (R1). "+sourceName[route.source]+" wins.";
+    return {path:route?.path??null,route,candidates,why};
+  }
+
+  // ---- VPC route table (R1, R2) ----
+  // [{prefix, target, origin:"local"|"static"|"prefix-list"|"propagated", source?}]
+  function routesOf(cfg,index,rtbId,ctx) {
+    const rt=index.routeTables.get(rtbId), vpc=index.vpcs.get(rt.vpc);
+    const out=[{prefix:vpc.cidr,target:"local",origin:"local"}];
+    for (const r of rt.routes) out.push(r.prefixList?{prefixList:r.prefixList,target:r.target,origin:"prefix-list"}:{prefix:r.prefix,target:r.target,origin:"static"});
+    // Propagated routes: one per source; the route table lists the prefix once with the VGW as target.
+    for (const g of rt.propagate??[]) for (const r of vgwRoutes(cfg,index,g,ctx)) out.push({prefix:r.prefix,target:g,origin:"propagated",source:r.source,path:r.path});
+    return out;
+  }
+  const ORIGINS=["static","prefix-list","propagated"];
+  function vpcRoute(cfg,index,rtbId,dst,ctx) {
+    const all=routesOf(cfg,index,rtbId,ctx).filter((r)=>r.prefix&&covers(r.prefix,dst));
+    const local=all.find((r)=>r.origin==="local");
+    const rest=all.filter((r)=>r.origin!=="local").sort((a,b)=>len(b.prefix)-len(a.prefix)||ORIGINS.indexOf(a.origin)-ORIGINS.indexOf(b.origin)||SOURCES.indexOf(a.source)-SOURCES.indexOf(b.source));
+    const candidates=[...(local?[local]:[]),...rest];
+    if (local) {
+      const over=rest.filter((r)=>r.origin==="propagated"&&len(r.prefix)>len(local.prefix));
+      return {route:local,candidates,why:"The local route "+local.prefix+" covers "+dst+": traffic for the VPC's own CIDR stays in the VPC."+
+        (over.length?" A propagated route that overlaps the local route never wins, even when it is more specific ("+over.map((r)=>r.prefix).join(", ")+", R2).":"")};
+    }
+    const route=rest[0]??null;
+    const tie=route&&rest.filter((r)=>r.prefix===route.prefix);
+    const why=!route?"No route for "+dst+": the VPC drops it.":
+      rest.some((r)=>len(r.prefix)<len(route.prefix))?"Longest prefix first: "+route.prefix+" (R1).":
+      tie.length>1&&tie.some((r)=>r.origin!==route.origin)?"Same prefix, several origins: static beats prefix list beats propagated (R1).":
+      tie.length>1?"Same prefix, propagated from several sources: Direct Connect BGP, then VPN static, then VPN BGP (R1).":"The only route for "+dst+" is "+route.prefix+".";
+    return {route,candidates,why};
+  }
+
+  // ---- TGW route table (R3, R4) ----
+  const RANK={static:1,"prefix-list":2,dxgw:3,"private-ip-vpn":4,vpn:5,vpc:3};
+  const typeName={static:"static","prefix-list":"prefix list",dxgw:"Direct Connect gateway",vpn:"Site-to-Site VPN",vpc:"VPC"};
+  function tgwRoutes(cfg,index,rtId,ctx) {
+    const fl=F(ctx), tgw=index.tgwOf.get(rtId), rt=index.tgwRts.get(rtId), out=[];
+    for (const s of rt.static) out.push(s.blackhole?{prefix:s.prefix,attachment:null,type:"static",origin:"static",rank:1,blackhole:true}:
+      {prefix:s.prefix,attachment:s.attachment,type:"static",origin:"static",rank:1});
+    for (const p of rt.prefixLists??[]) out.push({prefix:p.prefix,attachment:p.attachment,type:"prefix-list",origin:"prefix-list",rank:2});
+    for (const a of tgw.attachments.filter((a)=>(a.propagateTo??[]).includes(rtId))) {
+      const add=(prefix)=>out.push({prefix,attachment:a.id,type:a.type,origin:"propagated",rank:RANK[a.type]});
+      if (a.type==="vpc") add(index.vpcs.get(a.resource).cidr);
+      else if (a.type==="dxgw") { for (const x of ctx.advertise) if (x.path.startsWith("vif:")&&index.vifs.get(x.path.slice(4))?.dxgw===a.resource&&vifUp(index,x.path.slice(4),fl)) add(x.prefix); }
+      else { const c=index.vpns.get(a.resource);
+        if (activeTunnel(cfg,index,c.id,fl)!==null) for (const p of c.routing==="static"?c.staticRoutes:ctx.advertise.filter((x)=>x.path==="vpn:"+c.id).map((x)=>x.prefix)) add(p); }
+    }
+    return out;
+  }
+  function tgwRoute(cfg,index,rtId,dst,ctx) {
+    const candidates=tgwRoutes(cfg,index,rtId,ctx).filter((r)=>covers(r.prefix,dst)).sort((a,b)=>len(b.prefix)-len(a.prefix)||a.rank-b.rank);
+    const route=candidates[0]??null, same=route?candidates.filter((c)=>c.prefix===route.prefix):[];
+    const why=!route?"No route for "+dst+" in "+index.tgwRts.get(rtId).name+": the TGW drops it (R4).":
+      route.blackhole?"The most specific match, "+route.prefix+", is a blackhole route: the TGW drops matching traffic (R4).":
+      candidates.some((c)=>len(c.prefix)<len(route.prefix))?"Longest prefix first: "+route.prefix+" wins before any preference is compared (R3).":
+      same.length>1&&route.origin==="static"&&same.some((c)=>c.origin==="propagated")?"Same prefix: static beats propagated, then prefix list, then Direct Connect gateway, then VPN (R3).":
+      same.length>1?"Same prefix from several attachments: static, then prefix list, then Direct Connect gateway, then Site-to-Site VPN (R3). The "+typeName[route.type]+" route wins; the TGW keeps only the preferred one.":
+      "The only route for "+dst+" is "+route.prefix+".";
+    return {route,blackhole:Boolean(route?.blackhole),candidates,why};
+  }
+
+  // ---- Network ACLs (R13, R14, R15): stateless, lowest rule number first, the first match applies ----
+  const portIn=(spec,p)=>{ if (spec===undefined) return true; const [a,b=a]=spec.split("-").map(Number); return p>=a&&p<=b; };
+  const protoOk=(rule,pkt)=>rule.proto==="all"||rule.proto===pkt.proto;
+  function nacl(cfg,index,naclId,dir,pkt) {
+    const n=index.nacls.get(naclId), rules=[...(dir==="in"?n.inbound:n.outbound)].sort((a,b)=>a.rule-b.rule), evaluated=[];
+    const peer=dir==="in"?pkt.src:pkt.dst;
+    for (const r of rules) {
+      evaluated.push(r.rule);
+      if (protoOk(r,pkt)&&covers(r.cidr,peer)&&(pkt.proto==="icmp"||r.proto==="all"||portIn(r.ports,pkt.dport))) return {action:r.action,rule:r.rule,entry:r,evaluated,dir};
+    }
+    evaluated.push("*");
+    return {action:"deny",rule:"*",evaluated,dir};
+  }
+  // R14: NACLs do not filter traffic between two instances in the same subnet.
+  const naclApplies=(srcSubnet,dstSubnet)=>srcSubnet!==dstSubnet;
+  // R15: the TGW ENI's subnet: traffic from the TGW to an instance is checked by the outbound rules (by destination),
+  // traffic from an instance to the TGW by the inbound rules (by source).
+  const tgwSubnetNacl=(cfg,index,naclId,towardInstance,pkt)=>nacl(cfg,index,naclId,towardInstance?"out":"in",pkt);
+  const naclRuleText=(r)=>r.rule==="*"?"* deny":r.rule+" "+r.entry.action+" "+(r.entry.proto==="all"?"all":r.entry.proto+(r.entry.ports?" "+r.entry.ports:""))+" "+(r.dir==="in"?"from ":"to ")+r.entry.cidr;
+
+  // ---- Security groups (R16): stateful; a tracked connection allows its responses without a rule ----
+  function sg(cfg,index,sgIds,dir,pkt,{tracked}={}) {
+    if (tracked) return {permit:true,rule:"tracked connection (response to an allowed flow)",tracked:true};
+    const peer=dir==="in"?pkt.src:pkt.dst, key=dir==="in"?"source":"dest";
+    const member=(sgId,ip)=>[...index.instances.values()].some((i)=>i.ip===ip&&i.sgs.includes(sgId));
+    for (const id of sgIds) for (const r of index.sgs.get(id)[dir==="in"?"inbound":"outbound"]) {
+      const who=r[key], hit=index.sgs.has(who)?member(who,peer):covers(who,peer);
+      if (protoOk(r,pkt)&&hit&&(pkt.proto==="icmp"||r.proto==="all"||portIn(r.ports,pkt.dport)))
+        return {permit:true,rule:index.sgs.get(id).name+": "+(r.proto==="all"?"all traffic":r.proto+(r.ports?" "+r.ports:""))+(dir==="in"?" from ":" to ")+who,tracked:false};
+    }
+    return {permit:false,rule:"no rule allows it (security groups have no deny rules: no match = drop)",tracked:false};
+  }
+
+  // ---- MTU (R5, R6, R7; EC2 9001) ----
+  // segment: "tgw:vpc" | "tgw:dxgw" | "tgw:vpn" | "vpn" | "vif:<id>" | "ec2:<instance>"
+  function pathMtu(cfg,index,segment,{size,df=true}) {
+    const [kind,id]=segment.split(":");
+    const mtu=kind==="tgw"?(id==="vpn"?1500:8500):kind==="vpn"?1446:kind==="vif"?index.vifs.get(id).mtu:kind==="ec2"?index.instances.get(id).mtu:1500;
+    // TGW PMTUD (ICMP Fragmentation Needed) only for traffic entering on a VPC (or Connect) attachment (R5).
+    const icmp=size>mtu&&df&&(kind==="tgw"&&id==="vpc");
+    const why=size<=mtu?size+" bytes fit the "+mtu+"-byte MTU.":
+      kind==="tgw"?size+" bytes exceed the TGW MTU of "+mtu+(id==="vpc"?": entering on a VPC attachment, the TGW drops it and returns ICMP Fragmentation Needed (R5).":": the TGW drops it; it sends ICMP Fragmentation Needed only for traffic entering on a VPC attachment, not on "+(id==="vpn"?"VPN":"Direct Connect")+" (R5).")
+      :kind==="vpn"?size+" bytes exceed the Site-to-Site VPN MTU of 1446 (R7): no jumbo frames, no PMTUD from AWS.":size+" bytes exceed the MTU of "+mtu+".";
+    return {mtu,ok:size<=mtu,icmp,why};
+  }
+
+  // ---- ESP (AES-GCM, RFC 4106: 8-byte IV, 16-byte ICV, padding to 4 bytes; tunnel mode: the inner IP packet is the payload) ----
+  function espSize(transform,inner) {
+    const iv=8, icv=16, pad=(4-(inner+2)%4)%4, esp=8+iv+inner+pad+2+icv;
+    return {outer:20+esp,iv,icv,pad,esp};
+  }
+
+  return {faults,vifUp,activeTunnel,pathUp,SOURCES,sourceName,vgwRoutes,vgwSelect,routesOf,vpcRoute,tgwRoutes,tgwRoute,typeName,
+    nacl,naclApplies,tgwSubnetNacl,naclRuleText,sg,pathMtu,espSize,covers};
+})();
+
+if (typeof module!=="undefined") module.exports=AwsLib;
