@@ -633,7 +633,7 @@ The first packet of a connection takes the firewall path (F2F): ingress (fw moni
 
 ## AWS hybrid (Hybrid VPC)
 
-Pick vendor **AWS** in the header (or open `?tech=aws&flavor=hybrid`). The Hybrid flavor walks one packet between the DC-1 data centre and a VPC, over Direct Connect or the Site-to-Site VPN, through TGW-1 or VGW-Legacy.
+Pick vendor **AWS** in the header (or open `?tech=aws&flavor=hybrid`). The Hybrid flavor walks one packet between the DC-1 data centre and a VPC, over Direct Connect or the Site-to-Site VPN, through TGW-1 or VGW-Legacy. It is written for on-prem network engineers: every AWS step has an "On-prem equivalent" line and its AWS CLI command, the first AWS step a Reachability Analyzer run, and every drop the VPC or Transit Gateway flow-log record that shows it. The presets are the traps that make hybrid walks hard: a reply that comes back over the VPN while the request left over Direct Connect (and dies on the on-prem firewall), a missing propagation or a blackhole route in the Transit Gateway, MTUs (9001, 8500, 1400), NACL ephemeral ports, DNS that answers with a public address, and overlapping CIDRs. The Direct Connect gateway is drawn as what it is: a control-plane-only eBGP route server, never in the packet's path. More flavors (inside the VPC, multi-VPC, load balancers and endpoints) follow.
 
 | Preset | Source → destination | Input | Expected result in the sample |
 | --- | --- | --- | --- |
