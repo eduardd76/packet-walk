@@ -90,3 +90,83 @@ test("not a fabric path: GPUs in the same server talk over NVLink", () => {
   const r = tr({source: "a-g3", destination: "a-g5"});
   assert.equal(r.outcome, "unsupported");
 });
+
+// ---- Classification, ECN, CNP and the losses lossless does not stop ----
+const fact = (s, k) => s.facts.find(([key]) => key === k)?.[1];
+
+test("incast: the egress queue marks CE, D·mlx5_5 sends a CNP to each sender, each sender cuts its rate", () => {
+  const r = tr({source: "a-g5", destination: "d-g5", unavailableSpine: "state:incast"});
+  assert.equal(r.outcome, "deliver");
+  assert.deepEqual(ids(r), ["ingress", "classify", "lookup", "transit", "queue", "deliver",
+    "cnp", "cnp-leaf", "cnp-spine", "cnp-leaf-2", "rate-cut", "cnp-b", "cnp-b-leaf", "rate-cut-b"]);
+  assert.equal(step(r, "queue").badge.text, "ECN CE");
+  assert.equal(step(r, "cnp").at, "d-nic5");
+  assert.deepEqual(["cnp-leaf", "cnp-spine", "cnp-leaf-2", "rate-cut"].map((i) => [step(r, i).at, step(r, i).hop]), [["su2-r5", true], ["s2", true], ["su1-r5", true], ["a-nic5", true]]);
+  assert.equal(step(r, "cnp-b").from, "cnp-leaf");
+  assert.equal(step(r, "cnp-b").at, "s3");
+  assert.equal(step(r, "rate-cut-b").at, "b-nic5");
+  assert.ok(r.nodes["b-nic5"]);
+  for (const s of r.steps.slice(6)) assert.equal(s.leg, 2, s.id);
+  assert.equal(step(r, "deliver").leg, 1);
+  assert.match(step(r, "cnp-leaf").detail, /strict/);
+  assert.match(step(r, "cnp").detail, /receiving NIC/);
+  for (const s of r.steps.slice(6)) assert.ok(s.result, s.id + " has a result line");
+});
+
+test("below Kmin: no mark, no CNP", () => {
+  const r = tr({source: "a-g5", destination: "d-g5", unavailableSpine: "state:ecn-below"});
+  assert.deepEqual(ids(r), ["ingress", "classify", "lookup", "transit", "queue", "deliver"]);
+  assert.ok(!step(r, "queue").badge);
+  assert.match(step(r, "queue").detail, /below Kmin/);
+});
+
+test("above Kmax: NX-OS marks every ECT packet, drops none; the CNP chain follows", () => {
+  const r = tr({source: "a-g5", destination: "d-g5", unavailableSpine: "state:ecn-kmax"});
+  assert.equal(r.outcome, "deliver");
+  assert.equal(step(r, "queue").badge.text, "ECN CE");
+  assert.match(step(r, "queue").detail, /every outgoing ECT packet/);
+  assert.ok(ids(r).includes("rate-cut"));
+  assert.ok(!ids(r).includes("cnp-b"), "no other sender in this state");
+});
+
+test("PFC storm: the watchdog drops what is queued for D·GPU5", () => {
+  const r = tr({source: "a-g5", destination: "d-g5", unavailableSpine: "state:storm"});
+  assert.equal(r.outcome, "deny");
+  assert.equal(r.steps.at(-1).id, "queue");
+  assert.equal(r.steps.at(-1).drop, true);
+  assert.equal(r.steps.at(-1).badge.text, "PFC watchdog: drop");
+});
+
+test("DSCP 24 on SU1-Rail5: the RoCE packet lands in class-default (lossy)", () => {
+  const r = tr({source: "a-g5", destination: "b-g5", mistakenQos: true});
+  assert.equal(r.outcome, "deliver");
+  assert.match(fact(step(r, "classify"), "Class"), /qos-group 0/);
+  assert.equal(step(r, "classify").badge.text, "lossy class!");
+});
+
+test("DSCP 24 and a full class-default queue: tail drop, NAK and go-back-N", () => {
+  const r = tr({source: "a-g5", destination: "b-g5", mistakenQos: true, unavailableSpine: "state:default-full"});
+  assert.equal(r.outcome, "deny");
+  assert.equal(step(r, "queue").drop, true);
+  assert.match(step(r, "queue").detail, /NAK/);
+  assert.match(step(r, "queue").detail, /go-back-N/i);
+  const ok = tr({source: "a-g5", destination: "b-g5", unavailableSpine: "state:default-full"});
+  assert.equal(ok.outcome, "deliver", "without the mismatch the packet is in qos-group 3 and the full class-default does not touch it");
+});
+
+test("CRC on a bad optic: discarded on receipt, PFC cannot help", () => {
+  const r = tr({source: "a-g5", destination: "b-g5", unavailableSpine: "state:crc"});
+  assert.equal(r.outcome, "deny");
+  assert.deepEqual(ids(r), ["ingress", "classify"]);
+  assert.equal(step(r, "classify").drop, true);
+  assert.match(step(r, "classify").detail, /PFC cannot/);
+  assert.match(step(r, "classify").detail, /go-back-N/i);
+});
+
+test("storage shares the no-drop class with the GPUs", () => {
+  const r = tr({source: "stor1", destination: "a-g0"});
+  assert.equal(r.outcome, "deliver");
+  assert.deepEqual(ids(r), ["ingress", "classify", "lookup", "queue", "deliver"]);
+  assert.match(fact(step(r, "classify"), "Class"), /qos-group 3/);
+  assert.equal(step(r, "classify").badge.text, "shares no-drop TC3");
+});
