@@ -66,14 +66,14 @@ Each line is a rule the model implements, with the page it comes from (read 2026
 | R11 | TGW ASN and DXGW ASN must differ. | https://docs.aws.amazon.com/directconnect/latest/UserGuide/create-vif.html |
 | R12 | Quotas: 100 routes per BGP session on a private or transit VIF from on-prem by default (exceeding → session idle/DOWN); 200 prefixes per TGW from AWS to on-prem on a transit VIF; 20 DXGWs per TGW; 6 TGWs per DXGW; 4 transit VIFs per dedicated connection. | https://docs.aws.amazon.com/directconnect/latest/UserGuide/limits.html, https://docs.aws.amazon.com/general/latest/gr/dc.html |
 | R13 | NACL rules evaluated from the lowest number; the first match applies; stateless (responses need their own rule); ephemeral port ranges per OS (Linux 32768-61000, Windows 2008+ 49152-65535, NAT gateway and ELB 1024-65535). | https://docs.aws.amazon.com/vpc/latest/userguide/nacl-rules.html, https://docs.aws.amazon.com/vpc/latest/userguide/custom-network-acl.html |
-| R14 | NACLs do not filter traffic between instances in the same subnet. | https://aws.amazon.com/vpc/faqs/ |
+| R14 | NACLs do not filter traffic between instances in the same subnet: they "evaluate the rules when traffic enters and leaves the subnet, not as it is routed within a subnet". | https://aws.amazon.com/vpc/faqs/, https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html |
 | R15 | NACLs with a TGW: the TGW ENI and the instance ENI are separate entities; in the TGW subnet, outbound rules evaluate traffic from the TGW to instances (by destination) and inbound rules evaluate traffic from instances to the TGW (by source). | https://docs.aws.amazon.com/vpc/latest/tgw/tgw-nacls.html |
 | R16 | Security groups are stateful: responses to allowed traffic are allowed regardless of rules; flows allowed by 0.0.0.0/0 rules in both directions on all ports are untracked (named in notes, not modelled). | https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/security-group-connection-tracking.html, https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-records-examples.html |
 | R17 | Flow log default format: `version account-id interface-id srcaddr dstaddr srcport dstport protocol packets bytes start end action log-status` (version 2); example `2 123456789010 eni-… 172.31.16.139 203.0.113.12 0 0 1 4 336 1432917094 1432917142 REJECT OK`. A NACL-denied response shows as a REJECT record. | https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html, https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-records-examples.html |
 | R18 | TGW flow logs carry `tgw-id`, `tgw-attachment-id`, `packets-lost-no-route`, `packets-lost-blackhole`, `packets-lost-mtu-exceeded`, `packets-loss-ttl`. | https://aws.amazon.com/blogs/networking-and-content-delivery/introducing-vpc-flow-logs-for-aws-transit-gateway/ |
 | R19 | Subnet reserved addresses: network, .1 VPC router, .2 DNS (base of VPC + 2; base of each subnet + 2 also reserved), .3 future use, last address (no broadcast in a VPC). Subnet size /16 to /28. | https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html |
 | R20 | The IGW performs NAT for IPv4 (one-to-one between the instance's private address and its public/Elastic IP). | https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Internet_Gateway.html, https://aws.amazon.com/blogs/architecture/one-to-many-evolving-vpc-design/ |
-| R21 | NAT gateway: idle connections time out after 350 s, then the NAT gateway sends RST (not FIN) to the instance; source ports 1024-65535. | https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-troubleshooting.html, https://docs.aws.amazon.com/vpc/latest/userguide/custom-network-acl.html |
+| R21 | NAT gateway: idle connections time out after 350 s, then the NAT gateway sends RST (not FIN) to the instance (IdleTimeoutCount counts connections that went idle; the RST is an ordinary packet in flow logs); source ports 1024-65535; it maps the source to its private address and the IGW maps that to the Elastic IP; it accepts no unsolicited inbound connection (flow logs may still show such traffic as ACCEPT on its interface when the NACL allows it). | https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-troubleshooting.html, https://docs.aws.amazon.com/vpc/latest/userguide/custom-network-acl.html, https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html, https://docs.aws.amazon.com/vpc/latest/userguide/metrics-dimensions-nat-gateway.html, https://repost.aws/knowledge-center/vpc-analyze-inbound-traffic-nat-gateway |
 | R22 | Source/destination check is on by default: an instance must be the source or destination of what it sends or receives. | https://docs.aws.amazon.com/vpc/latest/userguide/work-with-nat-instances.html |
 | R23 | VPC peering: no transitive routing; no edge-to-edge routing (a peer cannot use the other VPC's IGW, NAT, VPN or DX); overlapping IPv4 CIDRs → the peering fails. | https://repost.aws/knowledge-center/vpc-peering-connectivity, https://docs.aws.amazon.com/vpc/latest/peering/create-vpc-peering-connection.html |
 | R24 | Moving from peering to a TGW: MTU mismatch (peering in-Region 9001 vs TGW 8500) can drop jumbo packets; IGW and inter-Region peering 1500. | https://docs.aws.amazon.com/vpc/latest/tgw/transit-gateway-quotas.html, https://aws.amazon.com/blogs/networking-and-content-delivery/improving-performance-on-aws-and-hybrid-networks/ |
@@ -296,7 +296,7 @@ Layer IDs reuse the shared ones (`eth`, `dot1q`, `ip`, `l4`, `outer-ip`, `outer-
 
 ## Flavor 2: Inside the VPC (phase 2)
 
-Adds: `igw1` (`igw-0…`), `nat-a` (`nat-0…`, sn-pub-a, private 10.20.10.50, EIP 203.0.113.40), Web-1 10.20.10.20 (sn-pub-a, public IP 203.0.113.20, `sg-web` 443 from 0.0.0.0/0), App-3 10.20.2.30 (sn-app-b, route table `rtb-app-b` with 0.0.0.0/0 → igw1 but no public IP: the "public route, private address" trap), DB-1 10.20.20.10 (sn-db-a, `sg-db` 5432 from `sg-app` only), NVA-1 10.20.10.60 (an appliance, `srcDestCheck:true`) with `rtb-app` route 172.16.0.0/16 → its ENI, Internet client 198.51.100.7.
+Adds: `igw1` (`igw-0…`), `nat-a` (`nat-0…`, sn-pub-a, private 10.20.10.50, EIP 203.0.113.40), Web-1 10.20.10.20 (sn-pub-a, public IP 203.0.113.20, `sg-web` 443 from 0.0.0.0/0), App-3 10.20.2.30 (sn-app-b, route table `rtb-app-b` with 0.0.0.0/0 → igw1 but no public IP: the "public route, private address" trap), DB-1 10.20.20.10 (sn-db-a, `sg-db` 5432 from `sg-app` only), NVA-1 10.20.10.60 (an appliance, `srcDestCheck:true`) with `rtb-app` route 172.16.0.0/16 → its ENI, Internet client 192.0.2.7.
 
 Steps: Internet → Web-1: `ingress`(inet), `igw-nat`(igw1: 203.0.113.20 → 10.20.10.20, R20), `vpc-route`, `nacl-in`, `sg-in`, `deliver`. Web-1 → Internet: `ingress`(vpc), `sg-out`, `nacl-out`, `vpc-route` (0/0 → igw1), `igw-nat` (source → 203.0.113.20), `deliver`(inet → client cloud). App-1 → Internet: … `vpc-route` (0/0 → nat-a), `natgw`(nat-a: source → 203.0.113.40, port ≈ from 1024-65535), `vpc-route-2` (sn-pub-a route table 0/0 → igw1), `igw-nat` (≈ 8), `deliver`. Same subnet: `ingress`, `arp` (the VPC answers ARP for the destination; no broadcast; ≈ 9), `sg-out`, `sg-in`, `deliver` — NACL not evaluated (R14). Appliance: `ingress`, `sg-out`, `nacl-out`, `vpc-route` (172.16.0.0/16 → eni of NVA-1), `srcdst`(vpc: source/destination check drops, R22) or, with option `srcDestOff`, `deliver` to NVA-1.
 
@@ -304,13 +304,13 @@ Steps: Internet → Web-1: `ingress`(inet), `igw-nat`(igw1: 203.0.113.20 → 10.
 | --- | --- | --- |
 | `igw-in` | Internet → 203.0.113.20 TCP/443 | IGW 1:1 NAT to 10.20.10.20; delivered |
 | `igw-out` | Web-1 → Internet reply | source becomes 203.0.113.20 at the IGW; delivered |
-| `natgw` | App-1 → 198.51.100.7 TCP/443 | NAT gateway SNAT to 203.0.113.40 (port ≈); IGW; delivered |
+| `natgw` | App-1 → 192.0.2.7 TCP/443 | NAT gateway SNAT to 203.0.113.40 (port ≈); IGW; delivered |
 | `natgw-in` | Internet → 203.0.113.40 TCP/443 (new) | `stop` on the NAT gateway: no inbound connections (R21 text) |
 | `natgw-idle` | App-1 → Internet, option `idle` (> 350 s) | NAT gateway sends RST to App-1 (R21); outcome deny |
 | `no-public-ip` | App-3 → Internet | route 0/0 → IGW but no public IP: the IGW has no mapping → dropped on `igw-nat` (≈ 10) |
 | `web-app` / `app-db` | Web-1 → App-1 TCP/8080; App-1 → DB-1 TCP/5432 | SG referencing SG; NACLs of both subnets; delivered |
 | `web-db` | Web-1 → DB-1 TCP/5432 | dropped on `sg-in` (only sg-app allowed); Flow log REJECT |
-| `nacl-deny-first` | Internet → Web-1 from 198.51.100.66 | NACL rule 90 deny beats rule 100 allow (first match, R13) |
+| `nacl-deny-first` | Internet → Web-1 from 192.0.2.66 | NACL rule 90 deny beats rule 100 allow (first match, R13) |
 | `same-subnet` | App-1 → App-2 TCP/443 | no NACL step (R14), SG only; delivered |
 | `nva` / `nva-off` | App-1 → 172.16.5.5 | dropped by source/destination check on NVA-1 (R22) / delivered to NVA-1 with the check off |
 | test | — | an instance at 10.20.1.1/.2/.3/.0/.255 fails validation with the reason (R19) |
@@ -374,7 +374,7 @@ New section "## AWS hybrid (Hybrid VPC)" after "## Firewall"'s subsections: how 
 5. The MSS value the TGW clamps to (R5 states clamping, not the value).
 6. NACL rule number range 1-32766.
 7. Zone-based firewall command outputs and drop log strings on the generic on-prem firewall (IOS XE-style, shown ≈).
-8. NAT gateway: whether flow logs and the IGW see the NAT gateway's private address before the IGW maps it to the EIP (the model shows the EIP after `natgw`).
+8. Resolved (phase 2): the NAT gateway maps the source to its private address and the IGW maps that to the Elastic IP (vpc-nat-gateway.html); the model shows 10.20.10.50 after `natgw` and the EIP after `igw-nat`. No longer ≈.
 9. The VPC answering ARP for any address in the subnet ("mapping service"); documented only in talks.
 10. Where traffic from an instance without a public IP is dropped when its subnet routes 0/0 to the IGW (the model drops at the IGW).
 11. NLB behaviour when the node's AZ has no healthy target and cross-zone is off.

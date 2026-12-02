@@ -39,6 +39,7 @@ test("igw-in: Internet → Web-1 through the internet gateway's 1:1 NAT (R20)", 
   assert.equal(layer({packet: run.packet}, "ip").dst, "203.0.113.20");
   assert.equal(fact(step(run, "igw-nat"), "Translation"), "destination 203.0.113.20 → 10.20.10.20 (one-to-one)");
   assert.equal(layer(step(run, "igw-nat"), "ip").dst, "10.20.10.20");
+  assert.match(fact(step(run, "igw-nat"), "MSS"), /1460.*ICMP type 3 code 4/);
   assert.match(step(run, "igw-nat").check.cmd, /--source igw-0c11a2b3c4d5e6f70 .*--destination i-0a63b2c3d4e5f6a70 /);
   assert.match(step(run, "ingress").check.cmd, /describe-network-interfaces --filters Name=association\.public-ip,Values=203\.0\.113\.20/);
   assert.equal(fact(step(run, "nacl-in"), "Rule"), "100");
@@ -72,6 +73,9 @@ test("natgw: App-1 → the Internet: the NAT gateway translates to its private a
   assert.equal(layer(step(run, "natgw"), "ip").src, "10.20.10.50");
   assert.ok(step(run, "natgw").packet.find((l) => l.id === "l4").approx.includes("ports"));
   assert.match(step(run, "natgw").check.cmd, /aws ec2 describe-nat-gateways --nat-gateway-ids nat-0a21b2c3d4e5f6a70/);
+  assert.match(fact(step(run, "natgw"), "Two views"), /NAT gateway guide describes this as translation to the Elastic IP.*flow logs record/);
+  // The far end's MSS caps segments; PMTUD needs ICMP type 3 code 4 (the internet gateway path is 1500).
+  assert.match(fact(step(run, "igw-nat"), "MSS"), /1460.*ICMP type 3 code 4/);
   assert.equal(fact(step(run, "vpc-route-2"), "Route"), "0.0.0.0/0 → igw1 (static)");
   assert.equal(fact(step(run, "igw-nat"), "Translation"), "source 10.20.10.50 → 203.0.113.40 (the NAT gateway's Elastic IP)");
   assert.equal(layer(step(run, "deliver"), "ip").src, "203.0.113.40");
@@ -87,7 +91,14 @@ test("natgw-in: a new connection from the Internet to the NAT gateway's Elastic 
   assert.equal(run.outcome, "deny");
   assert.equal(fact(step(run, "igw-nat"), "Translation"), "destination 203.0.113.40 → 10.20.10.50 (the NAT gateway's private address)");
   assert.match(step(run, "stop").detail, /unsolicited/);
-  assert.match(fact(step(run, "stop"), "Flow log"), /eni-0d71a2b3c4d5e6f70 198\.51\.100\.7 10\.20\.10\.50 51000 443 6 .*ACCEPT OK/);
+  assert.match(fact(step(run, "stop"), "Flow log"), /eni-0d71a2b3c4d5e6f70 192\.0\.2\.7 10\.20\.10\.50 51000 443 6 .*ACCEPT OK/);
+  assert.match(fact(step(run, "stop"), "Source"), /repost\.aws\/knowledge-center\/vpc-analyze-inbound-traffic-nat-gateway/);
+  // The knowledge-center way to confirm it: a Logs Insights query over the flow logs.
+  assert.match(step(run, "stop").check.cmd, /^aws logs start-query .*dstAddr like '10\.20\.10\.50' and srcAddr like '192\.0\.2\.7'/);
+  // Reachability Analyzer has no NAT gateway destination and does not model "no unsolicited inbound": ≈.
+  const ra = step(run, "igw-nat").check;
+  assert.equal(ra.approx, true);
+  assert.match(ra.why, /not a supported destination/);
 });
 
 test("natgw-idle: after 350 seconds idle the NAT gateway answers with RST (R21)", () => {
@@ -100,6 +111,11 @@ test("natgw-idle: after 350 seconds idle the NAT gateway answers with RST (R21)"
   assert.match(s.detail, /350 seconds/);
   assert.match(s.detail, /RST/);
   assert.match(s.check.cmd, /--metric-name IdleTimeoutCount/);
+  // The metric counts the connection going idle; the RST is a real packet NAT-A → App-1 that flow logs can show.
+  assert.doesNotMatch(JSON.stringify(s), /appear only in|counted only in/);
+  assert.match(s.detail + fact(s, "Flow log"), /IdleTimeoutCount rose when the connection went idle/);
+  assert.match(fact(s, "Flow log"), /NAT-A 10\.20\.10\.50 → App-1 10\.20\.1\.10 \(TCP flags 4 if logged\)/);
+  assert.doesNotMatch(JSON.stringify(require("./flavors.js").get("vpc").notes), /appear only in|counted only in/);
   assert.equal(layer({packet: run.packet}, "l4").flags, "ACK");
 });
 
@@ -111,6 +127,7 @@ test("no-public-ip: App-3's subnet routes 0/0 to the IGW, but App-3 has no publi
   const s = step(run, "igw-nat");
   assert.equal(s.drop, true);
   assert.match(s.detail, /≈/);
+  assert.match(s.detail, /Reachability Analyzer flags the missing public IP/);
   assert.equal(run.outcome, "unreachable");
 });
 
@@ -147,7 +164,7 @@ test("nacl-deny-first: rule 90 deny beats rule 100 allow (R13)", () => {
   assert.equal(fact(s, "Rule"), "90");
   assert.equal(fact(s, "Evaluated"), "90");
   // The flow log names the private address: the record is on Web-1's ENI, after the IGW translated it.
-  assert.match(fact(s, "Flow log"), /eni-0d63a2b3c4d5e6f70 198\.51\.100\.66 10\.20\.10\.20 51000 443 6 .*REJECT OK/);
+  assert.match(fact(s, "Flow log"), /eni-0d63a2b3c4d5e6f70 192\.0\.2\.66 10\.20\.10\.20 51000 443 6 .*REJECT OK/);
   assert.equal(run.outcome, "deny");
 });
 
@@ -156,6 +173,7 @@ test("same-subnet: no NACL step between two instances of one subnet (R14)", () =
   contract(run, "same-subnet");
   assert.deepEqual(ids(run), ["ingress", "arp", "sg-out", "sg-in", "deliver"]);
   assert.match(step(run, "arp").detail, /≈/);
+  assert.match(step(run, "arp").detail, /evaluate the rules when traffic enters and leaves the subnet, not as it is routed within a subnet/);
   assert.equal(layer(step(run, "arp"), "eth").dst, "02:1a:2b:3c:4d:62");
   assert.match(fact(step(run, "sg-in"), "Rule"), /sg-app: tcp 443 from sg-app/);
   assert.equal(run.outcome, "deliver");
@@ -170,6 +188,8 @@ test("nva / nva-off: the source/destination check on NVA-1 (R22)", () => {
   assert.equal(s.drop, true);
   assert.match(s.check.cmd, /aws ec2 describe-network-interfaces --network-interface-ids eni-0d66a2b3c4d5e6f70/);
   assert.match(s.check.why, /SourceDestCheck true/);
+  assert.match(fact(s, "Flow log"), /may not appear in flow logs at all/);
+  assert.doesNotMatch(fact(s, "Flow log"), /REJECT/);
   assert.equal(on.outcome, "deny");
   const off = trace({source: "app1", destination: "ext", externalIp: "172.16.5.5", srcDestOff: true});
   contract(off, "nva-off");
@@ -197,4 +217,14 @@ test("the Hybrid walks are not touched by the Inside-the-VPC objects", () => {
   const run = Lab.trace(demo, index, {flavor: "hybrid", source: "srv1", destination: "app1", protocol: "TCP", srcPort: 51000, dstPort: 443});
   assert.equal(run.outcome, "deliver");
   assert.ok(!run.nodes.igw1 && !run.nodes["nat-a"], "no Inside-the-VPC nodes in a Hybrid walk");
+  // Route candidates print their origin the same way in both flavors.
+  const out = Lab.trace(demo, index, {flavor: "hybrid", source: "app1", destination: "srv1", protocol: "TCP", srcPort: 51000, dstPort: 443});
+  assert.equal(fact(step(out, "vpc-route"), "Candidates"), "10.10.0.0/16 → tgw1 (static) · 0.0.0.0/0 → nat-a (static)");
+});
+
+test("Internet hosts use a documentation range no on-prem interface is in", () => {
+  assert.deepEqual(demo.internet.hosts.map((h) => h.ip), ["192.0.2.7", "192.0.2.66"]);
+  const c = JSON.parse(JSON.stringify(demo));
+  c.internet.hosts[0].ip = "198.51.100.7";
+  assert.throws(() => validate(c), /internet host client1: 198\.51\.100\.7 is inside FW-1 Gi0\/0\/2 \(198\.51\.100\.10\/24\)/);
 });

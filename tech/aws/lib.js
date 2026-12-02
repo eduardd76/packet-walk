@@ -170,7 +170,7 @@ const AwsLib = (() => {
   function natgw(cfg,index,natId,pkt,{inbound=false,idle=false}={}) {
     const n=index.natGateways.get(natId);
     if (inbound) return {action:"drop",nat:n,why:n.name+" does not accept unsolicited inbound connections: it only translates connections initiated from inside the VPC (R21). Nothing behind it is reachable from the Internet by its Elastic IP."};
-    if (idle) return {action:"rst",nat:n,why:"The connection was idle for 350 seconds or more: "+n.name+" timed it out, and it answers a packet that tries to continue it with a TCP RST (not a FIN). The IdleTimeoutCount metric counts it (R21)."};
+    if (idle) return {action:"rst",nat:n,why:"The connection was idle for 350 seconds or more: "+n.name+" timed it out, and it answers a packet that tries to continue it with a TCP RST (not a FIN) (R21). IdleTimeoutCount rose when the connection went idle."};
     const port=pkt.proto==="icmp"?null:natPort(pkt);
     return {action:"translate",nat:n,src:n.ip,port,why:n.name+" translates the source "+pkt.src+(port?":"+pkt.sport:"")+" to its own private address "+n.ip+(port?":"+port+" (a port from 1024-65535, ≈ the value)":"")+
       "; the internet gateway then maps "+n.ip+" to the Elastic IP "+n.eip+" (R21). Replies come back to "+n.ip+" and are translated back to "+pkt.src+"."};

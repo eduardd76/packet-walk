@@ -670,16 +670,17 @@ Pick the flavor **Inside the VPC** in the AWS tab menu (or open `?tech=aws&flavo
 | `igw-out` | Web-1 → Client | reply 443 → 51000 | sg-web tracked; acl-pub out rule 100; rtb-pub 0.0.0.0/0 → igw1; IGW-1 translates the source to 203.0.113.20 → delivered |
 | `natgw` | App-1 → Client | TCP/443 | rtb-app 0.0.0.0/0 → nat-a; acl-pub in; NAT-A: source → 10.20.10.50 and a port (≈); rtb-pub 0.0.0.0/0 → igw1; IGW-1: 10.20.10.50 → 203.0.113.40 → delivered |
 | `natgw-in` | Client → NAT-A | TCP/443 to 203.0.113.40, a new connection | IGW-1 maps the Elastic IP to 10.20.10.50; acl-pub allows it (flow log ACCEPT); NAT-A takes no unsolicited connection → dropped (`stop` on NAT-A) |
-| `natgw-idle` | App-1 → Client | TCP/443, idle for more than 350 s | NAT-A timed the connection out: the next segment gets a TCP RST, IdleTimeoutCount grows → dropped on `natgw` |
+| `natgw-idle` | App-1 → Client | TCP/443, idle for more than 350 s | NAT-A timed the connection out (IdleTimeoutCount rose when it went idle): the next segment gets a TCP RST from 10.20.10.50 to App-1, visible in flow logs → dropped on `natgw` |
 | `no-public-ip` | App-3 → Client | TCP/443 | rtb-app-b sends 0.0.0.0/0 to igw1, but App-3 has no public address: no one-to-one mapping → dropped on `igw-nat` (≈ where) |
 | `web-app` | Web-1 → App-1 | TCP/8080 | rtb-pub local; acl-app rule 110; sg-app 8080 from sg-web (a security group, not an address) → delivered |
 | `app-db` | App-1 → DB-1 | TCP/5432 | acl-db rule 100; sg-db 5432 from sg-app → delivered |
 | `web-db` | Web-1 → DB-1 | TCP/5432 | acl-db allows the VPC, but Web-1 does not carry sg-app → dropped on `sg-in`, flow log REJECT |
-| `nacl-deny-first` | Scanner → Web-1 | TCP/443 from 198.51.100.66 | acl-pub rule 90 deny matches before rule 100 allow (first match) → dropped on `nacl-in`, flow log REJECT on Web-1's ENI (private address) |
+| `nacl-deny-first` | Scanner → Web-1 | TCP/443 from 192.0.2.66 | acl-pub rule 90 deny matches first (the allow in rule 100 is never reached) → dropped on `nacl-in`, flow log REJECT on Web-1's ENI (private address) |
 | `same-subnet` | App-1 → App-2 | TCP/443 | Same subnet: ARP answered by the VPC (≈), no network ACL (R14), sg-app 443 from sg-app → delivered |
 | `nva` | App-1 → 172.16.5.5 | TCP/443 | rtb-app 172.16.0.0/16 → nva1; NVA-1 is neither source nor destination and its source/destination check is on → dropped on `srcdst` |
-| `nva-off` | App-1 → 172.16.5.5 | TCP/443, check off | acl-pub rule 120, sg-nva → delivered to NVA-1, which forwards by its own rules (not walked) |
+| `nva-off` | App-1 → 172.16.5.5 | TCP/443, check off | acl-pub rule 100 (first match; 120 is never reached), sg-nva → delivered to NVA-1, which forwards by its own rules (not walked) |
 | (test-only) | — | an instance at .0, .1, .2, .3 or .255 of its subnet | `validate` names the reserved address (network, VPC router, DNS, future use, last address) (R19) |
+
 ## AI Fabric (RoCEv2)
 
 Pick vendor **Cisco**, then **AI Fabric** (or open `?tech=aifabric`). The sample is a rail-optimized GPU backend: two scalable units (SU1, SU2), each with two 8-GPU servers (A and B, C and D), one NX-OS rail leaf per rail per SU (16 leaves), 4 spines, every link 400G and 1:1: 32×400G up per leaf, that is 8 parallel 400G links to each spine, drawn as one line (the hash picks one of the 32 next hops; which member is ≈). NIC n of each server is on rail n with a /31 (A·mlx5_3 is 172.16.3.1, its leaf .0); routes are derived. A, B and C have ConnectX-7 NICs; D has a BlueField-3 SuperNIC with out-of-order placement. The NICs mark DSCP 26 with ECT(0) (ToS 106); the leaves put DSCP 26 in qos-group 3, no-drop (PFC priority 3, WRED-ECN 150/3000 KB, marking probability 7 % at Kmax) and DSCP 48 (CNPs) in qos-group 7, strict. **Congestion state / failure** picks a state (an incast queue, a paused link, a hot uplink, a PFC storm, a bad optic) or a spine down; the walk shows what it does to this packet. The ECMP hash is the model's own (≈); the source ports below are chosen so each flow lands on the spine its row needs. Presets use ECMP and PXN unless the row says otherwise.

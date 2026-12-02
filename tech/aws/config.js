@@ -100,7 +100,7 @@ const AwsConfig = (() => {
       // acl-pub: rule 90 denies a scanner before rule 100 allows HTTPS (first match by number, R13); 110 lets replies and the NAT
       // gateway's return traffic in (ephemeral 1024-65535); 120 allows the VPC.
       {id:"acl-pub",awsId:"acl-0a83b2c3d4e5f6a70",vpc:"vpc-app",
-        inbound:[{rule:90,proto:"all",cidr:"198.51.100.66/32",action:"deny"},{rule:100,proto:"tcp",ports:"443",cidr:"0.0.0.0/0",action:"allow"},
+        inbound:[{rule:90,proto:"all",cidr:"192.0.2.66/32",action:"deny"},{rule:100,proto:"tcp",ports:"443",cidr:"0.0.0.0/0",action:"allow"},
           {rule:110,proto:"tcp",ports:"1024-65535",cidr:"0.0.0.0/0",action:"allow"},{rule:120,proto:"all",cidr:"10.20.0.0/16",action:"allow"}],
         outbound:[allIn("0.0.0.0/0")]},
       {id:"acl-db",awsId:"acl-0a84b2c3d4e5f6a70",vpc:"vpc-app",inbound:[{rule:100,proto:"tcp",ports:"5432",cidr:"10.20.0.0/16",action:"allow"}],outbound:[allIn("0.0.0.0/0")]},
@@ -134,7 +134,7 @@ const AwsConfig = (() => {
     // Inside the VPC: the internet gateway (one-to-one NAT for public addresses, R20) and a public NAT gateway with its Elastic IP (R21).
     igws:[{id:"igw1",awsId:"igw-0c11a2b3c4d5e6f70",name:"IGW-1",vpc:"vpc-app"}],
     natGateways:[{id:"nat-a",awsId:"nat-0a21b2c3d4e5f6a70",name:"NAT-A",subnet:"sn-pub-a",ip:"10.20.10.50",eip:"203.0.113.40",allocation:"eipalloc-0e41a2b3c4d5e6f70",eni:"eni-0d71a2b3c4d5e6f70"}],
-    internet:{hosts:[{id:"client1",name:"Client",ip:"198.51.100.7"},{id:"scan1",name:"Scanner",ip:"198.51.100.66"}]},
+    internet:{hosts:[{id:"client1",name:"Client",ip:"192.0.2.7"},{id:"scan1",name:"Scanner",ip:"192.0.2.66"}]},
     // Mistakes: applied only when the matching option is set; the sample itself is healthy.
     mistakes:{
       staticOverride:{routeTable:"rt-vpc",prefix:"10.10.0.0/16",attachment:"att-vpn"},
@@ -367,7 +367,11 @@ const AwsConfig = (() => {
       pub(n.eip,"NAT gateway "+n.name);
     }
     for (const i of cfg.instances) if (i.publicIp!==undefined) pub(i.publicIp,"instance "+i.name);
-    for (const h of index.internetHosts.values()) check(text(h.name,32)&&ipv4(h.ip)&&!cfg.vpcs.some((v)=>inPrefix(parsePrefix(v.cidr),ipNumber(h.ip))),"internet host "+h.id+": a name and an IPv4 address outside every VPC.");
+    for (const h of index.internetHosts.values()) {
+      check(text(h.name,32)&&ipv4(h.ip)&&!cfg.vpcs.some((v)=>inPrefix(parsePrefix(v.cidr),ipNumber(h.ip))),"internet host "+h.id+": a name and an IPv4 address outside every VPC.");
+      // An Internet host is not on a subnet the data centre is connected to (it would be reached on-prem, not through AWS).
+      for (const d of O.devices) for (const i of d.interfaces) check(!inPrefix(parsePrefix(i.ip),ipNumber(h.ip)),"internet host "+h.id+": "+h.ip+" is inside "+d.name+" "+i.name+" ("+i.ip+"), an on-prem connected subnet.");
+    }
     // ---- Transit gateways (R4) and VGWs ----
     for (const t of cfg.tgws) {
       check(text(t.name,32)&&integer(t.asn,1,4294967295),"TGW "+t.id+" needs a name and an ASN.");

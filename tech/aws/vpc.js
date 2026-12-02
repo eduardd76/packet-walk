@@ -100,7 +100,8 @@ const AwsVpc = (() => {
   // vpc-route: the route table of the subnet the packet is in (the destination's when it comes from the IGW: no gateway route table).
   function routeStep(w,id,sn,{fromIgw}={}) {
     const {cfg,index}=w, p=cur(w), rtb=index.routeTables.get(sn.routeTable), r=Lib.vpcRoute(cfg,index,rtb.id,p.dst,noCtx), vpc=index.vpcs.get(sn.vpc);
-    const text=(c)=>c.prefix+" → "+c.target+(c.origin==="local"?"":" ("+c.origin+")");
+    // The same form as the Hybrid flavor's candidates: propagated routes name their source, others their origin.
+    const text=(c)=>c.prefix+" → "+c.target+(c.source?" ("+Lib.sourceName[c.source]+")":c.origin==="local"?"":" ("+c.origin+")");
     if (fromIgw) {
       const local=r.candidates.find((c)=>c.origin==="local");
       w.add(w.at,id,"Route",vpc.name+": "+(local?local.prefix+" local":"no route"),"No route table is associated with "+fromIgw.name+" (no ingress routing), so the VPC's local route "+vpc.cidr+" delivers "+p.dst+" inside the VPC (R1).",
@@ -125,9 +126,11 @@ const AwsVpc = (() => {
     const {cfg,index}=w, p=cur(w), d=Lib.igwNat(cfg,index,igw.id,dir,dir==="in"?p.dst:p.src), vpc=index.vpcs.get(igw.vpc);
     const facts=[["Internet gateway",igw.name+" ("+igw.awsId+") attached to "+vpc.name]];
     const eq=[EQ,"Static one-to-one NAT on the edge router (an inside-local address mapped to an inside-global one), with no filtering of its own: the internet gateway applies no ACL."];
-    const check=(w.first&&analyzer?w.analyzer:(c)=>c)(ck("aws ec2 describe-internet-gateways --internet-gateway-ids "+igw.awsId,"Attachments: VpcId "+vpc.awsId+", State available"),analyzer??{});
+    let check=(w.first&&analyzer?w.analyzer:(c)=>c)(ck("aws ec2 describe-internet-gateways --internet-gateway-ids "+igw.awsId,"Attachments: VpcId "+vpc.awsId+", State available"),analyzer??{});
+    // A NAT gateway is not a supported Reachability Analyzer destination, and the analyzer does not model "no unsolicited inbound" (≈).
+    if (dir==="in"&&d.nat&&/network-insights/.test(check.cmd)) check={...check,approx:true,why:"≈ A NAT gateway is not a supported destination for Reachability Analyzer, which also does not model that a NAT gateway refuses unsolicited inbound connections: the analysis to "+d.from+" is indicative only. "+check.why};
     if (!d.to) {
-      w.add(igw.id,"igw-nat","NAT 1:1",igw.name+": no public address for "+(dir==="in"?p.dst:p.src),d.why,[...facts,["Translation","none"],["Why",d.why],
+      w.add(igw.id,"igw-nat","NAT 1:1",igw.name+": no public address for "+(dir==="in"?p.dst:p.src),d.why+(dir==="out"?" Reachability Analyzer flags the missing public IP: it is the documented way to locate this drop, since no flow log sees it.":""),[...facts,["Translation","none"],["Why",d.why],
         ["Flow log",dir==="out"?Lib.flowLog(cfg,index.instanceByIp(p.src)?.eni??"eni-…",p,"ACCEPT")+" · the record on the instance's ENI says ACCEPT (the packet left it); the internet gateway keeps no flow log, so the loss shows only as replies that never come (≈)":"none: the packet never reaches a network interface in the VPC"],eq],
         check,{drop:true,badge:{text:"✗ no public IP",tone:"deny"}},{read:{ip:[dir==="in"?"dst":"src"]}});
       w.outcome="unreachable";
@@ -135,7 +138,8 @@ const AwsVpc = (() => {
     }
     const tr=(dir==="in"?"destination ":"source ")+d.from+" → "+d.to+(d.nat?dir==="in"?" (the NAT gateway's private address)":" (the NAT gateway's Elastic IP)":" (one-to-one)");
     w.translation=[w.translation,tr].filter(Boolean).join(" · ");
-    w.add(igw.id,"igw-nat","NAT 1:1",igw.name+": "+d.from+" → "+d.to,d.why+(dir==="in"?" The packet enters "+vpc.name+".":" The packet leaves for the Internet."),[...facts,["Translation",tr],["MTU","1500 through an internet gateway (R24), whatever the instance's 9001"],eq],check,{badge:{text:d.from+" → "+d.to,tone:"rewrite"}},
+    w.add(igw.id,"igw-nat","NAT 1:1",igw.name+": "+d.from+" → "+d.to,d.why+(dir==="in"?" The packet enters "+vpc.name+".":" The packet leaves for the Internet."),[...facts,["Translation",tr],["MTU","1500 through an internet gateway (R24), whatever the instance's 9001"],
+        ["MSS","an instance with a 9001-byte interface offers MSS 8961 in its SYN; the far end's MSS 1460 caps the segments it receives; allow ICMP type 3 code 4 (Fragmentation Needed) in network ACLs and security groups so PMTUD works for the rest"],eq],check,{badge:{text:d.from+" → "+d.to,tone:"rewrite"}},
       {stack:x.set(w.stack,"ip",dir==="in"?"dst":"src",d.to),read:{ip:[dir==="in"?"dst":"src"]}});
     return d;
   }
@@ -166,8 +170,11 @@ const AwsVpc = (() => {
       const g=Lib.natgw(cfg,index,d.nat.id,cur(w),{inbound:true});
       w.add(d.nat.id,"stop","No inbound",d.nat.name+": unsolicited connection dropped",g.why+" The network ACL let the packet in, so the VPC flow log on the NAT gateway's network interface records it as ACCEPT, yet nothing answers: the NAT gateway itself drops it. To publish a server, give it a public address or put a load balancer in front of it.",
         [["NAT gateway",d.nat.name+" ("+d.nat.awsId+") · "+d.nat.ip+" · Elastic IP "+d.nat.eip],["Flow log",Lib.flowLog(cfg,d.nat.eni,cur(w),"ACCEPT")+" · ACCEPT because the network ACL allowed it; the NAT gateway drops unsolicited traffic all the same"],
+          ["Source","https://repost.aws/knowledge-center/vpc-analyze-inbound-traffic-nat-gateway (flow logs record inbound traffic to a public NAT gateway as ACCEPT when the network ACL allows it; the NAT gateway drops it)"],
           [EQ,"PAT (overload) on an edge router: without a static translation, nothing outside can open a connection inward."]],
-        ck("aws ec2 describe-nat-gateways --nat-gateway-ids "+d.nat.awsId,"ConnectivityType public, State available: a public NAT gateway takes only connections initiated from inside the VPC"),{drop:true,badge:{text:"✗ no inbound",tone:"deny"}},{read:{ip:["dst"]}});
+        ck("aws logs start-query --log-group-name <flow-log-group> --start-time <start> --end-time <end> --query-string \"filter (dstAddr like '"+d.nat.ip+"' and srcAddr like '"+src.ip+"') | stats sum(bytes) as bytesTransferred by srcAddr, dstAddr\"",
+          "the knowledge-center check: traffic from "+src.ip+" reaches only the NAT gateway's private address "+d.nat.ip+", never an instance behind it, so it was unsolicited and dropped (aws ec2 describe-nat-gateways shows ConnectivityType public)"),
+        {drop:true,badge:{text:"✗ no inbound",tone:"deny"}},{read:{ip:["dst"]}});
       w.outcome="deny";
       return;
     }
@@ -193,7 +200,7 @@ const AwsVpc = (() => {
       // R14: no NACL between two instances of one subnet; the VPC answers ARP for the neighbour (≈ 9).
       w.path="Same subnet";
       w.add(vpc.id,"arp","ARP",s.name+": ARP for "+dInst.ip,dInst.ip+" is in "+s.name+"'s own subnet ("+sn.cidr+"), so "+s.name+" ARPs for it instead of sending to the gateway. The VPC answers with "+dInst.name+"'s MAC "+dInst.mac+" itself: nothing is broadcast to the other instances (≈ 9: the mapping service is described in AWS talks, not in the user guide). "+
-        "Network ACLs do not filter traffic between two instances of the same subnet (R14): only the two security groups do.",
+        "Network ACLs do not filter traffic between two instances of the same subnet (R14): AWS's user guide says network ACLs \"evaluate the rules when traffic enters and leaves the subnet, not as it is routed within a subnet\" (https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html). Only the two security groups filter it.",
         [["ARP",dInst.ip+" is at "+dInst.mac+" (answered by the VPC, ≈)"],["NACL","not evaluated: same subnet "+sn.id+" (R14)"],[EQ,"Two hosts on one VLAN: ARP, then a frame switched straight to the neighbour, without any SVI ACL in the path; but no flooding, the VPC answers the ARP itself."]],
         ck("aws ec2 describe-network-interfaces --filters Name=addresses.private-ip-address,Values="+dInst.ip,"the network interface "+dInst.eni+" with MacAddress "+dInst.mac),{},
         {stack:[x.eth(s.mac,dInst.mac),...x.inner(w.stack)],read:{eth:["dst"]}});
@@ -231,7 +238,8 @@ const AwsVpc = (() => {
       const eq=[EQ,"PAT (overload) on an edge router; here the private-to-public step happens one hop later, on the internet gateway."];
       if (g.action==="rst") {
         w.add(nat.id,"natgw","SNAT",nat.name+": idle connection timed out → RST",g.why+" "+s.name+" thinks the connection is still open; the server never sees this packet. Fix: TCP keepalive below 350 seconds on the instance, or traffic more often.",
-          [...nFacts,["RST","to "+s.ip+" (not a FIN)"],["Flow log",Lib.flowLog(cfg,nat.eni,cur(w),"ACCEPT")+" · the network ACL accepted the packet; the drop and the RST appear only in the NAT gateway's IdleTimeoutCount metric, not as a REJECT"],eq],
+          [...nFacts,["RST","from "+nat.ip+" to "+s.ip+" (not a FIN)"],["Flow log",Lib.flowLog(cfg,nat.eni,cur(w),"ACCEPT")+" · the network ACL accepted the packet, so it is no REJECT; IdleTimeoutCount rose when the connection went idle; the RST shows in flow logs as "+nat.name+" "+nat.ip+" → "+s.name+" "+s.ip+" (TCP flags 4 if logged), on both network interfaces"],
+            ["Source","https://docs.aws.amazon.com/vpc/latest/userguide/metrics-dimensions-nat-gateway.html · https://repost.aws/knowledge-center/vpc-troubleshoot-nat-gateway-connection"],eq],
           ck("aws cloudwatch get-metric-statistics --namespace AWS/NATGateway --metric-name IdleTimeoutCount --dimensions Name=NatGatewayId,Value="+nat.awsId+" --statistics Sum --period 300 --start-time <start> --end-time <end>","the Sum is above 0 for the period: connections timed out idle"),
           {drop:true,badge:{text:"✗ idle > 350 s · RST",tone:"deny"}},{read:{l4:["flags"]}});
         w.outcome="deny";
@@ -239,7 +247,8 @@ const AwsVpc = (() => {
       }
       const tr="source "+cur(w).src+":"+cur(w).sport+" → "+g.src+":"+g.port+" (≈ port from 1024-65535)";
       w.translation=tr;
-      w.add(nat.id,"natgw","SNAT",nat.name+": source → "+g.src,g.why,[...nFacts,["Translation",tr],eq],
+      w.add(nat.id,"natgw","SNAT",nat.name+": source → "+g.src,g.why,[...nFacts,["Translation",tr],
+        ["Two views","AWS's NAT gateway guide describes this as translation to the Elastic IP; the two-stage view (the private IP, then the internet gateway to the Elastic IP) is what flow logs record (https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-records-examples.html)"],eq],
         ck("aws ec2 describe-nat-gateways --nat-gateway-ids "+nat.awsId,"NatGatewayAddresses: PrivateIp "+nat.ip+", PublicIp "+nat.eip+", AllocationId "+nat.allocation+"; State available"),{badge:{text:"SNAT → "+g.src,tone:"rewrite"}},
         {stack:x.mark(x.set(x.set(w.stack,"ip","src",g.src),"l4","ports",g.port+" → "+cur(w).dport),"l4","ports"),read:{ip:["src"]}});
       const r2=routeStep(w,"vpc-route-2",nsn);
@@ -259,7 +268,7 @@ const AwsVpc = (() => {
         w.add(vpc.id,"srcdst","Src/dst check",nva.name+": source/destination check drops it","The route sends "+f.dstIp+" to "+nva.name+"'s network interface "+nva.eni+". The packet is neither from nor to "+nva.name+" ("+nva.ip+"), and its source/destination check is on (the default): an instance must be the source or the destination of everything it sends or receives, so the packet is dropped (R22). "+
           "An appliance that forwards traffic (NAT, firewall, router) needs the check off. Where AWS discards it, before or after the appliance's security group and subnet ACL, is not documented (≈).",
           [["ENI",nva.eni+" · "+nva.ip],["Source/destination check","on"],["Packet",cur(w).src+" → "+cur(w).dst+": "+nva.name+" is neither"],
-            ["Flow log",Lib.flowLog(cfg,nva.eni,cur(w))+" ≈ (whether a source/destination-check drop is logged is not documented)"],
+            ["Flow log","≈ the drop may not appear in flow logs at all: AWS does not document a record for a source/destination-check drop. Look for the missing ACCEPT on "+nva.eni+" and check SourceDestCheck."],
             [EQ,"A host port with IP source guard and a 'not for me' filter: fine for a server, wrong for a router; an appliance must be allowed to forward."]],
           ck("aws ec2 describe-network-interfaces --network-interface-ids "+nva.eni+" --query \"NetworkInterfaces[0].SourceDestCheck\"","SourceDestCheck true; turn it off with aws ec2 modify-network-interface-attribute --network-interface-id "+nva.eni+" --no-source-dest-check"),
           {drop:true,badge:{text:"✗ src/dst check",tone:"deny"}},{read:{ip:["src","dst"]}});
@@ -359,7 +368,7 @@ const AwsVpc = (() => {
       "Network ACLs are stateless and evaluated from the lowest rule number, the first match applies (R13); they do not filter traffic between two instances of the same subnet (R14). Security groups are stateful (R16), and a rule may name another security group: every network interface that carries it matches by its private address. "+
       "An instance must be the source or the destination of what it sends or receives unless its source/destination check is off (R22): an appliance behind a route needs it off. Instances cannot use the five reserved addresses of a subnet (network, .1 VPC router, .2 DNS, .3 future use, the last address, R19).",
       "Every step has an On-prem equivalent line and the AWS CLI command that shows the same decision on a live account; the first AWS step carries Reachability Analyzer (create-network-insights-path, start-network-insights-analysis), and every drop the VPC Flow Logs record that would show it. "+
-      "The flow log records the private address on the instance's network interface, after the internet gateway translated it. Three drops are not REJECT records: an unsolicited connection to the NAT gateway is logged ACCEPT on its interface (the network ACL let it in) and dropped by the NAT gateway, an idle timeout is counted only in IdleTimeoutCount, and a packet from an instance without a public address is logged ACCEPT as it leaves the instance (≈).",
+      "The flow log records the private address on the instance's network interface, after the internet gateway translated it. Three drops are not REJECT records: an unsolicited connection to the NAT gateway is logged ACCEPT on its interface (the network ACL let it in) and dropped by the NAT gateway, after an idle timeout the packet passes the network ACL (IdleTimeoutCount rose when the connection went idle, and the RST from the NAT gateway to the instance is an ordinary packet in the flow logs), and a packet from an instance without a public address is logged ACCEPT as it leaves the instance (≈).",
       "Values marked ≈ are not documented exactly: the NAT gateway's source port (the range is), the VPC answering ARP for a neighbour in the same subnet (described in AWS talks), where a packet from an instance without a public address is discarded (the twin drops it at the internet gateway), "+
       "where a source/destination-check drop happens relative to the appliance's security group and ACL, and flow log counts and timestamps. Not modelled: IPv6 and egress-only internet gateways, private NAT gateways, gateway route tables (ingress routing), ICMP and MTU in this flavor, the AWS-internal encapsulation."],
   });

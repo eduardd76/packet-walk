@@ -151,6 +151,9 @@ test("the README's Inside-the-VPC table lists the presets in order with their ou
     assert.equal(id, "`" + p.id + "`", "row " + (i + 1));
     assert.equal(who, r.source.name + " → " + r.destination.name, "row " + (i + 1) + " " + p.id);
     assert.match(result, word[r.outcome], "row " + (i + 1) + " " + p.id + " " + r.outcome);
+    // Every "acl-x rule N" the row names is a rule the walk really matched in that ACL.
+    for (const [, acl, n] of result.matchAll(/(acl-[\w-]+)(?: (?:in|out))? rule (\d+)/g))
+      assert.ok(r.steps.some((s) => String(fact(s, "NACL")).startsWith(acl) && fact(s, "Rule") === n), "row " + (i + 1) + " " + p.id + ": " + acl + " rule " + n + " is not what the walk matched");
   });
 });
 
@@ -181,7 +184,7 @@ test("Inside the VPC: the mapping form lists what each use case uses, and the pr
   }
   assert.ok(vkit.entitiesFor(vkit.packs.find((u) => u.id === "nva"), demo).some((e) => e.type === "instances" && e.id === "nva1"), "the appliance");
   const mapped = vkit.applyValues(demo, [{type: "instances", id: "web1", key: "publicIp", raw: "203.0.113.25"}, {type: "natGateways", id: "nat-a", key: "eip", raw: "203.0.113.45"},
-    {type: "instances", id: "app1", key: "ip", raw: "10.20.1.20"}, {type: "internet/hosts", id: "client1", key: "ip", raw: "198.51.100.17"}]);
+    {type: "instances", id: "app1", key: "ip", raw: "10.20.1.20"}, {type: "internet/hosts", id: "client1", key: "ip", raw: "192.0.2.17"}]);
   assert.doesNotThrow(() => vtech.validate(mapped));
   for (const [u, p] of vpresets) assert.equal(vrun(p, mapped).outcome, vrun(p).outcome, u.id + "/" + p.id);
   const sg = JSON.parse(JSON.stringify(demo));
