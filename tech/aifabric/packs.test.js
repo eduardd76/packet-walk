@@ -12,11 +12,11 @@ const demo = C.demo, index = C.validate(demo);
 const run = (p) => L.trace(demo, index, P.resolveFlow(p, demo));
 const presets = P.packs.flatMap((u) => u.presets.map((p) => [u.id, p]));
 
-test("the use cases and presets are the Spec's 24, in its order and grouping", () => {
+test("the use cases and presets are the Spec's 24 plus policy-driven DLB and BTH QP hashing, in its order and grouping", () => {
   assert.deepEqual(P.packs.map((u) => [u.id, u.presets.map((p) => p.id)]), [
     ["rails", ["rail-local", "same-rail-su", "cross-spine", "cross-pxn", "pxn-local"]],
     ["ecn", ["incast", "ecn-below", "ecn-kmax"]],
-    ["lb", ["hot-uplink", "hot-uplink-dlb-nogap", "hot-uplink-dlb", "hot-uplink-spray", "spray-supernic", "entropy", "pinning"]],
+    ["lb", ["hot-uplink", "hot-uplink-dlb-nogap", "hot-uplink-dlb", "hot-uplink-spray", "spray-supernic", "selective-spray", "high-entropy", "entropy", "pinning"]],
     ["pfc", ["pfc-victim", "pfc-spread", "pfc-other-spine", "storm"]],
     ["lossless", ["dscp-24", "dscp-24-drop", "crc"]],
     ["failures", ["spine-down", "storage-tc3"]]]);

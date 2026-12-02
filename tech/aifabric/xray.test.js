@@ -55,7 +55,7 @@ test("the CNP: opcode 0x81 to the sender's QP, DSCP 48, addresses swapped; each 
   const cnp = step(r, "cnp").packet;
   assert.deepEqual(cnp.map((l) => l.id), ["eth", "ip", "l4", "bth", "cnp-rsvd", "icrc"]);
   assert.equal(f(cnp, "bth", "opcode"), "0x81 CNP");
-  assert.equal(f(cnp, "bth", "dest QP"), "0x105");
+  assert.equal(f(cnp, "bth", "dest QP"), "0x165");
   assert.equal(f(cnp, "ip", "DSCP"), "48");
   assert.equal(f(cnp, "ip", "src"), "172.16.5.7");
   assert.equal(f(cnp, "ip", "dst"), "172.16.5.1");

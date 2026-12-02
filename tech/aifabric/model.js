@@ -42,8 +42,9 @@ const AiLab = (() => {
       policy:(c)=>"hardware profile dlb · mode policy-driven mixed default ecmp; class-map type qos match-all dlb-class · match dscp "+c.hostQos.roceDscp+" · policy-map type qos dlb-policy · class dlb-class · set dlb mode per-packet",
       pin:(p)=>"hardware profile dlb · static-pinning · source ethernet "+p.downlink.replace(/^Eth/,"")+" destination ethernet "+p.port.replace(/^Eth/,""),
       bth:()=>"ip load-sharing address source-destination port source-destination rocev2 queuepair"},
-    rel:{dlb:"DLB: NX-OS 10.5(1)F on CloudScale, 10.5(3)F on Silicon One",policy:"policy-driven DLB: 10.5(3)F on the N9364E-SG2 (Silicon One), 10.6(2)F on CloudScale",
-      bth:"RoCEv2 BTH hashing: 10.5(3)F, Silicon One only",pin:"static pinning: up to 256 pairs on Silicon One"},
+    headroom:"Headroom: xoff sits below the end of the buffer on purpose. After the PAUSE leaves, bytes already in flight still arrive: the cable's propagation delay both ways, an MTU-size frame being sent on each side, and the peer's time to react. The buffer above xoff must absorb them, or the no-drop class drops after all.",
+    rel:{dlb:"NX-OS 10.5(1)F on CloudScale, 10.5(3)F on Silicon One",policy:"10.5(3)F on the N9364E-SG2 (Silicon One), 10.6(2)F on CloudScale",
+      bth:"RoCEv2 BTH hashing: 10.5(3)F, Silicon One only",pin:"up to 256 pairs on Silicon One"},
   };
 
   // The uplink decision on the ingress leaf. o = {leaf, up (usable uplinks in config order), srcIp, dstIp, srcPort, qp (BTH
@@ -91,7 +92,11 @@ const AiLab = (() => {
     const pxn=!sameServer&&!src.storage&&src.rail!==dst.rail&&(flow.pxn??true)&&Boolean(srv?.nvlink);
     const sNic=pxn?index.nics.get(src.server+"-nic"+dst.rail):nicOf(src), dNic=nicOf(dst);
     const sLeaf=index.leaves.get(sNic.leaf), dLeaf=index.leaves.get(dNic.leaf), local=sLeaf.id===dLeaf.id;
-    const sQp=sNic.qp, dQp=dNic.qp, srcPort=flow.srcPort??Config.portOf(sQp), dscp=src.storage?src.dscp:H.roceDscp, tos=(dscp<<2)|2;
+    // One RC QP pair per connection (and per QP index): a NIC's QP number is its base + 0x20 × the peer's slot + 0x10 × (index − 1),
+    // so every pair is distinct. The UDP source port is the NIC's choice per QP (≈); presets give the one each row needs.
+    const slot=(n)=>n.storage?cfg.servers.length+(cfg.storage??[]).findIndex((s)=>s.id===n.server):cfg.servers.findIndex((s)=>s.id===n.server);
+    const qpIdx=Math.min(2,Math.max(1,flow.qpIndex??1)), pairQp=(n,peer)=>n.qp+0x20*slot(peer)+0x10*(qpIdx-1);
+    const sQp=pairQp(sNic,dNic), dQp=pairQp(dNic,sNic), srcPort=flow.srcPort??Config.portOf(sQp), dscp=src.storage?src.dscp:H.roceDscp, tos=(dscp<<2)|2;
     const mode=flow.lb??cfg.loadBalancing.mode, S=(id)=>index.spines.get(id).name, L=(id)=>index.leaves.get(id).name;
     const clsOn=(dev)=>classify(index.profileOf(dev,flow),dscp);
     const sCls=clsOn(sLeaf.id), roce=Boolean(sCls.noDrop), profile=index.profileOf(sLeaf.id,flow), roceCls=profile.classes.find((c)=>c.noDrop);
@@ -148,7 +153,7 @@ const AiLab = (() => {
       return result();
     }
     const op="RDMA WRITE of 1 MiB = 256 packets at PMTU "+H.mtu+"; the walk follows the first";
-    const wire="IPv4 ToS "+tos+" (DSCP "+dscp+", ECN 10 = ECT(0)), UDP source port "+srcPort+" (one per QP: the entropy the fabric hashes on) to destination port 4791, an InfiniBand BTH for destination QP "+hex(dQp)+" with its PSN, and on the first packet the RETH (remote address, R_Key, length)";
+    const wire="IPv4 ToS "+tos+" (DSCP "+dscp+", ECN 10 = ECT(0)), UDP source port "+srcPort+" (the NIC derives one per QP, ≈; it is the entropy the fabric hashes on) to destination port 4791, an InfiniBand BTH for destination QP "+hex(dQp)+" with its PSN, and on the first packet the RETH (remote address, R_Key, length)";
     if (pxn) {
       add(nv,"ingress","NVLink","NVLink to "+who(src).replace("Server-","")+"·GPU"+dst.rail+" (PXN)",
         src.name+" needs to write to "+dst.name+" on rail "+dst.rail+". With PXN (PCI × NVLink) NCCL first moves the buffer over NVLink into the GPU on rail "+dst.rail+" in the same server, so the data enters the fabric on the destination's rail and the switches see an ordinary rail flow. PXN is NCCL's choice inside the server, not a network feature. "+R.pxn+" Without it the same write would leave by "+src.name+"'s own NIC on rail "+src.rail+" and cross a spine.",
@@ -162,25 +167,24 @@ const AiLab = (() => {
 
     // ---- Classify on the ingress leaf ----
     const crc=st?.kind==="crc"&&st.leaf===sLeaf.id&&st.port===sNic.leafPort;
-    if (crc) {
-      add(sLeaf.id,"classify","Classify","Bad FCS on "+T.port(sNic.leafPort)+": discarded",
-        sLeaf.name+" receives the frame from "+sNic.name+" on "+T.port(sNic.leafPort)+" with a bad FCS (a CRC error from a bad optic): the MAC discards it before classification, and the input-error counters grow. Lossless is about congestion: PFC pauses a sender when a buffer fills; PFC cannot prevent a bit error on a link. "+R.gbn+" On a lossy optic this repeats: replace it.",
-        [["FCS","bad (CRC error)"],["Port",T.port(sNic.leafPort)+" from "+sNic.name],["PFC","cannot help: not congestion"]],{drop:true,badge:{text:"CRC: discarded",tone:"deny"},result:"Discarded on "+sLeaf.name+": CRC error"});
-      outcome="deny";
-      return result();
-    }
+    // A bad FCS: every port in the lab is 400G, so the leaf forwards cut-through (≈ for the G200) and can only stomp the CRC;
+    // the next hop discards the frame. Store-and-forward (a speed change) would discard it at the ingress MAC.
+    c.crc=crc;
+    if (crc) add(sLeaf.id,"classify","Classify","Bad FCS on "+T.port(sNic.leafPort)+": CRC stomped",
+      sLeaf.name+" receives the frame from "+sNic.name+" on "+T.port(sNic.leafPort)+" with a bad FCS (a CRC error from a bad optic). Every port in the sample is 400G, so the leaf forwards cut-through (≈ for the G200): it has already started sending the frame on before the FCS arrives. When the FCS turns out bad it stomps the CRC (rewrites it to a known-bad value) so the next hop counts and drops the frame; "+T.port(sNic.leafPort)+" counts an input (FCS) error, the egress port a stomped CRC. A store-and-forward hop (a speed change, e.g. 400G in and 100G out) would discard it right here at the ingress MAC. Lossless is about congestion: PFC pauses a sender when a buffer fills; PFC cannot prevent a bit error on a link.",
+      [["FCS","bad (CRC error)"],["Port",T.port(sNic.leafPort)+" from "+sNic.name],["Forwarding","cut-through (400G → 400G, ≈): CRC stomped"],["PFC","cannot help: not congestion"]],{badge:{text:"CRC stomped",tone:"deny"}});
     const clsFacts=(cls,dev)=>[["Trust","dscp"],["DSCP",String(dscp)],["Class",cls.noDrop?cls.id+" → "+T.class(cls.group)+" (no-drop, PFC priority "+cls.pfcPriority+")":"class-default → "+T.class(cls.group)+" (lossy, no ECN, no PFC)"],
       ...(cls.noDrop?[["No-drop",T.noDrop(cls.pfcPriority)]]:[]),...(index.profileOf(dev,flow).mistaken?[["Policy matches","DSCP "+roceCls.match.dscp.join(", ")+" for the RoCE class"]]:[])];
-    if (roce) add(sLeaf.id,"classify","Classify","DSCP "+dscp+" → "+T.class(sCls.group)+", no-drop",
+    if (!crc&&roce) add(sLeaf.id,"classify","Classify","DSCP "+dscp+" → "+T.class(sCls.group)+", no-drop",
       sLeaf.name+" trusts DSCP: "+dscp+" matches class "+sCls.id+" → "+T.class(sCls.group)+", the no-drop class ("+T.noDrop(sCls.pfcPriority)+"): this port's ingress buffer for priority "+sCls.pfcPriority+" may send PFC PAUSE upstream instead of dropping, and the egress queue has WRED-ECN. Classic view: a DSCP-to-queue policy, as for voice; the difference is that this queue never drops for congestion."+
         (src.storage?" Storage traffic marked with the same DSCP shares TC3 with the GPU collectives: a storage burst can mark and pause the training traffic. Keep storage on its own network or its own class.":""),
       clsFacts(sCls,sLeaf.id),src.storage?{badge:{text:"shares no-drop TC3",tone:"rewrite"}}:{});
-    else add(sLeaf.id,"classify","Classify","DSCP "+dscp+" → class-default (lossy)",
-      sLeaf.name+"'s policy matches DSCP "+roceCls.match.dscp.join(", ")+" for the RoCE class (the Cisco CVD's example value), but the NICs mark "+dscp+": no class matches, so the packet falls into class-default, "+T.class(sCls.group)+": lossy, no ECN profile, no PFC. Nothing fails yet: the packet is forwarded. Under congestion this queue tail-drops instead of marking or pausing, and RoCE recovers only by go-back-N. Fix the match (or the NIC's DSCP) so both sides agree.",
+    else if (!crc) add(sLeaf.id,"classify","Classify","DSCP "+dscp+" → class-default (lossy)",
+      sLeaf.name+" was built from Cisco's blueprint example (match dscp "+roceCls.match.dscp.join(", ")+" for the RoCE class) and meets NICs left at NVIDIA's default "+dscp+": both values are valid, they only have to agree. Here they do not, so no class matches, so the packet falls into class-default, "+T.class(sCls.group)+": lossy, no ECN profile, no PFC. Nothing fails yet: the packet is forwarded. Under congestion this queue tail-drops instead of marking or pausing, and RoCE recovers only by go-back-N. Fix the match (or the NIC's DSCP) so both sides agree.",
       clsFacts(sCls,sLeaf.id),{badge:{text:"lossy class!",tone:"deny"}});
 
     // ---- Route and the uplink decision ----
-    const bg=hotSt?index.background.get(hotSt.flow):undefined;
+    const bg=hotSt?index.background.get(hotSt.flow):undefined, xoffBg=st?.kind==="xoff"&&st.flow?index.background.get(st.flow):undefined;
     const stateNote=()=>{
       if (!st) return "";
       if (st.kind==="xoff"&&!(dLeaf.id===st.leaf&&spine===st.from)) return " The paused link in this state ("+S(st.from)+" → "+L(st.leaf)+", priority "+st.priority+") is not on this path"+(spine?": this QP hashes to "+S(spine)+".":".");
@@ -202,32 +206,36 @@ const AiLab = (() => {
       }
       const r=c.lbr=lb(cfg,index,{leaf:sLeaf.id,up,srcIp:sNic.ip,dstIp:dNic.ip,srcPort,qp:dQp,downlink:sNic.leafPort,mode,roce,hot:hotSt?.spine,gap});
       const u=r.uplink, hu=r.hashUplink; spine=u.spine; c.up=up; c.uplink=u;
-      const hashText="the model hash (≈; the ASIC's fields, hash and seed differ, the lesson does not: one QP = one 5-tuple = one uplink, and the UDP source port is the entropy) puts "+sNic.ip+" → "+dNic.ip+" UDP "+srcPort+" → 4791 on bucket "+up.indexOf(hu)+" of "+up.length+": "+S(hu.spine);
+      const hashText="the model hash (≈; the ASIC's fields, hash and seed differ, the lesson does not: one QP = one 5-tuple = one uplink, and the UDP source port is the entropy) puts "+sNic.ip+" → "+dNic.ip+" UDP "+srcPort+" → 4791 on bucket "+up.indexOf(hu)+" of "+up.length+": "+S(hu.spine)+" (the hardware picks one of the "+Math.round(sLeaf.design.up/index.uplinks.get(sLeaf.id).length)*up.length+" next hops, i.e. one 400G member to that spine; which member is ≈)";
       const why={hash:"ECMP: "+hashText+". Every packet of this QP takes the same uplink.",
         bth:"ECMP with RoCEv2 BTH fields in the hash ("+R.conf.bth()+"; "+R.rel.bth+"): the destination QP "+hex(dQp)+" joins the 5-tuple, so QPs between the same two NICs spread even when their UDP ports collide. Result (≈): "+S(u.spine)+". Not the PSN: Cisco warns that hashing on it reorders packets.",
         "flowlet-no-gap":"DLB (flowlet, "+R.rel.dlb+"): a new flowlet, and with it a new uplink choice by load, starts only after an idle gap longer than "+R.flowlet(cfg.loadBalancing.flowletUs)+". A streaming RDMA elephant rarely pauses that long, so this QP keeps its current uplink: "+hashText+".",
         "flowlet-gap":"DLB (flowlet, "+R.rel.dlb+"): this QP has just been idle longer than "+R.flowlet(cfg.loadBalancing.flowletUs)+", so this packet starts a new flowlet and the leaf picks the least-loaded uplink: "+S(u.spine)+" instead of "+S(hu.spine)+". Packets of the old flowlet have drained, so the order is kept.",
-        spray:(r.selective?"Policy-driven DLB (Cisco's name for selective spray; "+R.rel.policy+"): the class matching DSCP "+H.roceDscp+" sets dlb mode per-packet, everything else stays on ECMP. ":"Per-packet load balancing (PLB, "+R.rel.dlb+"): ")+"every packet picks the least-loaded uplink: this one "+S(u.spine)+", while the previous packet of this QP took "+S(hu.spine)+". Packets of one QP now travel different paths and can arrive out of order.",
+        spray:(r.selective?"Policy-driven DLB (Cisco's name for selective spray; "+R.rel.policy+"; "+R.conf.policy(cfg)+"): the class matching DSCP "+H.roceDscp+" goes per-packet, everything else stays on ECMP. ":"Per-packet load balancing (PLB, "+R.rel.dlb+"; "+R.conf.spray()+"). ")+"Every packet now picks an uplink by load: this one "+S(u.spine)+", while a packet one or two PSNs earlier went via "+S(hu.spine)+"."+
+          (hotSt?" With spray on, the hash collision is gone: "+(bg?bg.name.split(" (")[0]+"'s elephant is sprayed too, ":"")+"so no single uplink stays hot; the hot uplink is an ECMP problem.":"")+
+          " The cost moves to the receiver: packets of one QP take different paths and arrive out of order whenever the paths are skewed, so the receiving NIC needs out-of-order placement (a SuperNIC, enabled toward a Nexus by hardware profile spectrum-x). That is why Cisco pairs PLB with it.",
         "not-roce":"Policy-driven DLB sprays only what the leaf classifies into the RoCE class (match dscp "+H.roceDscp+"). This packet is in class-default, so it misses the spray policy too and uses ECMP: "+hashText+".",
-        pinned:"ECMP static pinning ("+R.rel.pin+"): server port "+T.port(sNic.leafPort)+" is pinned to "+S(u.spine)+" ("+R.conf.pin({downlink:sNic.leafPort,port:u.port})+"), whatever the hash says ("+S(hu.spine)+").",
+        pinned:"ECMP static pinning ("+R.rel.pin+"): server port "+T.port(sNic.leafPort)+" is pinned to "+S(u.spine)+" ("+R.conf.pin({downlink:sNic.leafPort,port:u.port})+"), whatever the hash says ("+S(hu.spine)+"). The pin is static per port: it does not follow load or failures (if "+S(u.spine)+" fails, the port falls back to the hash).",
         "no-pin":"ECMP static pinning has no pin for "+T.port(sNic.leafPort)+", so the hash decides: "+hashText+".",
         "pin-down":"The pinned uplink is down, so the hash decides: "+hashText+"."}[r.why];
       const collide=hotSt&&sLeaf.id===hotSt.leaf&&u.spine===hotSt.spine&&bg;
+      const members=Math.round(sLeaf.design.up/index.uplinks.get(sLeaf.id).length);
       const facts=[["Route","B "+p31(dNic.ip)+" via "+up.length+" spines (eBGP ECMP)"],["Mode",MODE[mode]],["Hash input",sNic.ip+" → "+dNic.ip+" · UDP "+srcPort+" → 4791"+(mode==="high-entropy"?" · QP "+hex(dQp):"")],
-        ["Model hash (≈)",S(hu.spine)],["Uplink",T.port(u.port)+" → "+S(u.spine)],
+        ["Model hash (≈)",S(hu.spine)],["Uplink",T.port(u.port)+" → "+S(u.spine)+" (one of "+members+" parallel 400G members ≈; drawn as one line)"],
         ...(bg&&sLeaf.id===hotSt.leaf?[["Background",bg.name+" on "+S(hotSt.spine)]]:[]),
-        ["Oversubscription",index.oversub(sLeaf.id)===1?"1:1 ("+sLeaf.design.down+"×"+sLeaf.design.speed+"G down, "+sLeaf.design.up+"×"+sLeaf.design.speed+"G up)":String(index.oversub(sLeaf.id))]];
+        ["Oversubscription",index.oversub(sLeaf.id)===1?"1:1 ("+sLeaf.design.down+"×"+sLeaf.design.speed+"G down, "+sLeaf.design.up+"×"+sLeaf.design.speed+"G up = "+members+" parallel 400G links to each spine, drawn as one line)":String(index.oversub(sLeaf.id))]];
       const lk=add(sLeaf.id,"lookup","Route + LB","Uplink "+T.port(u.port)+" to "+S(u.spine),
-        dNic.ip+" is in "+p31(dNic.ip)+" on "+dLeaf.name+", learned over eBGP from every spine ("+up.length+" equal paths"+(down?"; "+S(down)+" is down and withdrew its routes":"")+"). "+why+
-          (collide?" The elephant "+bg.name+" also hashes onto "+S(hotSt.spine)+": two 400G flows into one 400G uplink while the other uplinks sit idle. Classic view: two big flows in one port-channel member.":"")+
-          (sLeaf.id===hotSt?.leaf&&!collide&&hotSt&&(mode==="ecmp"||mode==="high-entropy")?" This QP avoids the hot uplink. More QPs (or more UDP ports) per connection give the hash more to spread: NCCL_IB_QPS_PER_CONNECTION (default 1).":""),
+        dNic.ip+" is in "+p31(dNic.ip)+" on "+dLeaf.name+", learned over eBGP from the spines ("+up.length+" equal paths"+")."+(down?" "+S(down)+" is down: a dead spine cannot withdraw anything; "+sLeaf.name+" removes it as a next hop when the link goes down (or BFD or the BGP hold timer fires). The hash now runs over "+up.length+" spines instead of "+index.uplinks.get(sLeaf.id).length+", so flows that never used "+S(down)+" can move too (≈ the model hash).":"")+" "+why+
+          (collide?" The elephant "+bg.name+" also hashes onto "+S(hotSt.spine)+": two 400G flows into one 400G member while the other members sit idle. Classic view: two big flows in one port-channel member.":"")+
+          (qpIdx>1?" This is a second QP of the same connection ("+hex(sQp)+" → "+hex(dQp)+", NCCL_IB_QPS_PER_CONNECTION=2; the default is 1): the NIC gave it its own UDP source port "+srcPort+", so it hashes independently of the first QP.":"")+
+          (sLeaf.id===hotSt?.leaf&&!collide&&hotSt&&(mode==="ecmp"||mode==="high-entropy")?" This QP avoids the hot uplink."+(qpIdx>1?" More QPs per connection give the hash more to spread; the NIC, not the operator, picks each QP's port.":""):""),
         facts,collide?{badge:{text:"same uplink as "+bg.name.split(" (")[0],tone:"deny"}}:{});
       lk.detail+=stateNote();
       // Hot uplink: the egress queue toward the spine is over Kmin; the server port's ingress buffer crosses xoff.
       if (collide) {
         c.mark="uplink";
         add(sLeaf.id,"uplink","Uplink queue",T.port(u.port)+" to "+S(u.spine)+": over Kmin, CE",
-          "The egress queue of "+T.port(u.port)+" toward "+S(u.spine)+" holds both elephants: TC3 is above Kmin, so WRED-ECN marks this ECT packet CE (ECN 10 → 11) instead of dropping it. The mark is made here, at the congested egress queue; the receiving NIC will see it. This is the Nexus Dashboard anomaly \"server-facing interfaces congested due to ECN and PFC counts\" traced back to an uplink hash imbalance.",
+          "The egress queue of "+T.port(u.port)+", the one 400G member to "+S(u.spine)+" that both elephants hash onto, holds both: TC3 is above Kmin, so WRED-ECN marks this ECT packet CE (ECN 10 → 11) instead of dropping it. The mark is made here, at the congested egress queue; the receiving NIC will see it. This is the anomaly in Cisco's deck (DC-AI-Era p.48)\"server-facing interfaces congested due to ECN and PFC counts\", traced back to an uplink hash imbalance: the ECN marks are counted here on the uplink, the PFC pause on the server port.",
           [["Queue",T.class(3)+" on "+T.port(u.port)],["Depth","above Kmin "+roceCls.ecn.kminKB+" KB"],["ECN","10 → 11 (CE)"],["WRED",R.pmax(roceCls.ecn)]],{badge:{text:"ECN CE",tone:"rewrite"}});
       }
       // The spine.
@@ -236,7 +244,7 @@ const AiLab = (() => {
       const dp=uplinkOf(dLeaf.id,u.spine).spinePort;
       add(u.spine,"transit","Spine",xoff?S(u.spine)+": TC3 toward "+dLeaf.name+" paused":S(u.spine)+" → "+dLeaf.name,
         S(u.spine)+" has "+p31(dNic.ip)+" only via "+dLeaf.name+" ("+T.port(dp)+"), classifies DSCP "+dscp+" into "+T.class(clsOn(u.spine).group)+" again (each switch classifies on its own ingress) and queues it in that class toward "+T.port(dp)+"."+
-        (xoff?" But "+dLeaf.name+" has sent PFC PAUSE for priority "+st.priority+" on that link: its ingress buffer for that priority, from "+S(u.spine)+", crossed xoff because of the incast to D·GPU5. The whole priority on the link stops, so this packet waits in "+S(u.spine)+"'s buffer (not dropped) although "+dst.name+" is idle: it is a victim (head-of-line blocking). Other classes on the link keep flowing. It leaves when the pause expires or a resume (time 0) arrives.":""),
+        (xoff?" But "+dLeaf.name+" has sent PFC PAUSE for priority "+st.priority+" on that link: its ingress buffer for that priority, from "+S(u.spine)+", crossed xoff because of the incast to D·GPU5 ("+(xoffBg?xoffBg.name:"other senders")+" arrives through "+S(u.spine)+" too). The whole priority on the link stops, so this packet waits in "+S(u.spine)+"'s buffer (not dropped) although "+dst.name+" is idle: it is a victim (head-of-line blocking). Other classes on the link keep flowing. It leaves when the pause expires or a resume (time 0) arrives.":""),
         [["Route","B "+p31(dNic.ip)+" via "+dLeaf.name],["Egress",T.port(dp)+" "+T.class(clsOn(u.spine).group)],...(xoff?[["PFC","priority "+st.priority+" paused by "+dLeaf.name]]:[])],
         xoff?{badge:{text:"PAUSED p"+st.priority,tone:"deny"}}:{});
     }
@@ -248,7 +256,7 @@ const AiLab = (() => {
     const routed=local?"":dLeaf.name+" has "+p31(dNic.ip)+" connected on "+T.port(qport)+" and queues the packet in "+T.class(dCls.group)+". ";
     if (on("storm")&&dCls.noDrop) {
       add(dLeaf.id,"queue","Egress queue",qTitle+": PFC watchdog drop",
-        routed+dNic.name+" keeps sending PFC PAUSE for priority "+st.priority+" and never resumes (a stuck NIC or host: a PFC storm). The TC3 queue toward it cannot drain. The PFC watchdog (priority-flow-control watch-dog-interval on) sees the queue paused too long, declares it stuck, disables PFC on it and drops what is queued and what arrives, so the pause does not spread through the fabric. "+R.gbn,
+        routed+dNic.name+" keeps sending PFC PAUSE for priority "+st.priority+" and never resumes (a stuck NIC or host: a PFC storm). The TC3 queue toward it cannot drain. The PFC watchdog (priority-flow-control watch-dog-interval on) sees the queue paused too long and shuts that no-drop queue: it ignores further PAUSE on it and drops what is queued and what arrives for it, so the pause does not spread through the fabric. It restores the queue on its own when the PAUSE frames stop. The RDMA traffic recovers only after the stuck NIC recovers: then the receiver NAKs the gap and the sender goes back N.",
         [...qFacts,["PFC","priority "+st.priority+" paused by "+dNic.name+", no resume"],["Watchdog","queue declared stuck: drop"]],{drop:true,badge:{text:"PFC watchdog: drop",tone:"deny"},result:"Dropped on "+dLeaf.name+" by the PFC watchdog"});
       outcome="deny";
       return result();
@@ -270,9 +278,9 @@ const AiLab = (() => {
         else if (st.depthKB<=e.kmaxKB) {
           const p=Math.round(e.pmax*(st.depthKB-e.kminKB)/(e.kmaxKB-e.kminKB)*10)/10;
           marked=st.thisPacket==="marked";
-          qDetail+="The queue holds "+st.depthKB+" KB, between Kmin ("+e.kminKB+" KB) and Kmax ("+e.kmaxKB+" KB): WRED-ECN marks ECT packets with a probability rising linearly to "+e.pmax+" % at Kmax, ≈ "+p+" % at this depth. "+(marked?"This packet is marked CE (ECN 10 → 11).":"This packet is not marked.")+" WRED with ECN marks instead of dropping ECN-capable packets.";
+          qDetail+="The queue holds "+st.depthKB+" KB, between Kmin ("+e.kminKB+" KB) and Kmax ("+e.kmaxKB+" KB): WRED-ECN marks ECT packets with a probability rising linearly to "+e.pmax+" % at Kmax, ≈ "+p+" % at this depth. "+(marked?"The walk follows one of the roughly 1 in "+Math.round(100/p)+" packets that get marked CE (ECN 10 → 11).":"This packet is not marked.")+" WRED with ECN marks instead of dropping ECN-capable packets.";
           qFacts.push(["Mark probability","≈ "+p+" %"]);
-        } else { marked=true; qDetail+="The queue holds "+st.depthKB+" KB, above Kmax ("+e.kmaxKB+" KB). "+R.aboveKmax+" ECN 10 → 11."; }
+        } else { marked=true; c.kmax=true; qDetail+="The queue holds "+st.depthKB+" KB, above Kmax ("+e.kmaxKB+" KB). "+R.aboveKmax+" ECN 10 → 11."; }
         if (st.senders?.length) qDetail+=" It is an incast: "+[src.name,...senders.map((x)=>index.gpus.get(x.b.src).name)].join(" and ")+" both send to "+dst.name+" through this one 400G port.";
       } else qDetail+="The state puts "+st.depthKB+" KB in this lossy queue: no ECN, it just waits.";
       if (marked) { c.mark="queue"; badge={text:"ECN CE",tone:"rewrite"}; qFacts.push(["ECN","10 → 11 (CE)"]); }
@@ -280,19 +288,26 @@ const AiLab = (() => {
     } else if (on("queue")) qDetail+="The congestion state is on "+T.class(st.group)+" of this port; this packet is in "+T.class(dCls.group)+", so that queue does not touch it.";
     else if (st?.kind==="queue"||st?.kind==="storm") qDetail+="The congestion state is on "+L(st.leaf)+" "+T.port(st.port)+", not on this packet's egress port.";
     else qDetail+=c.mark==="uplink"?"This port is not congested: the packet keeps the CE mark it got on the uplink.":"No congestion on this port: the queue is shallow, below Kmin, so no mark.";
-    add(dLeaf.id,"queue","Egress queue",qTitle+(marked?": above Kmin, CE":""),qDetail.trim(),qFacts,badge?{badge}:{});
+    add(dLeaf.id,"queue","Egress queue",qTitle+(marked?(c.kmax?": above Kmax, CE":": above Kmin, CE"):""),qDetail.trim(),qFacts,badge?{badge}:{});
 
     // ---- The receiving NIC ----
     const r=c.lbr, ooo=r&&r.moved&&(r.why==="spray"), mk=Boolean(c.mark);
+    if (crc) {
+      add(dNic.id,"deliver","Receive","Stomped CRC: discarded",
+        dNic.name+" receives the frame with the CRC "+sLeaf.name+" stomped and discards it at its MAC (rx_crc_errors_phy grows). The packet is lost although no buffer was full: "+R.gbn+" On a lossy optic this repeats: replace it.",
+        [["FCS","stomped (bad) → discarded"],["Recovery","NAK sequence error → go-back-N"]],{drop:true,badge:{text:"CRC: discarded",tone:"deny"},result:"Discarded by "+dNic.name+": stomped CRC"});
+      outcome="deny";
+      return result();
+    }
     if (ooo&&!dNic.reorder) {
       add(dNic.id,"deliver","Receive","PSN ahead of expected: discarded",
-        "The previous packet of this QP went to "+S(r.hashUplink.spine)+" and still sits in the queue there; this one took "+S(r.uplink.spine)+" and arrives first, with a PSN ahead of the one "+dNic.name+" expects. "+R.oooNo(dNic)+" "+R.gbn+" Spraying is not free: it needs a NIC that reorders.",
+        "A packet one or two PSNs earlier went via "+S(r.hashUplink.spine)+", whose queue was deeper (or path slower) at that instant: path skew. This one, via "+S(r.uplink.spine)+", arrives first, with a PSN ahead of the one "+dNic.name+" expects. Skew needs no congestion state: any difference in queue depth between the paths is enough. "+R.oooNo(dNic)+" "+R.gbn+" Spraying is not free: it needs a NIC with out-of-order placement.",
         [["PSN","ahead of expected (out of order)"],["Out-of-order placement","off ("+dNic.model+")"],["Recovery","NAK sequence error → go-back-N"]],{drop:true,badge:{text:"out of order: NAK",tone:"deny"},result:"Discarded by "+dNic.name+": out of order"});
       outcome="deny";
       return result();
     }
     add(dNic.id,"deliver","Receive",mk?"Receive with CE: notification point":"Receive into "+dst.name,
-      (ooo?"This packet overtook the previous one of its QP (that one is still queued on "+S(r.hashUplink.spine)+"). "+R.oooYes(dNic)+" ":"")+
+      (ooo?"This packet overtook one sent a PSN or two earlier via "+S(r.hashUplink.spine)+" (path skew). "+R.oooYes(dNic)+" ":"")+
       dNic.name+" checks the ICRC and the PSN ("+(ooo?"out of order, placed anyway":"in order")+") and writes the 4096-byte payload straight into "+dst.name+"'s memory at the RETH address (GPUDirect RDMA): no CPU, no copy."+
       (mk?" The IP header carries CE (ECN 11): "+dNic.name+" is the notification point and will send a CNP to the sender's QP.":"")+(c.held?" It arrives late: it waited at "+S(spine)+" while priority 3 was paused.":""),
       [["ICRC","ok"],["PSN",ooo?"out of order, placed":"in order"],["ECN",mk?"11 (CE): send a CNP":"10 (ECT(0))"],["Write","4096 bytes into "+dst.name+" (GPUDirect RDMA)"],["Out-of-order placement",dNic.reorder?"on":"off"]]);
@@ -301,8 +316,8 @@ const AiLab = (() => {
     // ---- CNP leg: the receiving NIC notifies each sender whose QP it saw CE on; the switches only forward it ----
     if (mk) {
       const cnpUp=(leaf)=>T.port(uplinkOf(leaf,spine)?.port??"");
-      const cnpTxt=(sender)=>dNic.name+" (the receiving NIC, the notification point) saw CE on QP "+hex(sender.qp)+" and sends a CNP: a RoCEv2 packet with BTH opcode 0x81 to the sender's QP "+hex(sender.qp)+", DSCP "+H.cnpDscp+", priority "+H.cnpPriority+". The switch that marked CE does not send it. CNPs are rate-limited per QP (≈).";
-      add(dNic.id,"cnp","CNP","CNP to "+sNic.name+" (QP "+hex(sQp)+")",cnpTxt({qp:sQp}),[["Opcode","0x81 (CNP)"],["To QP",hex(sQp)+" on "+sNic.name],["DSCP",H.cnpDscp+" (priority "+H.cnpPriority+")"]],{leg:2,result:"CNP sent to "+sNic.name});
+      const cnpTxt=(sender)=>dNic.name+" (the receiving NIC, the notification point) saw CE on its QP "+(sender.rcv?hex(sender.rcv):"for that flow")+" and sends a CNP addressed to the sender's QP "+hex(sender.qp)+": a RoCEv2 packet with BTH opcode 0x81, DSCP "+H.cnpDscp+", priority "+H.cnpPriority+". The switch that marked CE does not send it. CNPs are rate-limited per QP (≈).";
+      add(dNic.id,"cnp","CNP","CNP to "+sNic.name+" (QP "+hex(sQp)+")",cnpTxt({qp:sQp,rcv:dQp}),[["Opcode","0x81 (CNP)"],["To QP",hex(sQp)+" on "+sNic.name],["DSCP",H.cnpDscp+" (priority "+H.cnpPriority+")"]],{leg:2,result:"CNP sent to "+sNic.name});
       const fwd=(at,id,title,port)=>add(at,id,"CNP",title,
         (index.leaves.has(at)?L(at):S(at))+" classifies DSCP "+H.cnpDscp+" into "+T.cnpClass+" and sends the CNP out of "+port+" ahead of the data: a strict-priority class, never in the no-drop TC3 and never paused behind the traffic it is meant to slow down.",
         [["Class",T.cnpClass],["Out",port]],{hop:true,leg:2,result:"CNP forwarded in the strict class"});
@@ -326,7 +341,7 @@ const AiLab = (() => {
         }
         const bUp=index.uplinks.get(x.leaf).filter((u)=>u.spine!==down), bs=bUp[Config.hash(x.n.ip,dNic.ip,b.srcPort)%bUp.length].spine;
         c.branch[sfx].spine=bs;
-        add(bs,"cnp-"+sfx,"CNP","CNP to "+x.n.name+" via "+S(bs),cnpTxt({qp:bq})+" This one goes to "+g.name+"'s QP: "+dLeaf.name+" sends it toward "+S(bs)+" (≈: the spine "+b.name.split(" (")[0]+"'s data uses), in the strict class.",
+        add(bs,"cnp-"+sfx,"CNP","CNP to "+x.n.name+" via "+S(bs),cnpTxt({qp:bq})+" This one goes to "+g.name+"'s QP. It crossed "+dLeaf.name+" in the strict class like the first CNP (shown once, on the step it branches from) and reaches "+S(bs)+" (≈: the spine "+b.name.split(" (")[0]+"'s data uses).",
           [["Opcode","0x81 (CNP)"],["To QP",hex(bq)+" on "+x.n.name],["Class",T.cnpClass],["Out",T.port(uplinkOf(x.leaf,bs).spinePort)]],{from:"cnp-leaf",leg:2,result:"CNP forwarded toward "+x.n.name});
         add(x.leaf,"cnp-"+sfx+"-leaf","CNP","CNP on "+bLeaf.name,bLeaf.name+" forwards the CNP to "+x.n.name+" on "+T.port(x.n.leafPort)+" in "+T.cnpClass+".",[["Class",T.cnpClass],["Out",T.port(x.n.leafPort)]],{hop:true,leg:2,result:"CNP forwarded in the strict class"});
         add(x.n.id,"rate-cut-"+sfx,"Rate cut",x.n.name+" lowers QP "+hex(bq)+"'s rate",x.n.name+" (reaction point) cuts QP "+hex(bq)+"'s rate. Every sender of the incast gets its own CNP and slows down, so the queue at "+dLeaf.name+" "+T.port(qport)+" drains.",[["QP",hex(bq)],["Reaction","rate cut (DCQCN)"]],{hop:true,leg:2,result:"QP "+hex(bq)+" slows down"});
@@ -341,7 +356,7 @@ const AiLab = (() => {
       const sp=uplinkOf(st.leaf,st.from);
       blocked.set(st.from+"|"+st.leaf,{...pauseLabel,at:st.from});
       add(dLeaf.id,"pause","PAUSE","PFC PAUSE p"+st.priority+" to "+S(st.from),
-        dLeaf.name+"'s ingress buffer for priority "+st.priority+" on "+T.port(sp.port)+" (from "+S(st.from)+") crossed xoff: the incast to D·GPU5 arrives faster than its port can drain. So "+dLeaf.name+" sends a PFC PAUSE for priority "+st.priority+" out of that same port, upstream, to "+S(st.from)+": hop by hop, never end to end, never toward the receiver. Classic view: 802.3x pause, but for one priority. "+R.quanta,
+        dLeaf.name+"'s ingress buffer for priority "+st.priority+" on "+T.port(sp.port)+" (from "+S(st.from)+") crossed xoff: "+(xoffBg?xoffBg.name+" arrives from "+S(st.from)+" into the incast to D·GPU5":"the incast to D·GPU5 arrives")+" faster than D's port can drain. So "+dLeaf.name+" sends a PFC PAUSE for priority "+st.priority+" out of that same port, upstream, to "+S(st.from)+": hop by hop, never end to end, never toward the receiver. Classic view: 802.3x pause, but for one priority. This PAUSE was sent before the packet reached "+S(st.from)+" (that is why it waited there); the walk shows it after the delivery to keep the data path in one line. "+R.headroom+" "+R.quanta,
         pauseFacts(dLeaf.name,S(st.from),T.port(sp.port)),{from:"queue",leg:3,result:"PAUSE p"+st.priority+" sent to "+S(st.from)});
       add(st.from,"pause-2","Paused",S(st.from)+" stops TC3 toward "+dLeaf.name,
         S(st.from)+" stops sending priority "+st.priority+" on "+T.port(sp.spinePort)+": every TC3 flow on that link waits, including this one to idle "+dst.name+" (victim flows, head-of-line blocking); other classes keep flowing."+
@@ -366,7 +381,7 @@ const AiLab = (() => {
       const victim=[...index.gpus.values()].find((g)=>g.server!==src.server&&g.leaf===sLeaf.id&&g.rail===sNic.rail);
       blocked.set(sNic.id+"|"+sLeaf.id,{...pauseLabel,at:sLeaf.id});
       add(sLeaf.id,"pause","PAUSE","PFC PAUSE p"+H.pfcPriority+" to "+sNic.name,
-        "The uplink queue cannot drain as fast as two servers fill it, so "+sLeaf.name+"'s ingress buffer for priority "+H.pfcPriority+" on server port "+T.port(sNic.leafPort)+" crosses xoff: it sends PFC PAUSE upstream, to "+sNic.name+". ECN reacts first, PFC is the fail-safe when the buffer still fills. "+R.quanta,
+        "The uplink queue cannot drain as fast as two servers fill it, so "+sLeaf.name+"'s ingress buffer for priority "+H.pfcPriority+" on server port "+T.port(sNic.leafPort)+" crosses xoff: it sends PFC PAUSE upstream, to "+sNic.name+". ECN reacts first, PFC is the fail-safe when the buffer still fills. "+R.headroom+" "+R.quanta,
         pauseFacts(sLeaf.name,sNic.name,T.port(sNic.leafPort)),{from:"uplink",leg:3,result:"PAUSE p"+H.pfcPriority+" sent to "+sNic.name});
       add(sNic.id,"pause-4","Paused",sNic.name+" stops every priority-3 QP",
         sNic.name+" stops every priority-"+H.pfcPriority+" QP on its port, not only this one: its QP to "+(victim?.name??"a GPU on the same leaf")+" never uses "+S(spine)+" yet waits too (a victim flow). This is why the anomaly shows on server-facing interfaces: ECN and PFC counts there, caused by a hash collision on one uplink.",
@@ -390,7 +405,7 @@ const AiLab = (() => {
       case "ingress": if (s.at.endsWith("-nvsw")) return ck(index.servers.get(src.server).name+" (host)","nvidia-smi topo -m","GPU"+src.rail+" ↔ GPU"+dst.rail+": NV# (NVLink through NVSwitch); NCCL uses it for PXN",true);
       // falls through
       case "post": return ck(host(sNic),"mlnx_qos -i "+sNic.netdev,"Priority trust state: dscp; PFC enabled on priority "+H.pfcPriority+"; dscp2prio maps "+c.dscp+" → "+H.pfcPriority+" and "+H.cnpDscp+" → "+H.cnpPriority,true);
-      case "classify": return s.drop?ck(dev(s.at),"show interface "+T.cmdPort(sNic.leafPort)+" counters errors","FCS-Err and Rcv-Err grow on "+T.port(sNic.leafPort)+": frames with a bad CRC from "+sNic.name)
+      case "classify": return c.crc?ck(dev(s.at),"show interface "+T.cmdPort(sNic.leafPort)+" counters errors","FCS-Err grows on "+T.port(sNic.leafPort)+": frames with a bad CRC from "+sNic.name+"; the egress port counts them as stomped CRC")
         :ck(dev(s.at),"show policy-map interface "+T.cmdPort(sNic.leafPort)+" input type qos","class-map "+(s.badge?.text==="lossy class!"?"class-default matches the packets (set qos-group 0)":"matching dscp "+c.dscp+" counts the packets, set qos-group 3"));
       case "lookup": {
         if (c.local||s.drop) return ck(dev(s.at),"show ip route "+dNic.ip,s.drop?"no route: every path to "+dLeaf.name+" is down":"directly connected via "+T.cmdPort(dNic.leafPort));
@@ -405,16 +420,17 @@ const AiLab = (() => {
         :q(s.at,index.uplinks.get(dLeaf.id).find((u)=>u.spine===c.spine).spinePort,"qos-group 3 toward "+dLeaf.name+": transmitted packets grow");
       case "queue": return s.badge?.text==="PFC watchdog: drop"?ck(dev(s.at),"show queuing pfc-queue interface "+T.cmdPort(dNic.leafPort)+" detail","the watchdog shows the queue stuck and shut, with dropped packets")
         :q(s.at,dNic.leafPort,s.drop?"class-default (qos-group 0): tail drops grow":"qos-group "+(s.facts.find(([k])=>k==="Class")?.[1].match(/qos-group (\d)/)?.[1]??"3")+": depth and WRED/ECN counters for the queue (≈ row names)");
-      case "deliver": return s.drop?ck(host(dNic),hw(dNic,"out_of_sequence"),"grows: packets with a PSN ahead of the expected one, discarded and NAKed",true)
-        :c.mark?ck(host(dNic),hw(dNic,"np_ecn_marked_roce_packets"),"grows: RoCE packets that arrived with CE",true)
+      case "deliver": return c.crc?ck(host(dNic),"ethtool -S "+dNic.netdev+" | grep rx_crc_errors_phy","rx_crc_errors_phy grows: frames received with a bad (stomped) CRC")
+        :s.drop?ck(host(dNic),hw(dNic,"out_of_sequence"),"grows: packets with a PSN ahead of the expected one, discarded and NAKed")
+        :c.mark?ck(host(dNic),hw(dNic,"np_ecn_marked_roce_packets"),"grows: RoCE packets that arrived with CE")
         :ck(host(dNic),"ibv_devinfo -d "+dNic.dev,"state PORT_ACTIVE, active_mtu "+H.mtu+", link_layer Ethernet");
-      case "cnp": return ck(host(dNic),hw(dNic,"np_cnp_sent"),"grows: CNPs sent by the notification point",true);
+      case "cnp": return ck(host(dNic),hw(dNic,"np_cnp_sent"),"grows: CNPs sent by the notification point");
       case "pause": case "pause-3": return ck(dev(s.at),"show interface priority-flow-control",pfcWhy(false));
       case "pause-2": return ck(dev(s.at),"show interface priority-flow-control",pfcWhy(true));
-      case "pause-4": return ck(host(sNic),"ethtool -S "+sNic.netdev+" | grep prio"+H.pfcPriority+"_pause","rx_prio"+H.pfcPriority+"_pause grows: PAUSE frames received from "+sLeaf.name,true);
+      case "pause-4": return ck(host(sNic),"ethtool -S "+sNic.netdev+" | grep prio"+H.pfcPriority+"_pause","rx_prio"+H.pfcPriority+"_pause grows: PAUSE frames received from "+sLeaf.name);
       case "stop": return ck(index.servers.get(src.server).name+" (host)","nvidia-smi topo -m","GPU"+src.rail+" ↔ GPU"+dst.rail+": NVLink inside the server",true);
       default:
-        if (s.id.startsWith("rate-cut")) { const n=nicOfStep(s.at); return ck(host(n),hw(n,"rp_cnp_handled"),"grows: CNPs this reaction point acted on",true); }
+        if (s.id.startsWith("rate-cut")) { const n=nicOfStep(s.at); return ck(host(n),hw(n,"rp_cnp_handled"),"grows: CNPs this reaction point acted on"); }
         if (s.id.startsWith("cnp")) return q(s.at,(out??"Eth1/1").split(" ")[0],"qos-group 7 (priority level 1): the CNPs go out ahead of the data");
         return ck(dev(s.at)??s.at,"show interface","the port");
     }

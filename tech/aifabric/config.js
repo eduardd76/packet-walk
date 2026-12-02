@@ -36,13 +36,14 @@ const AiConfig = (() => {
     loadBalancing:{mode:"ecmp",flowletUs:255,pins:[{leaf:"su1-r1",downlink:"Eth1/1",uplink:"s3"}]},
     storage:[{id:"stor1",name:"Storage-1 (NVMe/RoCE)",leaf:"su1-r0",leafPort:"Eth1/9",ip:"172.16.0.17",mac:"b8ce.f600.1a00",dscp:26,qp:0x900}],
     background:[{id:"bg1",name:"B·GPU1 → D·GPU1 (QP 0x2c1)",src:"b-g1",dst:"d-g1",srcPort:49155,qp:0x2c1},
-      {id:"bg2",name:"B·GPU5 → D·GPU5 (QP 0x2c5)",src:"b-g5",dst:"d-g5",srcPort:49152,qp:0x2c5}],
+      {id:"bg2",name:"B·GPU5 → D·GPU5 (QP 0x2c5)",src:"b-g5",dst:"d-g5",srcPort:49152,qp:0x2c5},
+      {id:"bg3",name:"B·GPU5 → D·GPU5 (QP 0x2d5)",src:"b-g5",dst:"d-g5",srcPort:49154,qp:0x2d5}],
     states:[
       {id:"incast",name:"SU2-Rail5 Eth1/2 (to D·GPU5) above Kmin: incast from A and B",kind:"queue",leaf:"su2-r5",port:"Eth1/2",group:3,depthKB:600,thisPacket:"marked",senders:["bg2"]},
       {id:"ecn-below",name:"SU2-Rail5 Eth1/2 (to D·GPU5) below Kmin",kind:"queue",leaf:"su2-r5",port:"Eth1/2",group:3,depthKB:100},
       {id:"ecn-kmax",name:"SU2-Rail5 Eth1/2 (to D·GPU5) above Kmax",kind:"queue",leaf:"su2-r5",port:"Eth1/2",group:3,depthKB:3200},
-      {id:"pfc-1",name:"SU2-Rail5 ingress from Spine-1 above xoff (incast to D·GPU5)",kind:"xoff",leaf:"su2-r5",from:"s1",priority:3,spread:1},
-      {id:"pfc-3",name:"SU2-Rail5 ingress from Spine-1 above xoff, and the pause has spread to the senders' NICs",kind:"xoff",leaf:"su2-r5",from:"s1",priority:3,spread:3},
+      {id:"pfc-1",name:"SU2-Rail5 ingress from Spine-1 above xoff (incast to D·GPU5)",kind:"xoff",leaf:"su2-r5",from:"s1",flow:"bg3",priority:3,spread:1},
+      {id:"pfc-3",name:"SU2-Rail5 ingress from Spine-1 above xoff, and the pause has spread to the senders' NICs",kind:"xoff",leaf:"su2-r5",from:"s1",flow:"bg3",priority:3,spread:3},
       {id:"hot-uplink",name:"SU1-Rail1 uplink to Spine-2 congested by elephant B·GPU1 → D·GPU1",kind:"uplink",leaf:"su1-r1",spine:"s2",flow:"bg1",spread:"server"},
       {id:"storm",name:"D·GPU5's NIC sends PAUSE without end (PFC storm)",kind:"storm",leaf:"su2-r5",port:"Eth1/2",priority:3},
       {id:"default-full",name:"SU1-Rail5 Eth1/2 class-default queue full",kind:"queue",leaf:"su1-r5",port:"Eth1/2",group:0,depthKB:"full"},
@@ -215,6 +216,15 @@ const AiConfig = (() => {
           check(src.leaf===st.leaf,w+": flow "+st.flow+" does not enter "+leaf.name+".");
           const up=index.uplinks.get(st.leaf), got=up[hash(src.ip,dst.ip,b.srcPort)%up.length].spine;
           check(got===st.spine,"background "+b.id+": "+src.name+" → "+dst.name+" hashes onto "+index.spines.get(got).name+", not "+index.spines.get(st.spine).name+" (change its srcPort).");
+        }
+        // An xoff state names the incast flow that fills the leaf's ingress buffer from that spine: it must arrive through it.
+        if (st.kind==="xoff"&&st.flow!==undefined) {
+          const b=index.background.get(st.flow);
+          check(b,w+": flow "+st.flow+" does not exist.");
+          const src=index.gpus.get(b.src), dst=index.gpus.get(b.dst);
+          check(dst.leaf===st.leaf&&src.leaf!==st.leaf,w+": flow "+st.flow+" must cross a spine into "+leaf.name+".");
+          const up=index.uplinks.get(src.leaf), got=up[hash(src.ip,dst.ip,b.srcPort)%up.length].spine;
+          check(got===st.from,w+": flow "+b.id+" "+src.name+" → "+dst.name+" hashes onto "+index.spines.get(got).name+", not "+index.spines.get(st.from).name+" (change its srcPort).");
         }
       }
       index.states.set(st.id,st);

@@ -154,13 +154,19 @@ test("DSCP 24 and a full class-default queue: tail drop, NAK and go-back-N", () 
   assert.equal(ok.outcome, "deliver", "without the mismatch the packet is in qos-group 3 and the full class-default does not touch it");
 });
 
-test("CRC on a bad optic: discarded on receipt, PFC cannot help", () => {
+test("CRC on a bad optic: 400G in and out is cut-through, the CRC is stomped and the next hop discards it; PFC cannot help", () => {
   const r = tr({source: "a-g5", destination: "b-g5", unavailableSpine: "state:crc"});
   assert.equal(r.outcome, "deny");
-  assert.deepEqual(ids(r), ["ingress", "classify"]);
-  assert.equal(step(r, "classify").drop, true);
+  assert.deepEqual(ids(r), ["ingress", "classify", "lookup", "queue", "deliver"]);
+  assert.ok(!step(r, "classify").drop);
+  assert.match(step(r, "classify").detail, /cut-through/);
+  assert.match(step(r, "classify").detail, /stomp/);
+  assert.match(step(r, "classify").detail, /store-and-forward/);
   assert.match(step(r, "classify").detail, /PFC cannot/);
-  assert.match(step(r, "classify").detail, /go-back-N/i);
+  assert.equal(step(r, "deliver").drop, true);
+  assert.equal(step(r, "deliver").at, "b-nic5");
+  assert.match(step(r, "deliver").detail, /go-back-N/i);
+  assert.match(step(r, "deliver").check.cmd, /ethtool -S .* rx_crc_errors_phy/);
 });
 
 // ---- PFC: hop by hop, upstream, the whole priority on the link (victim flows) ----
@@ -249,13 +255,13 @@ test("per-packet spray to D's BlueField-3 SuperNIC: placed out of order, deliver
 });
 
 test("another source port (entropy) and static pinning both land on Spine-3: no collision", () => {
-  for (const r of [hot({srcPort: PORTS.a1c1.s3}), hot({lb: "pinning"})]) {
+  for (const r of [hot({qpIndex: 2, srcPort: PORTS.a1c1.s3}), hot({lb: "pinning"})]) {
     assert.equal(r.outcome, "deliver");
     assert.equal(step(r, "transit").at, "s3");
     assert.ok(!ids(r).includes("uplink"));
     assert.ok(!ids(r).some((i) => i.startsWith("pause") || i.startsWith("cnp")));
   }
-  assert.match(step(hot({srcPort: PORTS.a1c1.s3}), "lookup").detail, /NCCL_IB_QPS_PER_CONNECTION/);
+  assert.match(step(hot({qpIndex: 2, srcPort: PORTS.a1c1.s3}), "lookup").detail, /NCCL_IB_QPS_PER_CONNECTION/);
   assert.match(step(hot({lb: "pinning"}), "lookup").detail, /static-pinning/);
 });
 
@@ -265,4 +271,82 @@ test("storage shares the no-drop class with the GPUs", () => {
   assert.deepEqual(ids(r), ["ingress", "classify", "lookup", "queue", "deliver"]);
   assert.match(fact(step(r, "classify"), "Class"), /qos-group 3/);
   assert.equal(step(r, "classify").badge.text, "shares no-drop TC3");
+});
+
+// ---- RoCE review fixes ----
+test("1:1 is 32×400G up = 8 parallel 400G members per spine, drawn as one line; the hot uplink is one 400G member", () => {
+  const r = hot();
+  assert.match(fact(step(r, "lookup"), "Oversubscription"), /8 parallel 400G links to each spine/);
+  assert.match(fact(step(r, "lookup"), "Uplink"), /one of 8 parallel 400G members/);
+  assert.match(step(r, "uplink").detail, /one 400G member/);
+});
+
+test("spray: the cause is path skew, the collision is gone, the cost moves to the receiver", () => {
+  const r = hot({lb: "spray"});
+  assert.match(step(r, "lookup").detail, /collision is gone/);
+  assert.match(step(r, "lookup").detail, /out-of-order placement/);
+  assert.match(step(r, "deliver").detail, /path skew/);
+  const calm = tr({source: "a-g1", destination: "c-g1", srcPort: PORTS.a1c1.s2, lb: "spray"});
+  assert.equal(calm.outcome, "deny");
+  assert.match(step(calm, "deliver").detail, /path skew/);
+  assert.doesNotMatch(step(r, "lookup").detail, /stays on ECMP\. every/);
+});
+
+test("PFC states name an incast sender that really enters through the paused spine", () => {
+  const r = tr({source: "a-g5", destination: "c-g5", srcPort: PORTS.a5c5.s1, unavailableSpine: "state:pfc-1"});
+  assert.match(step(r, "pause").detail, /B·GPU5 → D·GPU5 \(QP 0x2d5\).*Spine-1/);
+  const cfg = JSON.parse(JSON.stringify(demo));
+  cfg.background.find((b) => b.id === "bg3").srcPort = 49152;
+  assert.throws(() => C.validate(cfg), /states pfc-1: flow bg3 .*Spine-3, not Spine-1/);
+});
+
+test("QP numbers: one RC pair per connection, distinct across presets; a second QP brings its own source port", () => {
+  const a1c1 = hot(), a1d1 = hot({destination: "d-g1", srcPort: PORTS.a1d1.s2});
+  const qp = (r) => fact(r.steps[0], "QP");
+  assert.notEqual(qp(a1c1).split(" → ")[0], qp(a1d1).split(" → ")[0]);
+  const second = hot({qpIndex: 2, srcPort: PORTS.a1c1.s3});
+  assert.notEqual(qp(second), qp(a1c1));
+  assert.match(step(second, "lookup").detail, /second QP/);
+  assert.match(step(second, "ingress").detail, /the NIC derives/);
+});
+
+test("PFC watchdog: shuts the stuck queue, ignores further PAUSE, restores when it stops; go-back-N after the NIC recovers", () => {
+  const d = step(tr({source: "a-g5", destination: "d-g5", unavailableSpine: "state:storm"}), "queue").detail;
+  assert.match(d, /ignores further PAUSE/);
+  assert.match(d, /restores/);
+  assert.match(d, /after the stuck NIC recovers/);
+});
+
+test("the pause steps teach headroom; pfc-victim explains why the pause is shown after delivery", () => {
+  const r = tr({source: "a-g5", destination: "c-g5", srcPort: PORTS.a5c5.s1, unavailableSpine: "state:pfc-1"});
+  assert.match(step(r, "pause").detail, /[Hh]eadroom/);
+  assert.match(step(r, "pause").detail, /before the packet reached Spine-1/);
+  assert.match(step(hot(), "pause").detail, /[Hh]eadroom/);
+});
+
+test("minor wording: Kmax title, marked fraction, receiver QP, spine-down, anomaly source, dscp 24, pinning trade-off, DLB release", () => {
+  assert.match(step(tr({source: "a-g5", destination: "d-g5", unavailableSpine: "state:ecn-kmax"}), "queue").title, /above Kmax/);
+  const inc = tr({source: "a-g5", destination: "d-g5", unavailableSpine: "state:incast"});
+  assert.match(step(inc, "queue").detail, /roughly 1 in \d+ packets/);
+  assert.match(step(inc, "cnp").detail, /CE on its QP 0x4\w+.*sender's QP 0x1\w+/);
+  assert.doesNotMatch(step(inc, "cnp-b").detail, /sends it toward/);
+  const sd = step(tr({source: "a-g3", destination: "c-g3", srcPort: PORTS.a3c3.s2, unavailableSpine: "down:s2"}), "lookup").detail;
+  assert.match(sd, /cannot withdraw/);
+  assert.match(sd, /never used Spine-2/);
+  assert.match(step(hot(), "uplink").detail, /DC-AI-Era p\.48/);
+  assert.match(step(tr({source: "a-g5", destination: "b-g5", mistakenQos: true}), "classify").detail, /blueprint example.*NVIDIA's default/);
+  assert.match(step(hot({lb: "pinning"}), "lookup").detail, /does not follow load or failures/);
+  assert.doesNotMatch(step(hot({lb: "dlb"}), "lookup").detail, /DLB \(flowlet, DLB/);
+  assert.equal(step(inc, "cnp").check.approx, false);
+  assert.equal(step(inc, "rate-cut").check.approx, false);
+});
+
+test("policy-driven DLB sprays the RoCE class; BTH QP hashing moves the QP off the hot uplink", () => {
+  const sel = hot({destination: "d-g1", srcPort: PORTS.a1d1.s2, lb: "selective-spray"});
+  assert.equal(sel.outcome, "deliver");
+  assert.match(step(sel, "lookup").detail, /set dlb mode per-packet/);
+  const he = hot({lb: "high-entropy"});
+  assert.equal(he.outcome, "deliver");
+  assert.notEqual(step(he, "transit").at, "s2");
+  assert.match(step(he, "lookup").detail, /rocev2 queuepair/);
 });

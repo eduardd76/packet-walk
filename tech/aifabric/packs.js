@@ -4,7 +4,7 @@ const AiPacks = (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
 
   // UDP source ports chosen so the model hash (≈) puts each golden flow on the spine its README row names. def: a port for
-  // walks with no uplink choice; a5d5.s2 is A·mlx5_5's own per-QP port (49152 + QP 0x105).
+  // walks with no uplink choice. The NIC derives the port per QP (≈); a preset only records the one its row needs.
   const PORTS={def:49411,a3c3:{s2:49155},a1c1:{s2:49155,s3:49156},a1d1:{s2:49153},a5c5:{s1:49154,s3:49156},a5d5:{s2:49413},stor:51456};
 
   const schema={
@@ -39,17 +39,19 @@ const AiPacks = (() => {
         {id:"ecn-kmax",label:"A·GPU5 → D·GPU5, above Kmax",flow:a5d5({unavailableSpine:"state:ecn-kmax"})}],
       verify:["show policy-map type queuing  (the RoCE class: random-detect minimum-threshold 150 kbytes maximum-threshold 3000 kbytes drop-probability 7 weight 0 ecn)",
         "show queuing interface ethernet1/2  ({leaves.su2-r5.name}: qos-group 3 depth and WRED/ECN counters ≈)",
-        "cat /sys/class/infiniband/mlx5_5/ports/1/hw_counters/np_cnp_sent  ({servers.d.name}: CNPs sent ≈)",
-        "cat /sys/class/infiniband/mlx5_5/ports/1/hw_counters/rp_cnp_handled  ({servers.a.name} and {servers.b.name}: CNPs handled ≈)"]},
+        "cat /sys/class/infiniband/mlx5_5/ports/1/hw_counters/np_cnp_sent  ({servers.d.name}: CNPs sent)",
+        "cat /sys/class/infiniband/mlx5_5/ports/1/hw_counters/rp_cnp_handled  ({servers.a.name} and {servers.b.name}: CNPs handled)"]},
     {id:"lb",group:"Load balancing",title:"Load balancing: hash collisions and their fixes",
-      summary:"Two elephant QPs hash onto the same leaf uplink while the others sit idle: CE on the uplink, PFC back to the server port, a victim flow. DLB moves the QP only at an idle gap; per-packet spray needs a NIC that reorders; more entropy or static pinning avoid the collision.",
+      summary:"Two elephant QPs hash onto the same leaf uplink while the others sit idle: CE on the uplink, PFC back to the server port, a victim flow. DLB moves the QP only at an idle gap; per-packet spray removes the collision but needs a receiver with out-of-order placement; BTH QP hashing, a second QP or static pinning avoid it.",
       presets:[
         {id:"hot-uplink",label:"A·GPU1 → C·GPU1, same uplink as an elephant",flow:hot()},
         {id:"hot-uplink-dlb-nogap",label:"… with DLB, no idle gap",flow:hot({lb:"dlb"})},
         {id:"hot-uplink-dlb",label:"… with DLB after an idle gap",flow:hot({lb:"dlb",unavailableSpine:"state:gap"})},
         {id:"hot-uplink-spray",label:"… with per-packet spray (ConnectX-7)",flow:hot({lb:"spray"})},
         {id:"spray-supernic",label:"A·GPU1 → D·GPU1, spray to a SuperNIC",flow:hot({destination:"d-g1",srcPort:PORTS.a1d1.s2,lb:"spray"})},
-        {id:"entropy",label:"A·GPU1 → C·GPU1, another source port",flow:hot({srcPort:PORTS.a1c1.s3})},
+        {id:"selective-spray",label:"A·GPU1 → D·GPU1, policy-driven DLB",flow:hot({destination:"d-g1",srcPort:PORTS.a1d1.s2,lb:"selective-spray"})},
+        {id:"high-entropy",label:"A·GPU1 → C·GPU1, BTH QP in the hash",flow:hot({lb:"high-entropy"})},
+        {id:"entropy",label:"A·GPU1 → C·GPU1, a second QP",flow:hot({qpIndex:2,srcPort:PORTS.a1c1.s3})},
         {id:"pinning",label:"A·GPU1 → C·GPU1, static pinning",flow:hot({lb:"pinning"})}],
       verify:["show routing hash <src> <dst>  ({leaves.su1-r1.name}: the uplink an ECMP flow takes ≈; not for DLB groups)",
         "show hardware profile dlb  (DLB mode flowlet or per-packet, flowlet-aging, DLB interfaces, static pinning pairs)",
@@ -66,7 +68,7 @@ const AiPacks = (() => {
       verify:["show interface priority-flow-control  (RxPPP and TxPPP per port: who pauses whom)",
         "show queuing pfc-queue detail  (paused queues, the watchdog state)",
         "show running-config interface ethernet1/2  (priority-flow-control mode on, priority-flow-control watch-dog-interval on)",
-        "ethtool -S enp6s0f0 | grep prio3_pause  ({servers.a.name}: PAUSE frames received ≈)"]},
+        "ethtool -S enp6s0f0 | grep prio3_pause  ({servers.a.name}: PAUSE frames received)"]},
     {id:"lossless",group:"Lossless mistakes",title:"Lossless mistakes and the losses PFC cannot stop",
       summary:"A DSCP mismatch (the CVD's 24 on one leaf, 26 on the NICs) puts RoCE in the lossy class-default: fine until that queue fills, then tail drops. A bad optic corrupts frames: PFC is about congestion and cannot help. RoCE recovers with NAK and go-back-N.",
       presets:[
@@ -75,7 +77,8 @@ const AiPacks = (() => {
         {id:"crc",label:"A·GPU5 → B·GPU5, bad optic",flow:a5b5({unavailableSpine:"state:crc"})}],
       verify:["show policy-map interface ethernet1/1 input type qos  ({leaves.su1-r5.name}: which class counts the RoCE packets)",
         "show queuing interface ethernet1/2  (class-default tail drops ≈)",
-        "show interface ethernet1/1 counters errors  (FCS-Err on the port from the bad optic)",
+        "show interface ethernet1/1 counters errors  (FCS-Err on the port from the bad optic; the egress port counts stomped CRC)",
+        "ethtool -S enp6s0f0 | grep rx_crc_errors_phy  ({servers.b.name}: the stomped frames it discarded)",
         "show interface ethernet1/1 transceiver details  (optic power and alarms)"]},
     {id:"failures",group:"Failures and separation",title:"Failures and separation",
       summary:"A spine down: BGP withdraws its routes and ECMP rehashes onto the others. Storage marked with the RoCE DSCP shares the no-drop class with the collectives: a separate network or class keeps them apart.",
