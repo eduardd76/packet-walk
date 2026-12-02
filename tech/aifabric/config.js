@@ -33,7 +33,7 @@ const AiConfig = (() => {
     leafQos:"ai-lossless",spineQos:"ai-lossless",
     // The Cisco CVD's example matches DSCP 24; the NICs mark 26. One leaf with the CVD's value is the mismatch preset.
     mistakenQos:{leaf:"su1-r5",match:{dscp:[24]}},
-    loadBalancing:{mode:"ecmp",flowletUs:500,pins:[{leaf:"su1-r1",downlink:"Eth1/1",uplink:"s3"}]},
+    loadBalancing:{mode:"ecmp",flowletUs:255,pins:[{leaf:"su1-r1",downlink:"Eth1/1",uplink:"s3"}]},
     storage:[{id:"stor1",name:"Storage-1 (NVMe/RoCE)",leaf:"su1-r0",leafPort:"Eth1/9",ip:"172.16.0.17",mac:"b8ce.f600.1a00",dscp:26,qp:0x900}],
     background:[{id:"bg1",name:"B·GPU1 → D·GPU1 (QP 0x2c1)",src:"b-g1",dst:"d-g1",srcPort:49155,qp:0x2c1},
       {id:"bg2",name:"B·GPU5 → D·GPU5 (QP 0x2c5)",src:"b-g5",dst:"d-g5",srcPort:49152,qp:0x2c5}],
