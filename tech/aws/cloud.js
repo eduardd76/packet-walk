@@ -281,7 +281,7 @@ const AwsCloud = (() => {
     w.add(vpc.id,"nacl-out","NACL",acl.id+": outbound rule "+n.rule+" allows","Network ACLs are stateless (R13): the outbound rules check every packet, replies too. "+Lib.naclRuleText(n)+" matches "+what(f)+" to "+f.dstIp+".",nFacts,nCheck,{},{read:{l4:p.proto==="icmp"?["type"]:["ports"]}});
     const rtb=index.routeTables.get(sn.routeTable), r=Lib.vpcRoute(cfg,index,rtb.id,f.dstIp,w.ctx);
     const rFacts=[["Route table",rtb.id+" ("+rtb.awsId+") of "+sn.id],["Route",r.route?(r.route.prefix+" → "+r.route.target+(r.route.origin==="propagated"?" (propagated, "+Lib.sourceName[r.route.source]+")":r.route.origin==="local"?"":" ("+r.route.origin+")")):"none"],
-      ["Candidates",r.candidates.map((c)=>c.prefix+" → "+c.target+(c.source?" ("+Lib.sourceName[c.source]+")":"")).join(" · ")||"none"],["Why",r.why],
+      ["Candidates",r.candidates.map((c)=>c.prefix+" → "+c.target+(c.source?" ("+Lib.sourceName[c.source]+")":c.origin==="local"?"":" ("+c.origin+")")).join(" · ")||"none"],["Why",r.why],
       [EQ,"The default gateway at "+sn.cidr.split("/")[0].replace(/\d+$/,(m)=>String(Number(m)+1))+" that every subnet has; it is distributed, never a box you can log in to."]];
     const rCheck=ck("aws ec2 describe-route-tables --filters Name=association.subnet-id,Values="+sn.awsId,r.route?"the route "+r.route.prefix+" → "+(r.route.target==="local"?"local":r.route.target)+(r.route.origin==="propagated"?" with Origin EnableVgwRoutePropagation":""):"no route covers "+f.dstIp);
     const noL2={stack:x.inner(w.stack),read:{ip:["dst"]}};

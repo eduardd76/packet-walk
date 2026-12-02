@@ -95,5 +95,5 @@ const AwsLab = (() => {
 if (typeof module!=="undefined") {
   module.exports=AwsLab;
   // In Node the flavor files register themselves when required; in the browser index.html loads them before this file.
-  for (const f of ["hybrid"]) require("./"+f+".js");
+  for (const f of ["hybrid","vpc"]) require("./"+f+".js");
 }

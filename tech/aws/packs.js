@@ -8,7 +8,10 @@ const AwsPacks = (() => {
 
   const text=(key,label)=>({key,label,type:"text"});
   const schema = {
-    instances:[text("name","Name"),text("ip","Private IPv4 address"),text("awsId","Instance ID"),text("eni","ENI ID")],
+    instances:[text("name","Name"),text("ip","Private IPv4 address"),text("awsId","Instance ID"),text("eni","ENI ID"),text("publicIp","Public IPv4 address (if any)")],
+    igws:[text("name","Name"),text("awsId","Internet gateway ID")],
+    natGateways:[text("name","Name"),text("ip","Private IPv4 address"),text("eip","Elastic IP"),text("awsId","NAT gateway ID"),text("allocation","Allocation ID"),text("eni","ENI ID")],
+    "internet/hosts":[text("name","Name"),text("ip","IPv4 address")],
     subnets:[text("name","Name"),text("awsId","Subnet ID")],
     vpcs:[text("name","Name"),text("awsId","VPC ID")],
     securityGroups:[text("name","Group name"),text("awsId","Security group ID")],
@@ -20,7 +23,8 @@ const AwsPacks = (() => {
     tgws:[text("name","Name"),text("awsId","Transit gateway ID")],
   };
   const typeLabels = {instances:"Instance",subnets:"Subnet",vpcs:"VPC",securityGroups:"Security group",nacls:"Network ACL",routeTables:"Route table",
-    "onprem/hosts":"On-prem host","dx/vifs":"Direct Connect VIF","vpn/connections":"VPN connection",tgws:"Transit gateway"};
+    "onprem/hosts":"On-prem host","dx/vifs":"Direct Connect VIF","vpn/connections":"VPN connection",tgws:"Transit gateway",
+    igws:"Internet gateway",natGateways:"NAT gateway","internet/hosts":"Internet host"};
 
   const toApp={source:"srv1",destination:"app1",permit:"sg-app"}, back={source:"app1",destination:"srv1",replyTo:"sg-app",reply:true}, dxDown={unavailableSpine:"dx:dxcon1"};
   const hybrid = [
@@ -78,18 +82,60 @@ const AwsPacks = (() => {
         "aws ec2 describe-vpn-connections --vpn-connection-ids {vpn/connections.vpn-legacy.awsId}  (Routes: 10.10.0.0/16, static)"]},
   ];
 
-  const byFlavor={hybrid};
+  // Inside the VPC (flavor vpc): the Internet edge (IGW, NAT gateway), three tiers, NACL order, one subnet, an appliance.
+  const net={dstPort:443};
+  const vpc = [
+    {id:"igw",group:"Internet gateway",title:"The internet gateway: one-to-one NAT, no filter",
+      summary:"Client reaches Web-1 at its public address 203.0.113.20: the internet gateway translates the destination to 10.20.10.20 (one-to-one), the VPC's local route delivers it, acl-pub and sg-web allow 443. The reply leaves through the same internet gateway, which puts the public address back as the source. The internet gateway itself filters nothing.",
+      presets:[{id:"igw-in",label:"Client → Web-1 · TCP {port}",flow:{source:"client1",destination:"web1",permit:"sg-web"}},
+        {id:"igw-out",label:"Web-1 → Client (reply)",flow:{source:"web1",destination:"client1",replyTo:"sg-web",reply:true}}],
+      verify:["aws ec2 describe-internet-gateways --internet-gateway-ids {igws.igw1.awsId}  (attached to the VPC)","aws ec2 describe-network-interfaces --network-interface-ids {instances.web1.eni}  (Association.PublicIp {instances.web1.publicIp})",
+        "aws ec2 describe-route-tables --filters Name=association.subnet-id,Values={subnets.sn-pub-a.awsId}  (0.0.0.0/0 → the internet gateway)"]},
+    {id:"nat",group:"NAT gateway",title:"Private instances to the Internet: the NAT gateway",
+      summary:"App-1 has no public address: rtb-app sends 0.0.0.0/0 to NAT-A, which translates the source to its private address 10.20.10.50 and a port; the internet gateway then maps 10.20.10.50 to the Elastic IP 203.0.113.40. Nothing from the Internet can open a connection through it, and a connection idle for 350 seconds gets a TCP RST. App-3's subnet routes 0.0.0.0/0 straight to the internet gateway, but App-3 has no public address.",
+      presets:[{id:"natgw",label:"App-1 → Client · TCP 443",flow:{source:"app1",destination:"client1",...net}},
+        {id:"natgw-in",label:"Client → NAT-A's Elastic IP · TCP 443 (new)",flow:{source:"client1",destination:"nat-a",...net}},
+        {id:"natgw-idle",label:"App-1 → Client, idle for more than 350 s",flow:{source:"app1",destination:"client1",...net,idle:true}},
+        {id:"no-public-ip",label:"App-3 → Client · TCP 443, no public address",flow:{source:"app3",destination:"client1",...net}}],
+      verify:["aws ec2 describe-nat-gateways --nat-gateway-ids {natGateways.nat-a.awsId}  (PrivateIp {natGateways.nat-a.ip}, PublicIp {natGateways.nat-a.eip})",
+        "aws cloudwatch get-metric-statistics --namespace AWS/NATGateway --metric-name IdleTimeoutCount --dimensions Name=NatGatewayId,Value={natGateways.nat-a.awsId} --statistics Sum --period 300 --start-time <start> --end-time <end>",
+        "aws ec2 describe-instances --instance-ids {instances.app3.awsId} --query \"Reservations[0].Instances[0].PublicIpAddress\"  (null: no public address)"]},
+    {id:"tiers",group:"Security groups",title:"Three tiers: security groups that name security groups",
+      summary:"sg-app allows 8080 from sg-web, sg-db allows 5432 from sg-app: a rule that names a security group matches every network interface that carries it, by its private address. Web-1 reaches App-1, App-1 reaches DB-1, and Web-1 cannot reach DB-1 although the database subnet's network ACL allows the whole VPC.",
+      presets:[{id:"web-app",label:"Web-1 → App-1 · TCP {port}",flow:{source:"web1",destination:"app1",permit:"sg-app:sg-web"}},
+        {id:"app-db",label:"App-1 → DB-1 · TCP {port}",flow:{source:"app1",destination:"db1",permit:"sg-db:sg-app"}},
+        {id:"web-db",label:"Web-1 → DB-1 · TCP {port}",flow:{source:"web1",destination:"db1",permit:"sg-db"}}],
+      verify:["aws ec2 describe-security-group-rules --filters Name=group-id,Values={securityGroups.sg-db.awsId}  (ReferencedGroupInfo: the source group)",
+        "aws ec2 describe-network-acls --filters Name=association.subnet-id,Values={subnets.sn-db-a.awsId}"]},
+    {id:"filters",group:"NACL order",title:"First match wins, and no NACL inside one subnet",
+      summary:"acl-pub has rule 90 deny for a scanner and rule 100 allow HTTPS from anywhere: rules are read from the lowest number and the first match decides, so the scanner is dropped although a later rule allows 443. Between App-1 and App-2, in the same subnet, no network ACL is evaluated at all: only the two security groups.",
+      presets:[{id:"nacl-deny-first",label:"Scanner → Web-1 · TCP {port}",flow:{source:"scan1",destination:"web1",permit:"sg-web"}},
+        {id:"same-subnet",label:"App-1 → App-2 · TCP {port}",flow:{source:"app1",destination:"app2",permit:"sg-app:sg-app"}}],
+      verify:["aws ec2 describe-network-acls --network-acl-ids {nacls.acl-pub.awsId}  (Entries in RuleNumber order)","aws ec2 describe-flow-logs  (then search the log group for REJECT records of {instances.web1.eni})"]},
+    {id:"nva",group:"Appliance",title:"An appliance behind a route: the source/destination check",
+      summary:"rtb-app sends 172.16.0.0/16 to NVA-1's network interface. The packet is neither from nor to NVA-1, and the source/destination check is on by default, so it is dropped. With the check off, NVA-1 receives it and can forward it.",
+      presets:[{id:"nva",label:"App-1 → 172.16.5.5 · TCP 443",flow:{source:"app1",destination:"ext",externalIp:"172.16.5.5",...net}},
+        {id:"nva-off",label:"App-1 → 172.16.5.5, check off",flow:{source:"app1",destination:"ext",externalIp:"172.16.5.5",...net,srcDestOff:true}}],
+      verify:["aws ec2 describe-network-interfaces --network-interface-ids {instances.nva1.eni} --query \"NetworkInterfaces[0].SourceDestCheck\"",
+        "aws ec2 modify-network-interface-attribute --network-interface-id {instances.nva1.eni} --no-source-dest-check  (the fix)"]},
+  ];
+
+  const byFlavor={hybrid,vpc};
   function forFlavor(id) {
     const packs=byFlavor[id]??hybrid;
-    const sgPort=(cfg,sgId)=>{const r=(cfg.securityGroups??[]).find((g)=>g.id===sgId)?.inbound.find((x)=>x.ports);return r?Number(r.ports.split("-")[0]):undefined;};
+    // "sg-app" → its first inbound rule with ports; "sg-app:sg-web" → its first inbound rule whose source is the group sg-web.
+    const sgPort=(cfg,ref)=>{const [sgId,from]=String(ref).split(":");
+      const r=(cfg.securityGroups??[]).find((g)=>g.id===sgId)?.inbound.find((x)=>x.ports&&(!from||x.source===from));return r?Number(r.ports.split("-")[0]):undefined;};
     const resolveFlow=(preset,cfg)=>{
       const {permit,replyTo,externalFrom,...flow}=preset.flow;
       const port=sgPort(cfg,permit??replyTo);
+      // An outside address straight from the preset (Inside the VPC: 172.16.5.5 behind the appliance) passes through as flow.externalIp.
       const host=externalFrom&&((cfg.onprem?.hosts??[]).find((h)=>h.id===externalFrom)??(cfg.instances??[]).find((i)=>i.id===externalFrom));
       return {flavor:id,protocol:"TCP",traffic:"unicast",srcPort:51000,dstPort:443,
         ...(permit&&port?{dstPort:port}:{}),...(replyTo&&port?{srcPort:port,dstPort:51000}:{}),...(host?{externalIp:host.ip}:{}),...flow};
     };
-    const endpointOk=(cfg,e)=>e==="ext"||(cfg.instances??[]).some((i)=>i.id===e)||(cfg.onprem?.hosts??[]).some((h)=>h.id===e)||(cfg.dns?.records??[]).some((r)=>r.id===e);
+    const endpointOk=id==="vpc"?(cfg,e)=>e==="ext"||(cfg.instances??[]).some((i)=>i.id===e)||(cfg.natGateways??[]).some((n)=>n.id===e)||(cfg.internet?.hosts??[]).some((h)=>h.id===e):
+      (cfg,e)=>e==="ext"||(cfg.instances??[]).some((i)=>i.id===e)||(cfg.onprem?.hosts??[]).some((h)=>h.id===e)||(cfg.dns?.records??[]).some((r)=>r.id===e);
     const faultOk=(cfg,down)=>down===undefined||String(down).split("+").every((d)=>{const m=/^(dx|tunnel):(.+?)(\/[12])?$/.exec(d);
       return Boolean(m)&&(m[1]==="dx"?(cfg.dx?.connections??[]).some((c)=>c.id===m[2]):Boolean(m[3])&&(cfg.vpn?.connections??[]).some((c)=>c.id===m[2]));});
     const available=(preset,cfg)=>{
@@ -104,6 +150,20 @@ const AwsPacks = (() => {
       const out=new Map(), add=(type,id)=>{ if (id!==undefined) out.set(type+" "+id,{type,id}); };
       const inst=(i)=>{ if (!i) return; const sn=cfg.subnets.find((s)=>s.id===i.subnet);
         add("instances",i.id); add("subnets",sn.id); add("vpcs",sn.vpc); add("nacls",sn.nacl); add("routeTables",sn.routeTable); for (const g of i.sgs) add("securityGroups",g); };
+      if (id==="vpc") {
+        // Inside the VPC: the endpoints with their subnet objects, the gateways the walks cross, the Internet hosts.
+        for (const p of useCase.presets.filter((p)=>available(p,cfg))) for (const e of [p.flow.source,p.flow.destination]) {
+          inst((cfg.instances??[]).find((i)=>i.id===e));
+          const n=(cfg.natGateways??[]).find((x)=>x.id===e);
+          if (n) { add("natGateways",n.id); const sn=cfg.subnets.find((s)=>s.id===n.subnet); add("subnets",sn.id); add("nacls",sn.nacl); add("routeTables",sn.routeTable); }
+          if ((cfg.internet?.hosts??[]).some((h)=>h.id===e)) add("internet/hosts",e);
+          // The appliance a route points to (an outside address behind it).
+          if (e==="ext") for (const t of cfg.routeTables) for (const r of t.routes) if (r.prefix&&r.prefix!=="0.0.0.0/0"&&cfg.instances.some((i)=>i.id===r.target)) inst(cfg.instances.find((i)=>i.id===r.target));
+        }
+        for (const g of cfg.igws??[]) add("igws",g.id);
+        for (const n of cfg.natGateways??[]) add("natGateways",n.id);
+        return [...out.values()];
+      }
       for (const p of useCase.presets.filter((p)=>available(p,cfg))) for (const e of [p.flow.source,p.flow.destination,p.flow.externalFrom]) {
         const rec=(cfg.dns?.records??[]).find((r)=>r.id===e);
         inst(cfg.instances.find((i)=>i.id===e||(rec&&i.ip===rec.private)));
