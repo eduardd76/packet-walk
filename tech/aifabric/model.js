@@ -327,7 +327,7 @@ const AiLab = (() => {
         const bUp=index.uplinks.get(x.leaf).filter((u)=>u.spine!==down), bs=bUp[Config.hash(x.n.ip,dNic.ip,b.srcPort)%bUp.length].spine;
         c.branch[sfx].spine=bs;
         add(bs,"cnp-"+sfx,"CNP","CNP to "+x.n.name+" via "+S(bs),cnpTxt({qp:bq})+" This one goes to "+g.name+"'s QP: "+dLeaf.name+" sends it toward "+S(bs)+" (≈: the spine "+b.name.split(" (")[0]+"'s data uses), in the strict class.",
-          [["Opcode","0x81 (CNP)"],["To QP",hex(bq)+" on "+x.n.name],["Class",T.cnpClass]],{from:"cnp-leaf",leg:2,result:"CNP forwarded toward "+x.n.name});
+          [["Opcode","0x81 (CNP)"],["To QP",hex(bq)+" on "+x.n.name],["Class",T.cnpClass],["Out",T.port(uplinkOf(x.leaf,bs).spinePort)]],{from:"cnp-leaf",leg:2,result:"CNP forwarded toward "+x.n.name});
         add(x.leaf,"cnp-"+sfx+"-leaf","CNP","CNP on "+bLeaf.name,bLeaf.name+" forwards the CNP to "+x.n.name+" on "+T.port(x.n.leafPort)+" in "+T.cnpClass+".",[["Class",T.cnpClass],["Out",T.port(x.n.leafPort)]],{hop:true,leg:2,result:"CNP forwarded in the strict class"});
         add(x.n.id,"rate-cut-"+sfx,"Rate cut",x.n.name+" lowers QP "+hex(bq)+"'s rate",x.n.name+" (reaction point) cuts QP "+hex(bq)+"'s rate. Every sender of the incast gets its own CNP and slows down, so the queue at "+dLeaf.name+" "+T.port(qport)+" drains.",[["QP",hex(bq)],["Reaction","rate cut (DCQCN)"]],{hop:true,leg:2,result:"QP "+hex(bq)+" slows down"});
       }
@@ -375,7 +375,50 @@ const AiLab = (() => {
     return result();
   }
 
-  function checkFor() { return undefined; }
+  // One command per step: NX-OS on the switches, Linux (NVIDIA NIC tools) on host steps ("<server> (host)").
+  function checkFor(s,c) {
+    const {index,sNic,dNic,sLeaf,dLeaf,src,dst}=c, H=c.cfg.hostQos;
+    const ck=(on,cmd,why,approx=false)=>({on,cmd,why,approx});
+    const dev=(id)=>index.leaves.get(id)?.name??index.spines.get(id)?.name;
+    const host=(nic)=>(nic.storage?nic.name.replace(/ NIC$/,""):index.servers.get(nic.server).name)+" (host)";
+    const nicOfStep=(id)=>[sNic,dNic,...Object.values(c.branch??{}).map((b)=>b.nic)].find((n)=>n.id===id);
+    const hw=(n,counter)=>"cat /sys/class/infiniband/"+n.dev+"/ports/1/hw_counters/"+counter;
+    const q=(on,port,why)=>ck(dev(on),"show queuing interface "+T.cmdPort(port),why,true);
+    const out=s.facts.find(([k])=>k==="Out")?.[1];
+    const pfcWhy=(rx)=>(rx?"RxPPP":"TxPPP")+" for priority "+H.pfcPriority+" grows on the port: PAUSE frames "+(rx?"received":"sent")+"; show queuing pfc-queue detail shows the paused queue";
+    switch (s.id) {
+      case "ingress": if (s.at.endsWith("-nvsw")) return ck(index.servers.get(src.server).name+" (host)","nvidia-smi topo -m","GPU"+src.rail+" ↔ GPU"+dst.rail+": NV# (NVLink through NVSwitch); NCCL uses it for PXN",true);
+      // falls through
+      case "post": return ck(host(sNic),"mlnx_qos -i "+sNic.netdev,"Priority trust state: dscp; PFC enabled on priority "+H.pfcPriority+"; dscp2prio maps "+c.dscp+" → "+H.pfcPriority+" and "+H.cnpDscp+" → "+H.cnpPriority,true);
+      case "classify": return s.drop?ck(dev(s.at),"show interface "+T.cmdPort(sNic.leafPort)+" counters errors","FCS-Err and Rcv-Err grow on "+T.port(sNic.leafPort)+": frames with a bad CRC from "+sNic.name)
+        :ck(dev(s.at),"show policy-map interface "+T.cmdPort(sNic.leafPort)+" input type qos","class-map "+(s.badge?.text==="lossy class!"?"class-default matches the packets (set qos-group 0)":"matching dscp "+c.dscp+" counts the packets, set qos-group 3"));
+      case "lookup": {
+        if (c.local||s.drop) return ck(dev(s.at),"show ip route "+dNic.ip,s.drop?"no route: every path to "+dLeaf.name+" is down":"directly connected via "+T.cmdPort(dNic.leafPort));
+        const m=c.lbr.mode, why="the uplink this QP uses";
+        if (m==="high-entropy") return ck(dev(s.at),R.cmd.bth,"the ECMP hash includes the RoCEv2 queue pair ("+R.conf.bth()+")");
+        if (m==="dlb"||m==="spray"||m==="pinning") return ck(dev(s.at),R.cmd.dlb,"DLB mode "+(m==="dlb"?"flowlet, flowlet-aging "+c.cfg.loadBalancing.flowletUs:m==="spray"?"per-packet":"with static-pinning "+T.port(sNic.leafPort)+" → the pinned uplink")+", DLB interfaces Eth1/33-36");
+        if (m==="selective-spray"&&c.lbr.why==="spray") return ck(dev(s.at),R.cmd.policy(T.cmdPort(sNic.leafPort)),"class dlb-class (match dscp "+H.roceDscp+") with set dlb mode per-packet counts the packets");
+        return ck(dev(s.at),R.cmd.hash(sNic.ip,dNic.ip),why+": the outgoing interface the hardware hash picks (≈ syntax; not for DLB groups)",true);
+      }
+      case "uplink": return q(s.at,c.uplink.port,"qos-group 3 toward "+index.spines.get(c.spine).name+": queue depth above Kmin, WRED/ECN counters for the queue grow (≈ row names)");
+      case "transit": return c.held?ck(dev(s.at),"show interface priority-flow-control",pfcWhy(true)+" from "+dLeaf.name)
+        :q(s.at,index.uplinks.get(dLeaf.id).find((u)=>u.spine===c.spine).spinePort,"qos-group 3 toward "+dLeaf.name+": transmitted packets grow");
+      case "queue": return s.badge?.text==="PFC watchdog: drop"?ck(dev(s.at),"show queuing pfc-queue interface "+T.cmdPort(dNic.leafPort)+" detail","the watchdog shows the queue stuck and shut, with dropped packets")
+        :q(s.at,dNic.leafPort,s.drop?"class-default (qos-group 0): tail drops grow":"qos-group "+(s.facts.find(([k])=>k==="Class")?.[1].match(/qos-group (\d)/)?.[1]??"3")+": depth and WRED/ECN counters for the queue (≈ row names)");
+      case "deliver": return s.drop?ck(host(dNic),hw(dNic,"out_of_sequence"),"grows: packets with a PSN ahead of the expected one, discarded and NAKed",true)
+        :c.mark?ck(host(dNic),hw(dNic,"np_ecn_marked_roce_packets"),"grows: RoCE packets that arrived with CE",true)
+        :ck(host(dNic),"ibv_devinfo -d "+dNic.dev,"state PORT_ACTIVE, active_mtu "+H.mtu+", link_layer Ethernet");
+      case "cnp": return ck(host(dNic),hw(dNic,"np_cnp_sent"),"grows: CNPs sent by the notification point",true);
+      case "pause": case "pause-3": return ck(dev(s.at),"show interface priority-flow-control",pfcWhy(false));
+      case "pause-2": return ck(dev(s.at),"show interface priority-flow-control",pfcWhy(true));
+      case "pause-4": return ck(host(sNic),"ethtool -S "+sNic.netdev+" | grep prio"+H.pfcPriority+"_pause","rx_prio"+H.pfcPriority+"_pause grows: PAUSE frames received from "+sLeaf.name,true);
+      case "stop": return ck(index.servers.get(src.server).name+" (host)","nvidia-smi topo -m","GPU"+src.rail+" ↔ GPU"+dst.rail+": NVLink inside the server",true);
+      default:
+        if (s.id.startsWith("rate-cut")) { const n=nicOfStep(s.at); return ck(host(n),hw(n,"rp_cnp_handled"),"grows: CNPs this reaction point acted on",true); }
+        if (s.id.startsWith("cnp")) return q(s.at,(out??"Eth1/1").split(" ")[0],"qos-group 7 (priority level 1): the CNPs go out ahead of the data");
+        return ck(dev(s.at)??s.at,"show interface","the port");
+    }
+  }
 
   // The header stack per step, outermost first. Group names: Ethernet · IPv4, RoCEv2 (IBTA Annex A17), RoCEv2 CNP, MAC Control.
   const EI="Ethernet · IPv4", RG="RoCEv2 (IBTA Annex A17)", CG="RoCEv2 CNP";

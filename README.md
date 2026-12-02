@@ -631,6 +631,37 @@ The first packet of a connection takes the firewall path (F2F): ingress (fw moni
 | PC-1 → VPN partner | TCP/443, a similar connection ran before | Accept template for rule 2 (above rule 3, from which the inline layer disables templates): SecureXL creates the connection, no firewall path; delivered |
 | Internet host → 203.0.113.1 | ICMP (another address) | Traffic to CP-GW itself: implied Accept control connections (First) does not match, rule 1 Stealth drops it; the rule base decides traffic to the gateway |
 
+## AI Fabric (RoCEv2)
+
+Pick vendor **Cisco**, then **AI Fabric** (or open `?tech=aifabric`). The sample is a rail-optimized GPU backend: two scalable units (SU1, SU2), each with two 8-GPU servers (A and B, C and D), one NX-OS rail leaf per rail per SU (16 leaves), 4 spines, every link 400G and 1:1. NIC n of each server is on rail n with a /31 (A·mlx5_3 is 172.16.3.1, its leaf .0); routes are derived. A, B and C have ConnectX-7 NICs; D has a BlueField-3 SuperNIC with out-of-order placement. The NICs mark DSCP 26 with ECT(0) (ToS 106); the leaves put DSCP 26 in qos-group 3, no-drop (PFC priority 3, WRED-ECN 150/3000 KB, marking probability 7 % at Kmax) and DSCP 48 (CNPs) in qos-group 7, strict. **Congestion state / failure** picks a state (an incast queue, a paused link, a hot uplink, a PFC storm, a bad optic) or a spine down; the walk shows what it does to this packet. The ECMP hash is the model's own (≈); the source ports below are chosen so each flow lands on the spine its row needs. Presets use ECMP and PXN unless the row says otherwise.
+
+| Source → destination | Input | Expected result in the sample | Steps |
+| --- | --- | --- | --- |
+| A·GPU3 → B·GPU3 | UDP 49411 → 4791 | Rail-local: one switch (SU1-Rail3), qos-group 3; delivered | `ingress, classify, lookup, queue, deliver` |
+| A·GPU3 → C·GPU3 | UDP 49155 | Same rail across SUs: SU1-Rail3 → Spine-2 → SU2-Rail3, TTL 64 → 61; delivered | `ingress, classify, lookup, transit, queue, deliver` |
+| A·GPU3 → D·GPU5 | PXN off, UDP 49411 | Leaves by A·mlx5_3 on rail 3 and crosses Spine-4 to SU2-Rail5; delivered | `ingress, classify, lookup, transit, queue, deliver` |
+| A·GPU3 → D·GPU5 | PXN on, UDP 49413 | NVLink to A·GPU5, A·mlx5_5 posts the write on rail 5, Spine-2; delivered | `ingress, post, classify, lookup, transit, queue, deliver` |
+| A·GPU3 → B·GPU5 | PXN on | NVLink, then rail-local on SU1-Rail5; delivered | `ingress, post, classify, lookup, queue, deliver` |
+| A·GPU5 → D·GPU5 | UDP 49413, incast above Kmin | SU2-Rail5 Eth1/2 marks CE; D·mlx5_5 sends a CNP to A's QP and to B's (via Spine-3); both cut their rate; delivered | `ingress, classify, lookup, transit, queue, deliver, cnp, cnp-leaf, cnp-spine, cnp-leaf-2, rate-cut, cnp-b, cnp-b-leaf, rate-cut-b` |
+| A·GPU5 → D·GPU5 | below Kmin | No mark, no CNP; delivered | `ingress, classify, lookup, transit, queue, deliver` |
+| A·GPU5 → D·GPU5 | above Kmax | Every outgoing ECT packet marked CE, none dropped; CNP to A; delivered | `ingress, classify, lookup, transit, queue, deliver, cnp, cnp-leaf, cnp-spine, cnp-leaf-2, rate-cut` |
+| A·GPU1 → C·GPU1 | UDP 49155, hot uplink | Same uplink as B·GPU1 → D·GPU1 (Spine-2): CE on SU1-Rail1 Eth1/34, PAUSE to A·mlx5_1, whose QP to B·GPU1 waits too; CNP back; delivered | `ingress, classify, lookup, uplink, transit, queue, deliver, cnp, cnp-leaf, cnp-spine, cnp-leaf-2, rate-cut, pause, pause-4` |
+| A·GPU1 → C·GPU1 | DLB, hot uplink, no idle gap | No new flowlet: DLB keeps Spine-2, as the hash; delivered | `ingress, classify, lookup, uplink, transit, queue, deliver, cnp, cnp-leaf, cnp-spine, cnp-leaf-2, rate-cut, pause, pause-4` |
+| A·GPU1 → C·GPU1 | DLB, hot uplink and an idle gap | New flowlet on the least-loaded Spine-3: no CE, no pause; delivered | `ingress, classify, lookup, transit, queue, deliver` |
+| A·GPU1 → C·GPU1 | per-packet spray, hot uplink | This packet takes Spine-3, the previous one is still queued on Spine-2: C·mlx5_1 (ConnectX-7) sees a PSN ahead, discarded, NAK and go-back-N | `ingress, classify, lookup, transit, queue, deliver` |
+| A·GPU1 → D·GPU1 | per-packet spray, hot uplink, UDP 49153 | D's SuperNIC places it out of order; delivered | `ingress, classify, lookup, transit, queue, deliver` |
+| A·GPU1 → C·GPU1 | UDP 49156, hot uplink | Hashes to Spine-3, no collision; delivered | `ingress, classify, lookup, transit, queue, deliver` |
+| A·GPU1 → C·GPU1 | static pinning, hot uplink | Eth1/1 pinned to Spine-3 whatever the hash; delivered | `ingress, classify, lookup, transit, queue, deliver` |
+| A·GPU5 → C·GPU5 | UDP 49154, SU2-Rail5 above xoff from Spine-1 | Spine-1 holds TC3 toward SU2-Rail5 (victim of the incast to D); delivered after the pause | `ingress, classify, lookup, transit, queue, deliver, pause, pause-2` |
+| A·GPU5 → C·GPU5 | UDP 49154, the pause spread to the NICs | As above, then Spine-1 pauses SU1-Rail5, which pauses A·mlx5_5; delivered after the pause | `ingress, classify, lookup, transit, queue, deliver, pause, pause-2, pause-3, pause-4` |
+| A·GPU5 → C·GPU5 | UDP 49156, SU2-Rail5 above xoff from Spine-1 | Hashes to Spine-3: the paused link is not on its path; delivered | `ingress, classify, lookup, transit, queue, deliver` |
+| A·GPU5 → D·GPU5 | PFC storm from D·mlx5_5 | The PFC watchdog declares the queue stuck: dropped on SU2-Rail5 | `ingress, classify, lookup, transit, queue` |
+| A·GPU5 → B·GPU5 | SU1-Rail5 matches DSCP 24 | DSCP 26 lands in class-default (qos-group 0, lossy); delivered | `ingress, classify, lookup, queue, deliver` |
+| A·GPU5 → B·GPU5 | DSCP 24, class-default full | Tail drop: dropped on SU1-Rail5; NAK and go-back-N | `ingress, classify, lookup, queue` |
+| A·GPU5 → B·GPU5 | Bad optic on SU1-Rail5 Eth1/1 | Bad FCS: discarded on SU1-Rail5, PFC cannot help; NAK and go-back-N | `ingress, classify` |
+| A·GPU3 → C·GPU3 | UDP 49155, Spine-2 down | Rehashed over 3 spines: Spine-4; delivered | `ingress, classify, lookup, transit, queue, deliver` |
+| Storage-1 (NVMe/RoCE) → A·GPU0 | UDP 51456 | DSCP 26: shares no-drop qos-group 3 with the GPUs; delivered | `ingress, classify, lookup, queue, deliver` |
+
 ## Files and scope
 
 | Path | Responsibility |
