@@ -9,10 +9,13 @@ const AwsLib = (() => {
   const covers=(cidr,ip)=>{const p=parsePrefix(cidr),n=ipNumber(ip);return Boolean(p)&&n!==null&&inPrefix(p,n);};
   const len=(cidr)=>parsePrefix(cidr).length;
 
-  // flow.unavailableSpine: "dx:<connection>" (the connection and every VIF on it), "tunnel:<vpn>/<1|2>".
+  // flow.unavailableSpine: "dx:<connection>" (the connection and every VIF on it), "tunnel:<vpn>/<1|2>", or several joined by "+".
   function faults(down) {
-    const f={dx:new Set(),tunnels:new Set()}, m=/^(dx|tunnel):(.+)$/.exec(String(down??""));
-    if (m?.[1]==="dx") f.dx.add(m[2]); else if (m) f.tunnels.add(m[2]);
+    const f={dx:new Set(),tunnels:new Set()};
+    for (const part of String(down??"").split("+")) {
+      const m=/^(dx|tunnel):(.+)$/.exec(part);
+      if (m?.[1]==="dx") f.dx.add(m[2]); else if (m) f.tunnels.add(m[2]);
+    }
     return f;
   }
   const F=(ctx)=>ctx?.faults??faults();

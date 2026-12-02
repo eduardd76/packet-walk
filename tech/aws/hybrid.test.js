@@ -88,3 +88,76 @@ test("x-ray: the VIF's 802.1Q tag on the wire, gone inside AWS, the ENI MAC at d
   assert.equal(layer(step(back, "deliver"), "eth").dst, "00:50:56:0a:14:0f");
   for (const r of [run, back]) for (const s of r.steps) for (const l of s.packet) for (const [, v] of l.fields) assert.ok(!DOTTED.test(v), s.id + " " + l.id + ": " + v);
 });
+
+// ---- Site-to-Site VPN, failover and the asymmetric return ----
+const VPN_IN = ["ingress", "fw", "handoff", "transit", "vpn-in", "tgw-in", "tgw-route", "vpc-route", "nacl-in", "sg-in", "deliver"];
+const VPN_OUT = ["ingress", "sg-out", "nacl-out", "vpc-route", "tgw-in", "tgw-route", "vpn-out", "transit", "edge-in", "fw", "core", "deliver"];
+
+test("dx-down: DX-FRA-1 unavailable, the same flow over the Site-to-Site VPN", () => {
+  const run = trace({source: "srv1", destination: "app1", unavailableSpine: "dx:dxcon1"});
+  assert.deepEqual(ids(run), VPN_IN);
+  assert.equal(run.outcome, "deliver");
+  assert.equal(run.spine, "inet");
+  assert.match(fact(step(run, "ingress"), "Route"), /via FW-1 \(iBGP, local-pref 100\)/);
+  const h = step(run, "handoff");
+  assert.equal(h.at, "fw1");
+  assert.deepEqual(h.packet.map((l) => l.id), ["outer-ip", "esp", "ip", "l4", "esp-trailer"]);
+  assert.deepEqual([layer(h, "outer-ip").src, layer(h, "outer-ip").dst], ["198.51.100.10", "192.0.2.10"]);
+  assert.equal(h.packet.find((l) => l.id === "esp").enc, true);
+  const Lib = require("./lib.js");
+  assert.equal(layer(h, "outer-ip").length, String(Lib.espSize("AES256-GCM-16", 60).outer));
+  assert.equal(step(run, "vpn-in").at, "vpn");
+  assert.deepEqual(step(run, "vpn-in").packet.map((l) => l.id), ["ip", "l4"]);
+  assert.deepEqual(run.links.find(([a, b]) => a === "ce1" && b === "dx")[2], {kind: "down", label: "DX-FRA-1 down"});
+  assert.equal(fact(step(run, "tgw-in"), "Route table"), "rt-onprem");
+  assert.deepEqual(run.legs.map((l) => l.label), ["On-prem", "Site-to-Site VPN", "AWS"]);
+});
+
+test("dx-down-reply: the reply leaves on the VPN too, and FW-1 finds the session on INSIDE-AWS-VPN", () => {
+  const run = trace({...reply, unavailableSpine: "dx:dxcon1"});
+  assert.deepEqual(ids(run), VPN_OUT);
+  assert.equal(run.outcome, "deliver");
+  assert.equal(step(run, "vpn-out").at, "vpn");
+  assert.equal(step(run, "edge-in").at, "fw1");
+  assert.deepEqual(fact(step(run, "tgw-route"), "Candidates"), "10.10.0.0/16 → att-vpn (Site-to-Site VPN)");
+  assert.equal(fact(step(run, "fw"), "Session"), "hit (INSIDE-AWS-VPN)");
+  assert.equal(layer(step(run, "tgw-route"), "l4").MSS, "1406");
+  assert.equal(layer(step(run, "edge-in"), "l4").MSS, "1379");
+  assert.equal(run.returnPath, "same path (VPN)");
+});
+
+test("static-wins: a static route left from a migration sends the reply over the VPN; FW-1 drops it (asymmetric)", () => {
+  const run = trace({...reply, staticOverride: true});
+  assert.deepEqual(ids(run), VPN_OUT.slice(0, 10));
+  assert.equal(run.outcome, "deny");
+  const tr = step(run, "tgw-route");
+  assert.match(fact(tr, "Route"), /10\.10\.0\.0\/16 → att-vpn \(static\)/);
+  assert.match(fact(tr, "Why"), /static beats propagated/);
+  assert.equal(tr.badge.text, "static beats DXGW, VPN");
+  assert.equal(step(run, "edge-in").at, "fw1");
+  const fw = step(run, "fw");
+  assert.equal(fw.drop, true);
+  assert.equal(fw.badge.tone, "deny");
+  assert.match(fw.detail, /INSIDE-AWS-DX/);
+  assert.match(fw.detail, /not a SYN/);
+  assert.equal(run.returnPath, "asymmetric: request DX, reply VPN");
+});
+
+test("lpm-wins: 10.10.20.0/24 over the VPN beats 10.10.0.0/16 over DX before any preference; FW-1 drops the reply", () => {
+  const run = trace({...reply, specificOverVpn: true});
+  assert.equal(run.outcome, "deny");
+  const tr = step(run, "tgw-route");
+  assert.match(fact(tr, "Route"), /10\.10\.20\.0\/24 → att-vpn \(propagated\)/);
+  assert.match(fact(tr, "Why"), /Longest prefix first/);
+  assert.equal(step(run, "fw").drop, true);
+  assert.equal(run.returnPath, "asymmetric: request DX, reply VPN");
+});
+
+test("tunnel 1 down (with DX down) uses tunnel 2", () => {
+  const run = trace({source: "srv1", destination: "app1", unavailableSpine: "dx:dxcon1+tunnel:vpn-tgw/1"});
+  assert.equal(run.outcome, "deliver");
+  assert.match(step(run, "handoff").badge.text, /^→ Tunnel 2/);
+  assert.equal(layer(step(run, "handoff"), "outer-ip").dst, "192.0.2.20");
+  assert.deepEqual(run.links.filter(([a, b]) => a === "fw1" && b === "vpn").map(([, , s]) => s), [{kind: "down", label: "Tunnel 1 down"}, {kind: "tunnel", label: "Tunnel 2 · 169.254.11.0/30"}]);
+  assert.match(step(run, "vpn-in").detail, /Tunnel 1 .* is down/);
+});

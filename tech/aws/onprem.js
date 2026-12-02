@@ -213,7 +213,7 @@ const AwsOnprem = (() => {
     const zp={from:zoneIn,to:fwIn.zone}, pkt=pktOf(f), d=firewall(cfg,zp,pkt,session);
     const facts=[["Zone pair",d.name],["Policy",d.rule],["Session",d.sessionHit?"hit ("+session.name+")":d.action==="drop"?(session?"none in "+d.name+" (the session is "+session.name+")":"none"):d.action==="inspect"?"created ("+d.name+")":"none (pass)"]];
     if (d.action==="drop") {
-      add(fw.id,"fw","Zone pair",fw.name+": "+d.name+" drops it",d.why+(session&&!d.sessionHit?" The request left through "+session.name+"; the reply came back in another zone, so the firewall has never seen this connection: an asymmetric return.":""),facts,
+      add(fw.id,"fw","Zone pair",fw.name+": "+d.name+" drops it",d.why+(session&&!d.sessionHit?" The request left through "+session.name+"; the reply came back in another zone, and a session is bound to the zone pair that created it: an asymmetric return.":""),facts,
         ck(fw.name,"show platform hardware qfp active feature firewall drop all","≈ a drop counter for "+(d.rule==="no session"?"a TCP segment with no session (not a SYN)":"class-default")+" grows; the exact counter name varies by release",true),
         {drop:true,badge:{text:d.rule==="no session"?"✗ no session (not a SYN)":"✗ "+d.rule,tone:"deny"}},{read:{l4:pkt.proto==="icmp"?["type"]:["ports","flags"]}});
       return done({outcome:"deny"});
