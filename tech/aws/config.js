@@ -40,8 +40,8 @@ const AwsConfig = (() => {
         policies:[
           {from:"INSIDE",to:"AWS-DX",match:{dst:["10.20.0.0/16","10.50.0.0/16"],proto:["tcp","udp","icmp"]},action:"inspect"},
           {from:"INSIDE",to:"AWS-VPN",match:{dst:["10.20.0.0/16","10.50.0.0/16"],proto:["tcp","udp","icmp"]},action:"inspect"},
-          {from:"AWS-DX",to:"INSIDE",match:{src:["10.20.0.0/16","10.50.0.0/16"],dst:["10.10.20.15/32"],proto:["tcp"],ports:[443]},action:"inspect"},
-          {from:"AWS-VPN",to:"INSIDE",match:{src:["10.20.0.0/16","10.50.0.0/16"],dst:["10.10.20.15/32"],proto:["tcp"],ports:[443]},action:"inspect"},
+          {from:"AWS-DX",to:"INSIDE",match:{src:["10.20.0.0/16","10.50.0.0/16"],dst:["srv1"],proto:["tcp"],ports:[443]},action:"inspect"},
+          {from:"AWS-VPN",to:"INSIDE",match:{src:["10.20.0.0/16","10.50.0.0/16"],dst:["srv1"],proto:["tcp"],ports:[443]},action:"inspect"},
           {from:"INSIDE",to:"INTERNET",match:{proto:["tcp"],ports:[80,443]},action:"inspect"}],
         pat:{from:"INSIDE",to:"INTERNET",interface:"internet"}},
       advertise:[
@@ -181,7 +181,7 @@ const AwsConfig = (() => {
     for (const i of fwDev.interfaces) check(F.zones.includes(i.zone),fwDev.name+" "+i.name+": zone "+i.zone+" is not in onprem.firewall.zones.");
     for (const p of list(F.policies,"onprem.firewall.policies",1)) {
       check(F.zones.includes(p.from)&&F.zones.includes(p.to)&&["inspect","pass","drop"].includes(p.action),"onprem.firewall policy "+p.from+"→"+p.to+": known zones and inspect, pass or drop.");
-      for (const k of ["src","dst"]) check((p.match?.[k]??[]).every(prefix),"onprem.firewall policy "+p.from+"→"+p.to+": "+k+" lists prefixes.");
+      for (const k of ["src","dst"]) check((p.match?.[k]??[]).every((v)=>prefix(v)||index.onpremHosts.has(v)),"onprem.firewall policy "+p.from+"→"+p.to+": "+k+" lists prefixes or on-prem host IDs.");
     }
     // Advertised prefixes and the 100-route quota per BGP session on a VIF (R12).
     const count=new Map();

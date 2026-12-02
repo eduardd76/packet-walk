@@ -5,8 +5,9 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 Packet Walk is an independent, community project. It is not affiliated with, endorsed by,
 or sponsored by Cisco Systems, Inc. or any other vendor. Cisco, Cisco ACI, APIC, and NX-OS
-are trademarks of Cisco Systems, Inc. Other product names are trademarks of their respective
-owners and are used only to describe compatibility.
+are trademarks of Cisco Systems, Inc. Amazon Web Services, AWS, Amazon VPC, AWS Direct Connect
+and AWS Transit Gateway are trademarks of Amazon.com, Inc. or its affiliates. Other product
+names are trademarks of their respective owners and are used only to describe compatibility.
 
 The simulator models forwarding behaviour for teaching. It contains no vendor software
 images, and it does not connect to or change any network device.

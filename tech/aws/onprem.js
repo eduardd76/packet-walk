@@ -62,14 +62,17 @@ const AwsOnprem = (() => {
       const fwd=s.from===zonePair.from&&s.to===zonePair.to&&t.src===pkt.src&&t.dst===pkt.dst&&t.sport===pkt.sport&&t.dport===pkt.dport;
       if (back||fwd) return {action:"inspect",rule:"session "+session.name,why:"The packet matches the session that "+session.name+" created: inspected and passed.",sessionHit:true,name};
     }
-    const inAny=(list,ip)=>!list||list.some((c)=>covers(c,ip));
+    // A policy names prefixes or on-prem hosts (by ID, so a mapped host address keeps its policy).
+    const hostIp=(v)=>cfg.onprem.hosts.find((h)=>h.id===v);
+    const cidrOf=(v)=>hostIp(v)?hostIp(v).ip+"/32":v, nameOf=(v)=>hostIp(v)?hostIp(v).name+" ("+hostIp(v).ip+")":v;
+    const inAny=(list,ip)=>!list||list.some((c)=>covers(cidrOf(c),ip));
     const policy=F.policies.find((p)=>p.from===zonePair.from&&p.to===zonePair.to&&inAny(p.match.src,pkt.src)&&inAny(p.match.dst,pkt.dst)&&
       (p.match.proto??[]).includes(pkt.proto)&&(!p.match.ports||pkt.proto==="icmp"||p.match.ports.includes(pkt.dport)));
     const where=session?" (the session is bound to "+session.name+")":"";
     if (pkt.proto==="tcp"&&pkt.flags!=="SYN"&&policy?.action!=="pass")
       return {action:"drop",rule:"no session",why:"There is no session for this flow in zone pair "+name+where+", and the segment is not a SYN ("+pkt.flags+"): the zone-based firewall drops it.",sessionHit:false,name};
     if (!policy) return {action:"drop",rule:"class-default drop",why:"No class in zone pair "+name+" matches "+pkt.proto+" from "+pkt.src+" to "+pkt.dst+(pkt.proto==="icmp"?"":":"+pkt.dport)+": class-default drops it.",sessionHit:false,name};
-    const what=pkt.proto+(policy.match.ports?" "+policy.match.ports.join(","):"")+(policy.match.src?" from "+policy.match.src.join(", "):"")+(policy.match.dst?" to "+policy.match.dst.join(", "):"");
+    const what=pkt.proto+(policy.match.ports?" "+policy.match.ports.join(","):"")+(policy.match.src?" from "+policy.match.src.map(nameOf).join(", "):"")+(policy.match.dst?" to "+policy.match.dst.map(nameOf).join(", "):"");
     return {action:policy.action,rule:policy.action+" "+what,why:"Zone pair "+name+": the class matching "+what+" says "+policy.action+(policy.action==="inspect"?": a session is created, and its return traffic is allowed in the opposite zone pair only.":"."),sessionHit:false,name};
   }
 
