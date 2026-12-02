@@ -58,3 +58,19 @@ test("no vendor or product name anywhere; the notes may say IOS XE-style syntax 
   const leaks = texts.flatMap(([where, t]) => BRANDS.filter((re) => re.test(t)).map((re) => where + ": " + t.match(re)[0]));
   assert.deepEqual(leaks.slice(0, 10), [], leaks.length + " brand names");
 });
+
+test("Inside the VPC: no on-prem command words outside the On-prem equivalent fact, no vendor or product name", () => {
+  const vtech = PacketWalk.tech("aws", undefined, "vpc"), vkit = vtech.useCases, vindex = vtech.validate(demo);
+  const leaks = [];
+  for (const u of vkit.packs) for (const p of u.presets) {
+    const r = vtech.trace(demo, vindex, vkit.resolveFlow(p, demo)), name = u.id + "/" + p.id;
+    for (const s of r.steps) for (const [where, text] of stepTexts(s)) {
+      if (where !== "fact On-prem equivalent") for (const re of IOS_WORDS) if (re.test(text)) leaks.push(name + " " + s.id + " " + where + ": " + text.match(re)[0]);
+      for (const re of BRANDS) if (re.test(text)) leaks.push(name + " " + s.id + " " + where + ": " + text.match(re)[0]);
+    }
+  }
+  const ui = vtech.ui, texts = [ui.tagline, ...ui.notes, ui.mapperIntro, JSON.stringify(ui.options), JSON.stringify(ui.summary(demo, vindex)), JSON.stringify(ui.endpoints(demo, vindex)),
+    ...vkit.packs.flatMap((u) => [u.title, u.summary, ...u.verify, ...u.presets.map((p) => p.label)])];
+  for (const t of texts) for (const re of [...BRANDS, /route reflector/i]) if (re.test(t)) leaks.push("ui: " + t.match(re)[0]);
+  assert.deepEqual(leaks, []);
+});

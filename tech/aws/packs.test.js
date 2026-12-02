@@ -18,11 +18,13 @@ const presets = kit.packs.flatMap((u) => u.presets.map((p) => [u, p]));
 const ONPREM = new Set(demo.onprem.devices.map((d) => d.id));
 const fact = (s, key) => s?.facts.find(([k]) => k === key)?.[1];
 
-test("AWS is the ninth vendor, registered last; Hybrid VPC is its technology with the Hybrid flavor", () => {
+test("AWS is the ninth vendor, registered last; Hybrid VPC is its technology with the Hybrid and Inside-the-VPC flavors", () => {
   assert.equal(PacketWalk.vendors().at(-1), "AWS");
   assert.equal(PacketWalk.vendors().length, 9);
   assert.deepEqual(PacketWalk.techsFor("AWS").map((t) => [t.id, t.name, t.title]), [["aws", "Hybrid VPC", "AWS hybrid packet walk"]]);
-  assert.deepEqual(PacketWalk.flavors("aws"), [["hybrid", "Hybrid (DX · VPN · TGW)"]]);
+  assert.deepEqual(PacketWalk.flavors("aws"), [["hybrid", "Hybrid (DX · VPN · TGW)"], ["vpc", "Inside the VPC"]]);
+  // A flavor's script loads after hybrid.js and before model.js (it registers itself in AwsFlavors).
+  assert.ok(html.indexOf("tech/aws/hybrid.js") < html.indexOf("tech/aws/vpc.js") && html.indexOf("tech/aws/vpc.js") < html.indexOf("tech/aws/model.js"), "vpc.js between hybrid.js and model.js");
   // The AWS scripts load after the other packs, before the core scene; every asset shares one cache version.
   assert.match(html, /tech\/[a-z0-9]+\/pack\.js\?v=\d+"><\/script>\s*<script defer src="tech\/aws\/flavors\.js\?v=\d+">/);
   assert.ok(html.indexOf("tech/aws/pack.js") < html.indexOf("core/scene.js"), "AWS before the scene");
@@ -41,7 +43,7 @@ test("the use cases are the spec's nine, 21 presets, each available on the sampl
 
 test("the README's Hybrid table lists the presets in order with their outcome", () => {
   const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
-  const section = readme.split(/^## /m).find((s) => s.startsWith("AWS hybrid"));
+  const section = readme.split(/^## /m).find((s) => s.startsWith("AWS hybrid"))?.split(/^### /m)[0];
   assert.ok(section, "README has a ## AWS hybrid section");
   const rows = section.split("\n").filter((l) => /^\| [^-]/.test(l)).slice(1).map((l) => l.split("|").slice(1, -1).map((c) => c.trim()))
     .filter(([id]) => id !== "(test-only)");
@@ -118,4 +120,80 @@ test("presets that need an object the lab lacks are unavailable", () => {
   assert.equal(kit.available(sw, cfg), false);
   cfg.instances = cfg.instances.filter((i) => i.id !== "legacy1");
   assert.equal(kit.available(presets.find(([, p]) => p.id === "legacy")[1], cfg), false);
+});
+
+// ---- Inside the VPC ----
+const vtech = PacketWalk.tech("aws", undefined, "vpc"), vkit = vtech.useCases;
+const vrun = (p, cfg = demo) => vtech.trace(cfg, vtech.validate(cfg), vkit.resolveFlow(p, cfg));
+const vpresets = vkit.packs.flatMap((u) => u.presets.map((p) => [u, p]));
+
+test("Inside the VPC: five use cases, 13 presets, each available on the sample", () => {
+  assert.equal(vtech.flavor, "vpc");
+  assert.deepEqual(vkit.packs.map((u) => [u.id, u.presets.map((p) => p.id)]), [
+    ["igw", ["igw-in", "igw-out"]], ["nat", ["natgw", "natgw-in", "natgw-idle", "no-public-ip"]], ["tiers", ["web-app", "app-db", "web-db"]],
+    ["filters", ["nacl-deny-first", "same-subnet"]], ["nva", ["nva", "nva-off"]]]);
+  for (const [u, p] of vpresets) assert.ok(vkit.available(p, demo), u.id + "/" + p.id);
+  // Ports come from the security groups: sg-app's rule for sg-web (8080), sg-db's for sg-app (5432).
+  const port = (id) => vkit.resolveFlow(vpresets.find(([, p]) => p.id === id)[1], demo).dstPort;
+  assert.deepEqual(["igw-in", "web-app", "app-db", "web-db", "same-subnet"].map(port), [443, 8080, 5432, 5432, 443]);
+});
+
+test("the README's Inside-the-VPC table lists the presets in order with their outcome", () => {
+  const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+  const section = readme.split(/^### /m).find((s) => s.startsWith("Inside the VPC"))?.split(/^## /m)[0];
+  assert.ok(section, "README has a ### Inside the VPC subsection");
+  const rows = section.split("\n").filter((l) => /^\| [^-]/.test(l)).slice(1).map((l) => l.split("|").slice(1, -1).map((c) => c.trim()))
+    .filter(([id]) => id !== "(test-only)");
+  assert.equal(rows.length, vpresets.length);
+  const word = {deliver: /[Dd]elivered/, deny: /[Dd]ropped/, unreachable: /[Dd]ropped/, unsupported: /[Ss]top/};
+  rows.forEach(([id, who, , result], i) => {
+    const [, p] = vpresets[i], r = vrun(p);
+    assert.equal(id, "`" + p.id + "`", "row " + (i + 1));
+    assert.equal(who, r.source.name + " → " + r.destination.name, "row " + (i + 1) + " " + p.id);
+    assert.match(result, word[r.outcome], "row " + (i + 1) + " " + p.id + " " + r.outcome);
+  });
+});
+
+test("Inside the VPC: every step is an AWS CLI command with an On-prem equivalent; drops carry a flow log; Reachability Analyzer first", () => {
+  for (const [u, p] of vpresets) {
+    const r = vrun(p), where = u.id + "/" + p.id;
+    for (const s of r.steps) {
+      assert.equal(s.check.on, "AWS CLI", where + "/" + s.id);
+      assert.match(s.check.cmd, /^aws /, where + "/" + s.id);
+      assert.ok(fact(s, "On-prem equivalent"), where + "/" + s.id);
+      if (s.drop) assert.ok(fact(s, "Flow log"), where + "/" + s.id + " has a Flow log line");
+    }
+    assert.match(r.steps.find((s) => s.at !== "inet").check.cmd, /create-network-insights-path .*start-network-insights-analysis/, where);
+    assert.equal(r.steps.filter((s) => /network-insights/.test(s.check.cmd)).length, 1, where + ": one Reachability Analyzer run");
+  }
+  const facts = (id) => Object.fromEntries(vtech.ui.flowFacts(vrun(vpresets.find(([, p]) => p.id === id)[1])));
+  assert.equal(facts("natgw").Path, "NAT gateway → internet gateway");
+  assert.match(facts("natgw").Translation, /10\.20\.10\.50 → 203\.0\.113\.40/);
+  assert.equal(facts("same-subnet").Path, "Same subnet");
+});
+
+test("Inside the VPC: the mapping form lists what each use case uses, and the presets keep working on a mapped lab", () => {
+  for (const u of vkit.packs) {
+    const types = new Set(vkit.entitiesFor(u, demo).map((e) => e.type));
+    for (const t of ["instances", "subnets", "securityGroups", "nacls", "routeTables", "igws", "natGateways"]) assert.ok(types.has(t), u.id + " lists " + t);
+    for (const {type, id} of vkit.entitiesFor(u, demo)) assert.ok(vkit.find(demo, type, id), type + "/" + id);
+    for (const cmd of u.verify) assert.ok(!vkit.resolve(cmd, demo).includes("{"), cmd);
+  }
+  assert.ok(vkit.entitiesFor(vkit.packs.find((u) => u.id === "nva"), demo).some((e) => e.type === "instances" && e.id === "nva1"), "the appliance");
+  const mapped = vkit.applyValues(demo, [{type: "instances", id: "web1", key: "publicIp", raw: "203.0.113.25"}, {type: "natGateways", id: "nat-a", key: "eip", raw: "203.0.113.45"},
+    {type: "instances", id: "app1", key: "ip", raw: "10.20.1.20"}, {type: "internet/hosts", id: "client1", key: "ip", raw: "198.51.100.17"}]);
+  assert.doesNotThrow(() => vtech.validate(mapped));
+  for (const [u, p] of vpresets) assert.equal(vrun(p, mapped).outcome, vrun(p).outcome, u.id + "/" + p.id);
+  const sg = JSON.parse(JSON.stringify(demo));
+  sg.securityGroups.find((g) => g.id === "sg-app").inbound.find((r) => r.source === "sg-web").ports = "8443";
+  assert.equal(vkit.resolveFlow(vpresets.find(([, p]) => p.id === "web-app")[1], sg).dstPort, 8443);
+  assert.equal(vrun(vpresets.find(([, p]) => p.id === "web-app")[1], sg).outcome, "deliver");
+});
+
+test("Inside-the-VPC presets that need an object the lab lacks are unavailable", () => {
+  const cfg = JSON.parse(JSON.stringify(demo));
+  delete cfg.natGateways;
+  cfg.routeTables.find((r) => r.id === "rtb-app").routes = cfg.routeTables.find((r) => r.id === "rtb-app").routes.filter((r) => r.target !== "nat-a");
+  assert.equal(vkit.available(vpresets.find(([, p]) => p.id === "natgw-in")[1], cfg), false);
+  assert.doesNotThrow(() => vtech.validate(cfg));
 });

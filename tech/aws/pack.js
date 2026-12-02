@@ -84,7 +84,7 @@
   const variant=(id)=>{
     const f=Flavors.get(id)??Flavors.list()[0];
     return {...base,flavor:f.id,flavorLabel:f.label,title:f.title??base.title,flavors,forFlavor:variant,
-      ui:{...base.ui,...(f.tagline?{tagline:f.tagline}:{}),...(f.notes?{notes:f.notes}:{})},
+      ui:{...base.ui,...(f.tagline?{tagline:f.tagline}:{}),...(f.notes?{notes:f.notes}:{}),...(f.ui??{})},
       trace:(cfg,index,flow)=>Lab.trace(cfg,index,{...flow,flavor:f.id}),useCases:Packs.forFlavor(f.id)};
   };
   Core.registerTech(variant(flavors[0][0]));

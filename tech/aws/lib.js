@@ -146,6 +146,36 @@ const AwsLib = (() => {
     return {permit:false,rule:"no rule allows it (security groups have no deny rules: no match = drop)",tracked:false};
   }
 
+  // ---- Internet gateway (R20): one-to-one NAT between a private address and its public or Elastic IP ----
+  // dir "in": ip is the destination as the Internet sees it; dir "out": ip is the private source. A public NAT gateway's private
+  // address maps to its Elastic IP at the IGW (the NAT gateway itself translates only to its private address, R21).
+  function igwNat(cfg,index,igwId,dir,ip) {
+    const igw=index.igws.get(igwId), inVpc=(sn)=>index.subnets.get(sn)?.vpc===igw.vpc;
+    const insts=cfg.instances.filter((i)=>i.publicIp&&inVpc(i.subnet)), nats=(cfg.natGateways??[]).filter((n)=>inVpc(n.subnet));
+    if (dir==="in") {
+      const i=insts.find((x)=>x.publicIp===ip), n=nats.find((x)=>x.eip===ip);
+      if (i) return {from:ip,to:i.ip,inst:i,why:ip+" is the public IPv4 address of "+i.name+": the internet gateway translates the destination to its private address "+i.ip+" (one-to-one NAT, R20)."};
+      if (n) return {from:ip,to:n.ip,nat:n,why:ip+" is the Elastic IP of "+n.name+": the internet gateway translates it to the NAT gateway's private address "+n.ip+" (R20, R21)."};
+      return {from:ip,to:null,why:"No public address "+ip+" is associated with anything in this VPC: the internet gateway has nothing to translate it to."};
+    }
+    const i=insts.find((x)=>x.ip===ip), n=nats.find((x)=>x.ip===ip);
+    if (i) return {from:ip,to:i.publicIp,inst:i,why:"The internet gateway translates the source "+ip+" to "+i.name+"'s public IPv4 address "+i.publicIp+" (one-to-one NAT, R20); the instance itself only knows its private address."};
+    if (n) return {from:ip,to:n.eip,nat:n,why:"The internet gateway translates the NAT gateway's private address "+ip+" to its Elastic IP "+n.eip+" (R20, R21)."};
+    const who=cfg.instances.find((x)=>x.ip===ip);
+    return {from:ip,to:null,why:(who?who.name+" ("+ip+")":ip)+" has no public IPv4 address: the internet gateway has no one-to-one mapping for it, so the packet cannot reach the Internet (R20; where exactly AWS discards it is not documented, ≈ 10)."};
+  }
+  // ---- NAT gateway (R21): source NAT (PAT) to its private address; no inbound connections; 350 s idle → RST ----
+  // The port is illustrative and deterministic (≈: AWS documents only the 1024-65535 range).
+  const natPort=(p)=>{let h=2166136261;for (const ch of p.src+":"+p.sport+">"+p.dst+":"+p.dport) h=Math.imul(h^ch.charCodeAt(0),16777619)>>>0;return 1024+h%64512;};
+  function natgw(cfg,index,natId,pkt,{inbound=false,idle=false}={}) {
+    const n=index.natGateways.get(natId);
+    if (inbound) return {action:"drop",nat:n,why:n.name+" does not accept unsolicited inbound connections: it only translates connections initiated from inside the VPC (R21). Nothing behind it is reachable from the Internet by its Elastic IP."};
+    if (idle) return {action:"rst",nat:n,why:"The connection was idle for 350 seconds or more: "+n.name+" timed it out, and it answers a packet that tries to continue it with a TCP RST (not a FIN). The IdleTimeoutCount metric counts it (R21)."};
+    const port=pkt.proto==="icmp"?null:natPort(pkt);
+    return {action:"translate",nat:n,src:n.ip,port,why:n.name+" translates the source "+pkt.src+(port?":"+pkt.sport:"")+" to its own private address "+n.ip+(port?":"+port+" (a port from 1024-65535, ≈ the value)":"")+
+      "; the internet gateway then maps "+n.ip+" to the Elastic IP "+n.eip+" (R21). Replies come back to "+n.ip+" and are translated back to "+pkt.src+"."};
+  }
+
   // ---- MTU (R5, R6, R7; EC2 9001) ----
   // segment: "tgw:vpc" | "tgw:dxgw" | "tgw:vpn" | "vpn" | "vif:<id>" | "ec2:<instance>"
   function pathMtu(cfg,index,segment,{size,df=true}) {
@@ -209,12 +239,13 @@ const AwsLib = (() => {
   };
   // The VPC Flow Logs default record (version 2) for a rejected packet on an ENI (R17); packets, bytes, start and end are illustrative.
   const protoNum={tcp:6,udp:17,icmp:1};
-  const flowLog=(cfg,eni,p)=>"2 "+cfg.account+" "+eni+" "+p.src+" "+p.dst+" "+(p.proto==="icmp"?"0 0":p.sport+" "+p.dport)+" "+protoNum[p.proto]+" 1 "+(p.bytes??60)+" 1764673200 1764673260 REJECT OK (packets, bytes, start and end ≈)";
+  // action ACCEPT: a packet the ENI's security group and NACL let through, dropped later by something flow logs do not see.
+  const flowLog=(cfg,eni,p,action="REJECT")=>"2 "+cfg.account+" "+eni+" "+p.src+" "+p.dst+" "+(p.proto==="icmp"?"0 0":p.sport+" "+p.dport)+" "+protoNum[p.proto]+" 1 "+(p.bytes??60)+" 1764673200 1764673260 "+action+" OK (packets, bytes, start and end ≈)";
   // A TGW flow log record's identifying fields and the loss counter (R18); the counts are illustrative.
   const tgwFlowLog=(tgw,att,p,counter)=>"tgw-id "+tgw.awsId+" · tgw-attachment-id "+att.awsId+" · srcaddr "+p.src+" · dstaddr "+p.dst+" · "+counter+" 1 (≈ count)";
 
   return {RANK,x,spi,stacks,node,flowLog,tgwFlowLog,faults,vifUp,activeTunnel,pathUp,SOURCES,sourceName,vgwRoutes,vgwSelect,routesOf,vpcRoute,tgwRoutes,tgwRoute,typeName,
-    nacl,naclApplies,tgwSubnetNacl,naclRuleText,sg,pathMtu,espSize,covers};
+    nacl,naclApplies,tgwSubnetNacl,naclRuleText,sg,igwNat,natgw,pathMtu,espSize,covers};
 })();
 
 if (typeof module!=="undefined") module.exports=AwsLib;

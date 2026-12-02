@@ -80,10 +80,16 @@ const AwsConfig = (() => {
       {id:"sn-tgw-a",awsId:"subnet-0a01b2c3d4e5f6a70",vpc:"vpc-app",name:"tgw-a",cidr:"10.20.0.0/28",az:"eu-central-1a",routeTable:"rtb-app",nacl:"acl-tgw"},
       {id:"sn-tgw-b",awsId:"subnet-0a02b2c3d4e5f6a70",vpc:"vpc-app",name:"tgw-b",cidr:"10.20.0.16/28",az:"eu-central-1b",routeTable:"rtb-app",nacl:"acl-tgw"},
       {id:"sn-app-a",awsId:"subnet-0a11b2c3d4e5f6a70",vpc:"vpc-app",name:"app-a",cidr:"10.20.1.0/24",az:"eu-central-1a",routeTable:"rtb-app",nacl:"acl-app"},
-      {id:"sn-app-b",awsId:"subnet-0a12b2c3d4e5f6a70",vpc:"vpc-app",name:"app-b",cidr:"10.20.2.0/24",az:"eu-central-1b",routeTable:"rtb-app",nacl:"acl-app"},
+      {id:"sn-app-b",awsId:"subnet-0a12b2c3d4e5f6a70",vpc:"vpc-app",name:"app-b",cidr:"10.20.2.0/24",az:"eu-central-1b",routeTable:"rtb-app-b",nacl:"acl-app"},
+      // Inside the VPC: a public subnet (Web-1, the NAT gateway, NVA-1) and a database subnet.
+      {id:"sn-pub-a",awsId:"subnet-0a13b2c3d4e5f6a70",vpc:"vpc-app",name:"pub-a",cidr:"10.20.10.0/24",az:"eu-central-1a",routeTable:"rtb-pub",nacl:"acl-pub"},
+      {id:"sn-db-a",awsId:"subnet-0a14b2c3d4e5f6a70",vpc:"vpc-app",name:"db-a",cidr:"10.20.20.0/24",az:"eu-central-1a",routeTable:"rtb-app",nacl:"acl-db"},
       {id:"sn-leg-a",awsId:"subnet-0a51b2c3d4e5f6a71",vpc:"vpc-legacy",name:"leg-a",cidr:"10.50.1.0/24",az:"eu-central-1a",routeTable:"rtb-legacy",nacl:"acl-legacy"}],
     routeTables:[
-      {id:"rtb-app",awsId:"rtb-0a71b2c3d4e5f6a70",vpc:"vpc-app",routes:[{prefix:"10.10.0.0/16",target:"tgw1"}],propagate:[]},
+      {id:"rtb-app",awsId:"rtb-0a71b2c3d4e5f6a70",vpc:"vpc-app",routes:[{prefix:"10.10.0.0/16",target:"tgw1"},{prefix:"0.0.0.0/0",target:"nat-a"},{prefix:"172.16.0.0/16",target:"nva1"}],propagate:[]},
+      // app-b keeps a default route to the IGW although App-3 has no public address: the "public route, private address" trap.
+      {id:"rtb-app-b",awsId:"rtb-0a72b2c3d4e5f6a70",vpc:"vpc-app",routes:[{prefix:"10.10.0.0/16",target:"tgw1"},{prefix:"0.0.0.0/0",target:"igw1"}],propagate:[]},
+      {id:"rtb-pub",awsId:"rtb-0a73b2c3d4e5f6a70",vpc:"vpc-app",routes:[{prefix:"0.0.0.0/0",target:"igw1"}],propagate:[]},
       {id:"rtb-legacy",awsId:"rtb-0a75b2c3d4e5f6a71",vpc:"vpc-legacy",routes:[],propagate:["vgw1"]}],
     nacls:[
       {id:"acl-app",awsId:"acl-0a81b2c3d4e5f6a70",vpc:"vpc-app",
@@ -91,13 +97,24 @@ const AwsConfig = (() => {
           {rule:120,proto:"icmp",cidr:"10.10.0.0/16",action:"allow"},
           {rule:130,proto:"udp",ports:"53",cidr:"10.10.0.0/16",action:"allow"},{rule:140,proto:"tcp",ports:"53",cidr:"10.10.0.0/16",action:"allow"}],
         outbound:[allIn("0.0.0.0/0")]},
+      // acl-pub: rule 90 denies a scanner before rule 100 allows HTTPS (first match by number, R13); 110 lets replies and the NAT
+      // gateway's return traffic in (ephemeral 1024-65535); 120 allows the VPC.
+      {id:"acl-pub",awsId:"acl-0a83b2c3d4e5f6a70",vpc:"vpc-app",
+        inbound:[{rule:90,proto:"all",cidr:"198.51.100.66/32",action:"deny"},{rule:100,proto:"tcp",ports:"443",cidr:"0.0.0.0/0",action:"allow"},
+          {rule:110,proto:"tcp",ports:"1024-65535",cidr:"0.0.0.0/0",action:"allow"},{rule:120,proto:"all",cidr:"10.20.0.0/16",action:"allow"}],
+        outbound:[allIn("0.0.0.0/0")]},
+      {id:"acl-db",awsId:"acl-0a84b2c3d4e5f6a70",vpc:"vpc-app",inbound:[{rule:100,proto:"tcp",ports:"5432",cidr:"10.20.0.0/16",action:"allow"}],outbound:[allIn("0.0.0.0/0")]},
       {id:"acl-tgw",awsId:"acl-0a82b2c3d4e5f6a70",vpc:"vpc-app",inbound:[allIn("0.0.0.0/0")],outbound:[allIn("0.0.0.0/0")]},
       {id:"acl-legacy",awsId:"acl-0a85b2c3d4e5f6a71",vpc:"vpc-legacy",
         inbound:[{rule:100,proto:"tcp",ports:"443",cidr:"10.10.0.0/16",action:"allow"},{rule:110,proto:"tcp",ports:"1024-65535",cidr:"0.0.0.0/0",action:"allow"}],
         outbound:[allIn("0.0.0.0/0")]}],
     securityGroups:[
       {id:"sg-app",awsId:"sg-0a91b2c3d4e5f6a70",vpc:"vpc-app",name:"sg-app",
-        inbound:[{proto:"tcp",ports:"443",source:"10.10.0.0/16"},{proto:"icmp",source:"10.10.0.0/16"}],outbound:[{proto:"all",dest:"0.0.0.0/0"}]},
+        inbound:[{proto:"tcp",ports:"443",source:"10.10.0.0/16"},{proto:"icmp",source:"10.10.0.0/16"},{proto:"tcp",ports:"8080",source:"sg-web"},{proto:"tcp",ports:"443",source:"sg-app"}],
+        outbound:[{proto:"all",dest:"0.0.0.0/0"}]},
+      {id:"sg-web",awsId:"sg-0a96b2c3d4e5f6a70",vpc:"vpc-app",name:"sg-web",inbound:[{proto:"tcp",ports:"443",source:"0.0.0.0/0"}],outbound:[{proto:"all",dest:"0.0.0.0/0"}]},
+      {id:"sg-db",awsId:"sg-0a97b2c3d4e5f6a70",vpc:"vpc-app",name:"sg-db",inbound:[{proto:"tcp",ports:"5432",source:"sg-app"}],outbound:[{proto:"all",dest:"0.0.0.0/0"}]},
+      {id:"sg-nva",awsId:"sg-0a98b2c3d4e5f6a70",vpc:"vpc-app",name:"sg-nva",inbound:[{proto:"all",source:"10.20.0.0/16"}],outbound:[{proto:"all",dest:"0.0.0.0/0"}]},
       {id:"sg-legacy",awsId:"sg-0a95b2c3d4e5f6a71",vpc:"vpc-legacy",name:"sg-legacy",
         inbound:[{proto:"tcp",ports:"443",source:"10.10.0.0/16"},{proto:"tcp",ports:"22",source:"10.10.0.0/16"}],outbound:[{proto:"all",dest:"0.0.0.0/0"}]},
       {id:"sg-resolver",awsId:"sg-0a93b2c3d4e5f6a70",vpc:"vpc-app",name:"sg-resolver",
@@ -105,11 +122,19 @@ const AwsConfig = (() => {
     instances:[
       {id:"app1",awsId:"i-0a61b2c3d4e5f6a70",name:"App-1",subnet:"sn-app-a",ip:"10.20.1.10",eni:"eni-0d61a2b3c4d5e6f70",mac:"02:1a:2b:3c:4d:61",sgs:["sg-app"],srcDestCheck:true,mtu:9001,os:"linux"},
       {id:"app2",awsId:"i-0a62b2c3d4e5f6a70",name:"App-2",subnet:"sn-app-a",ip:"10.20.1.11",eni:"eni-0d62a2b3c4d5e6f70",mac:"02:1a:2b:3c:4d:62",sgs:["sg-app"],srcDestCheck:true,mtu:9001,os:"linux"},
+      {id:"web1",awsId:"i-0a63b2c3d4e5f6a70",name:"Web-1",subnet:"sn-pub-a",ip:"10.20.10.20",publicIp:"203.0.113.20",eni:"eni-0d63a2b3c4d5e6f70",mac:"02:1a:2b:3c:4d:20",sgs:["sg-web"],srcDestCheck:true,mtu:9001,os:"linux"},
+      {id:"db1",awsId:"i-0a64b2c3d4e5f6a70",name:"DB-1",subnet:"sn-db-a",ip:"10.20.20.10",eni:"eni-0d64a2b3c4d5e6f70",mac:"02:1a:2b:3c:4d:30",sgs:["sg-db"],srcDestCheck:true,mtu:9001,os:"linux"},
+      {id:"app3",awsId:"i-0a65b2c3d4e5f6a70",name:"App-3",subnet:"sn-app-b",ip:"10.20.2.30",eni:"eni-0d65a2b3c4d5e6f70",mac:"02:1a:2b:3c:4d:65",sgs:["sg-app"],srcDestCheck:true,mtu:9001,os:"linux"},
+      // NVA-1: an appliance the route table sends 172.16.0.0/16 to; its source/destination check is still on (R22).
+      {id:"nva1",awsId:"i-0a66b2c3d4e5f6a70",name:"NVA-1",subnet:"sn-pub-a",ip:"10.20.10.60",eni:"eni-0d66a2b3c4d5e6f70",mac:"02:1a:2b:3c:4d:66",sgs:["sg-nva"],srcDestCheck:true,mtu:9001,os:"linux"},
       {id:"legacy1",awsId:"i-0a51b2c3d4e5f6a71",name:"Legacy-1",subnet:"sn-leg-a",ip:"10.50.1.20",eni:"eni-0d51a2b3c4d5e6f71",mac:"02:1a:2b:3c:50:14",sgs:["sg-legacy"],srcDestCheck:true,mtu:9001,os:"linux"}],
     // DNS: one name with a private answer (private hosted zone) and a public one (public zone); the Resolver inbound endpoint.
     dns:{records:[{id:"app-dns",name:"app.corp.example",private:"10.20.1.10",public:"203.0.113.30"}],
       resolver:{inbound:["10.20.1.53","10.20.2.53"],securityGroup:"sg-resolver",domain:"corp.example"}},
-    internet:{hosts:[]},
+    // Inside the VPC: the internet gateway (one-to-one NAT for public addresses, R20) and a public NAT gateway with its Elastic IP (R21).
+    igws:[{id:"igw1",awsId:"igw-0c11a2b3c4d5e6f70",name:"IGW-1",vpc:"vpc-app"}],
+    natGateways:[{id:"nat-a",awsId:"nat-0a21b2c3d4e5f6a70",name:"NAT-A",subnet:"sn-pub-a",ip:"10.20.10.50",eip:"203.0.113.40",allocation:"eipalloc-0e41a2b3c4d5e6f70",eni:"eni-0d71a2b3c4d5e6f70"}],
+    internet:{hosts:[{id:"client1",name:"Client",ip:"198.51.100.7"},{id:"scan1",name:"Scanner",ip:"198.51.100.66"}]},
     // Mistakes: applied only when the matching option is set; the sample itself is healthy.
     mistakes:{
       staticOverride:{routeTable:"rt-vpc",prefix:"10.10.0.0/16",attachment:"att-vpn"},
@@ -157,6 +182,8 @@ const AwsConfig = (() => {
     register("vpcs",list(cfg.vpcs,"vpcs",1),"vpcs"); register("subnets",list(cfg.subnets,"subnets",1),"subnets");
     register("routeTables",list(cfg.routeTables,"routeTables",1),"routeTables"); register("nacls",list(cfg.nacls,"nacls",1),"nacls");
     register("sgs",list(cfg.securityGroups,"securityGroups",1),"securityGroups"); register("instances",list(cfg.instances,"instances",1),"instances");
+    // Optional (Inside the VPC): internet gateways, NAT gateways, Internet hosts.
+    register("igws",cfg.igws??[],"igws"); register("natGateways",cfg.natGateways??[],"natGateways"); register("internetHosts",cfg.internet?.hosts??[],"internet.hosts");
     register("tgwRts",cfg.tgws.flatMap((t)=>list(t.routeTables,"tgws "+t.id+".routeTables")),"TGW route tables");
     register("attachments",cfg.tgws.flatMap((t)=>list(t.attachments,"tgws "+t.id+".attachments")),"TGW attachments");
     check(index.onpremDevices.size===3&&["core","firewall","ce"].every((r)=>O.devices.filter((d)=>d.role===r).length===1),"onprem.devices: one core, one firewall and one ce.");
@@ -321,7 +348,26 @@ const AwsConfig = (() => {
       check(mac(i.mac),"instance "+i.name+": the ENI MAC is written in colon form, as AWS prints it (R30).");
       check(text(i.eni,40)&&text(i.awsId,40)&&integer(i.mtu,576,9001),"instance "+i.name+": eni, awsId and mtu.");
       for (const g of list(i.sgs,"instance "+i.name+".sgs",1,5)) check(index.sgs.get(g)?.vpc===s.vpc,"instance "+i.name+": security group "+g+" does not exist in "+s.vpc+".");
+      check(i.srcDestCheck===undefined||typeof i.srcDestCheck==="boolean","instance "+i.name+": srcDestCheck is true or false (R22).");
     }
+    // ---- Internet gateways, NAT gateways (R20, R21) and public addresses: each public address maps to one private address ----
+    const pubs=new Map(), pub=(ip,who)=>{ check(ipv4(ip),who+": "+ip+" is not an IPv4 address."); check(!pubs.has(ip),"Public address "+ip+" is used twice ("+pubs.get(ip)+", "+who+")."); pubs.set(ip,who); };
+    for (const g of index.igws.values()) {
+      check(text(g.name,32)&&text(g.awsId,40)&&index.vpcs.has(g.vpc),"internet gateway "+g.id+": a name, an awsId and an existing VPC.");
+      check([...index.igws.values()].filter((x)=>x.vpc===g.vpc).length===1,"VPC "+g.vpc+" has more than one internet gateway (one per VPC).");
+    }
+    for (const n of index.natGateways.values()) {
+      const s=index.subnets.get(n.subnet);
+      check(text(n.name,32)&&text(n.awsId,40)&&text(n.eni,40)&&s,"NAT gateway "+n.id+": a name, an awsId, an eni and an existing subnet.");
+      check(ipv4(n.ip)&&inPrefix(parsePrefix(s.cidr),ipNumber(n.ip)),"NAT gateway "+n.name+": "+n.ip+" is not inside subnet "+s.id+" ("+s.cidr+").");
+      const why=reserved(s,n.ip);
+      check(!why,"NAT gateway "+n.name+": "+n.ip+" is "+why+" in subnet "+s.id+" (R19).");
+      check(!ips.has(s.vpc+" "+n.ip),"NAT gateway "+n.name+": "+n.ip+" is used by "+ips.get(s.vpc+" "+n.ip)?.name+".");
+      check([...index.igws.values()].some((g)=>g.vpc===s.vpc),"NAT gateway "+n.name+": a public NAT gateway needs an internet gateway in its VPC.");
+      pub(n.eip,"NAT gateway "+n.name);
+    }
+    for (const i of cfg.instances) if (i.publicIp!==undefined) pub(i.publicIp,"instance "+i.name);
+    for (const h of index.internetHosts.values()) check(text(h.name,32)&&ipv4(h.ip)&&!cfg.vpcs.some((v)=>inPrefix(parsePrefix(v.cidr),ipNumber(h.ip))),"internet host "+h.id+": a name and an IPv4 address outside every VPC.");
     // ---- Transit gateways (R4) and VGWs ----
     for (const t of cfg.tgws) {
       check(text(t.name,32)&&integer(t.asn,1,4294967295),"TGW "+t.id+" needs a name and an ASN.");
