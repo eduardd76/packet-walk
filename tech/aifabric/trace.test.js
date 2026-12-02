@@ -163,6 +163,44 @@ test("CRC on a bad optic: discarded on receipt, PFC cannot help", () => {
   assert.match(step(r, "classify").detail, /go-back-N/i);
 });
 
+// ---- PFC: hop by hop, upstream, the whole priority on the link (victim flows) ----
+const blockedLink = (r, a, b) => r.links.find(([x, y, k]) => (x === a && y === b || x === b && y === a) && k?.kind === "blocked");
+
+test("PFC victim: the spine holds TC3 toward SU2-Rail5; the leaf paused it, the packet to idle C·GPU5 waits", () => {
+  const r = tr({source: "a-g5", destination: "c-g5", srcPort: PORTS.a5c5.s1, unavailableSpine: "state:pfc-1"});
+  assert.equal(r.outcome, "deliver");
+  assert.deepEqual(ids(r), ["ingress", "classify", "lookup", "transit", "queue", "deliver", "pause", "pause-2"]);
+  assert.equal(step(r, "transit").badge.text, "PAUSED p3");
+  assert.equal(step(r, "pause").at, "su2-r5");
+  assert.equal(step(r, "pause").from, "queue");
+  assert.equal(step(r, "pause-2").at, "s1");
+  assert.equal(step(r, "pause-2").hop, true);
+  for (const id of ["pause", "pause-2"]) assert.equal(step(r, id).leg, 3);
+  assert.match(step(r, "pause").detail, /upstream/);
+  assert.match(step(r, "pause-2").detail, /victim/);
+  const k = blockedLink(r, "s1", "su2-r5");
+  assert.ok(k, "the paused link is drawn blocked");
+  assert.equal(k[2].at, "s1");
+  assert.equal(r.deliverText, "Delivered to C·GPU5 after the pause");
+});
+
+test("PFC spread: the pause reaches the source leaf and the senders' NIC", () => {
+  const r = tr({source: "a-g5", destination: "c-g5", srcPort: PORTS.a5c5.s1, unavailableSpine: "state:pfc-3"});
+  assert.deepEqual(ids(r).slice(-4), ["pause", "pause-2", "pause-3", "pause-4"]);
+  assert.equal(step(r, "pause-3").at, "su1-r5");
+  assert.equal(step(r, "pause-4").at, "a-nic5");
+  assert.ok(blockedLink(r, "s1", "su1-r5"));
+  assert.ok(blockedLink(r, "a-nic5", "su1-r5"));
+});
+
+test("PFC on another spine: this QP hashes to Spine-3, the paused link is not on its path", () => {
+  const r = tr({source: "a-g5", destination: "c-g5", srcPort: PORTS.a5c5.s3, unavailableSpine: "state:pfc-1"});
+  assert.equal(r.outcome, "deliver");
+  assert.ok(!ids(r).some((i) => i.startsWith("pause")));
+  assert.equal(step(r, "transit").at, "s3");
+  assert.match(step(r, "lookup").detail, /Spine-1 → SU2-Rail5.*not on this path/);
+});
+
 test("storage shares the no-drop class with the GPUs", () => {
   const r = tr({source: "stor1", destination: "a-g0"});
   assert.equal(r.outcome, "deliver");
