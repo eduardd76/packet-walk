@@ -4,8 +4,10 @@ Copyright 2026 Eduard Dulharu
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 Packet Walk is an independent, community project. It is not affiliated with, endorsed by,
-or sponsored by Cisco Systems, Inc. or any other vendor. Cisco, Cisco ACI, APIC, and NX-OS
-are trademarks of Cisco Systems, Inc. Other product names are trademarks of their respective
+or sponsored by Cisco Systems, Inc. or any other vendor. Cisco, Cisco ACI, APIC, Nexus
+and NX-OS are trademarks of Cisco Systems, Inc. NVIDIA, ConnectX, BlueField, Spectrum-X,
+Cumulus, NVLink, NVSwitch and NCCL are trademarks of NVIDIA Corporation. InfiniBand is a
+trademark of the InfiniBand Trade Association. Other product names are trademarks of their respective
 owners and are used only to describe compatibility.
 
 The simulator models forwarding behaviour for teaching. It contains no vendor software
