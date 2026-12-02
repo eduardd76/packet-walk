@@ -18,9 +18,9 @@ const presets = kit.packs.flatMap((u) => u.presets.map((p) => [u, p]));
 const ONPREM = new Set(demo.onprem.devices.map((d) => d.id));
 const fact = (s, key) => s?.facts.find(([k]) => k === key)?.[1];
 
-test("AWS is the ninth vendor, registered last; Hybrid VPC is its technology with the Hybrid and Inside-the-VPC flavors", () => {
-  assert.equal(PacketWalk.vendors().at(-1), "AWS");
-  assert.equal(PacketWalk.vendors().length, 9);
+test("AWS is a vendor; Hybrid VPC is its technology with the Hybrid and Inside-the-VPC flavors", () => {
+  assert.ok(PacketWalk.vendors().includes("AWS"));
+  assert.equal(PacketWalk.vendors().length, 10, "nine vendors plus NVIDIA (AI Fabric dialect)");
   assert.deepEqual(PacketWalk.techsFor("AWS").map((t) => [t.id, t.name, t.title]), [["aws", "Hybrid VPC", "AWS hybrid packet walk"]]);
   assert.deepEqual(PacketWalk.flavors("aws"), [["hybrid", "Hybrid (DX · VPN · TGW)"], ["vpc", "Inside the VPC"]]);
   // A flavor's script loads after hybrid.js and before model.js (it registers itself in AwsFlavors).

@@ -81,7 +81,7 @@ const AiPacks = (() => {
         "ethtool -S enp6s0f0 | grep rx_crc_errors_phy  ({servers.b.name}: the stomped frames it discarded)",
         "show interface ethernet1/1 transceiver details  (optic power and alarms)"]},
     {id:"failures",group:"Failures and separation",title:"Failures and separation",
-      summary:"A spine down: BGP withdraws its routes and ECMP rehashes onto the others. Storage marked with the RoCE DSCP shares the no-drop class with the collectives: a separate network or class keeps them apart.",
+      summary:"A spine down: the leaves remove it as a next hop when its links go down (or BFD or the BGP hold timer fires), and ECMP rehashes onto the others. Storage marked with the RoCE DSCP shares the no-drop class with the collectives: a separate network or class keeps them apart.",
       presets:[
         {id:"spine-down",label:"A·GPU3 → C·GPU3, Spine-2 down",flow:f("a-g3","c-g3",PORTS.a3c3.s2,{unavailableSpine:"down:s2"})},
         {id:"storage-tc3",label:"Storage-1 → A·GPU0",flow:f("stor1","a-g0",PORTS.stor)}],
@@ -109,7 +109,52 @@ const AiPacks = (() => {
       ...cfg.leaves.map(({id})=>({type:"leaves",id})).filter(({id})=>find(cfg,"leaves",id)),...cfg.spines.map(({id})=>({type:"spines",id}))];
   }
 
-  return {PORTS,...Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,entitiesFor})};
+  // NVIDIA Cumulus Linux (NVUE): words, verify commands and the presets with no NVIDIA source (dialects.js has the rulings).
+  const NO_FLOWLET="Cumulus Linux has no flowlet mode: its adaptive routing (Spectrum-4) decides per packet, not at idle gaps. See the adaptive routing presets.";
+  const cumulus={
+    labels:{"hot-uplink-dlb-nogap":"… flowlet mode, no idle gap","hot-uplink-dlb":"… flowlet mode after an idle gap","hot-uplink-spray":"… with adaptive routing (ConnectX-7)",
+      "spray-supernic":"A·GPU1 → D·GPU1, adaptive routing to a SuperNIC","selective-spray":"A·GPU1 → D·GPU1, adaptive routing, RoCE only","pinning":"A·GPU1 → C·GPU1, a port pinned to one uplink","dscp-24":"A·GPU5 → B·GPU5, leaf maps DSCP 24","incast":"A·GPU5 → D·GPU5, incast above the min-threshold","ecn-below":"A·GPU5 → D·GPU5, below the min-threshold","ecn-kmax":"A·GPU5 → D·GPU5, above the max-threshold","dscp-24-drop":"… and traffic class 0 is full"},
+    unavailable:{"hot-uplink-dlb-nogap":NO_FLOWLET,"hot-uplink-dlb":NO_FLOWLET,
+      "high-entropy":"Cumulus Linux's ECMP hash fields (nv show system forwarding ecmp-hash) have no RoCEv2 BTH field. A second QP (its own UDP source port) or adaptive routing spreads the QPs instead.",
+      "pinning":"Cumulus Linux documents no pinning of a server port to one uplink."},
+    packs:{
+      rails:{verify:["nv show vrf default router rib ipv4 route 172.16.3.4/31  ({leaves.su1-r3.name}: C·mlx5_3's /31 via each spine, eBGP ECMP; B·mlx5_3's /31 is connected)",
+        "nv show vrf default router bgp neighbor  (every rail leaf: one eBGP session per spine)",
+        "nvidia-smi topo -m  ({servers.a.name}: GPU ↔ GPU over NVLink, GPU ↔ NIC on the same PCIe switch)",
+        "NCCL_DEBUG=INFO  (NCCL logs the rings and trees it builds and whether PXN is used; NCCL_PXN_DISABLE=0 is the default)"]},
+      ecn:{summary:"An incast fills the queue toward D·GPU5. Between the ECN min- and max-threshold the switch marks some packets CE; above the max-threshold every ECN-capable packet. The receiving NIC sends a CNP to each sender's QP, in the strict CNP class; each sender cuts its rate.",
+        verify:["nv show qos roce  (mode lossless; congestion-control ECN on traffic class 3 with min-threshold, max-threshold and probability: the defaults are 146.48 KB, 1.43 MB and 100, the lab uses 150 KB, 3000 KB and 7)",
+        "nv show interface swp2 qos roce counters  ({leaves.su2-r5.name}: tx-ecn-stats ecn-marked-packets, tx-roce-stats buffer usage ≈)",
+        "cat /sys/class/infiniband/mlx5_5/ports/1/hw_counters/np_cnp_sent  ({servers.d.name}: CNPs sent)",
+        "cat /sys/class/infiniband/mlx5_5/ports/1/hw_counters/rp_cnp_handled  ({servers.a.name} and {servers.b.name}: CNPs handled)"]},
+      lb:{title:"Load balancing: hash collisions and adaptive routing",
+        summary:"Two elephant QPs hash onto the same leaf uplink while the others sit idle: CE on the uplink, PFC back to the server port, a victim flow. Adaptive routing (Spectrum-4, off by default) sends each eligible RoCE packet to the less loaded uplink: no collision, but the receiver must place packets out of order (a SuperNIC). A second QP gives the hash another UDP source port.",
+        verify:["sudo cl-ecmpcalc -i swp1 -s 172.16.1.1 -d 172.16.1.5 -p udp --sport 49155 --dport 4791  ({leaves.su1-r1.name}: the uplink an ECMP flow takes)",
+        "nv show system forwarding ecmp-hash  (source-port on: the UDP source port is in the hash)",
+        "nv show router adaptive-routing  (state enabled; per uplink: nv show interface swp34 router adaptive-routing)",
+        "nv show interface swp34 qos roce counters  ({leaves.su1-r1.name}: the uplink to {spines.s2.name}, tx-ecn-stats)"]},
+      pfc:{verify:["nv show interface swp2 counters qos pfc-stats  (switch-priority 3: rx-pause-frames and tx-pause-frames, who pauses whom)",
+        "nv show interface swp2 qos pfc-watchdog  (enabled; traffic class 3 status OK or DEADLOCK, deadlock-count)",
+        "nv show qos pfc-watchdog  (polling interval 100 ms, robustness 3)",
+        "ethtool -S enp6s0f0 | grep prio3_pause  ({servers.a.name}: PAUSE frames received)"]},
+      lossless:{summary:"A DSCP mismatch (one leaf's map hand-edited to 24, 26 on the NICs) puts RoCE in the lossy traffic class 0: fine until that queue fills, then tail drops. A bad optic corrupts frames: PFC is about congestion and cannot help. RoCE recovers with NAK and go-back-N.",
+        verify:["nv show interface swp1 qos roce status  ({leaves.su1-r5.name}: the PCP/DSCP → switch priority map, the roce and cnp rows)",
+        "nv show interface swp2 counters qos egress-queue-stats  (traffic-class 0: tx-uc-buffer-discards)",
+        "nv show interface swp1 counters errors  (FCS errors on the port from the bad optic)",
+        "ethtool -S enp6s0f0 | grep rx_crc_errors_phy  ({servers.b.name}: the stomped frames it discarded)"]},
+      failures:{verify:["nv show vrf default router bgp neighbor  (the sessions to the spine that is down are not Established)",
+        "nv show vrf default router rib ipv4 route  (3 next hops instead of 4 for every remote /31)",
+        "nv show interface swp9 qos roce counters  ({leaves.su1-r0.name}: {storage.stor1.name} counted as RoCE)"]},
+    },
+  };
+  const kit=(d)=>{
+    if (d!=="cumulus") return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,entitiesFor});
+    const o=cumulus, dPacks=packs.map((u)=>({...u,...(o.packs[u.id]??{}),presets:u.presets.map((p)=>({...p,label:o.labels[p.id]??p.label}))}));
+    return Core.useCaseKit({schema,typeLabels,packs:dPacks,available:(p,cfg)=>!o.unavailable[p.id]&&available(p,cfg),resolveFlow,entitiesFor,
+      unavailableReason:(p)=>o.unavailable[p.id]});
+  };
+  const kits={nxos:kit("nxos"),cumulus:kit("cumulus")};
+  return {PORTS,...kits.nxos,forDialect:(d)=>kits[d]??kits.nxos};
 })();
 
 if (typeof module!=="undefined") module.exports=AiPacks;
