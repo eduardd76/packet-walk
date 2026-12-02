@@ -104,7 +104,7 @@ const AwsOnprem = (() => {
       add(core.id,"ingress","Route",core.name+": "+best.prefix+" is connected",head+"The longest match is "+routeText(cfg,best)+(bgp?"; it beats "+routeText(cfg,bgp)+" on prefix length (and a connected route has AD 0).":".")+" The packet never leaves the data centre.",
         [["Interface",svi.name],["Route",routeText(cfg,best)],...(others?[["Other routes",others]]:[]),...dnsFact],routeCheck,{},{read:{ip:["dst"]}});
       add(core.id,"deliver","Deliver",core.name+": deliver on "+best.iface,core.name+" ARPs for "+f.dstIp+" on "+best.iface+" and delivers the packet"+(target?" to "+target.name:"")+". AWS never sees it: the VPC that uses the same addresses is unreachable from this data centre for "+best.prefix+", whatever BGP advertises.",
-        [["Interface",best.iface],["Destination",f.dstIp+(target?" ("+target.name+", "+target.mac+")":"")]],ck(core.name,"show ip arp "+f.dstIp,"Internet "+f.dstIp+" … ARPA "+best.iface+(target?": "+target.mac:""),true),{},
+        [["Interface",best.iface],["Destination",f.dstIp+(target?" ("+target.name+", "+target.mac+")":"")]],ck(core.name,"show ip arp "+f.dstIp,"an ARP entry for "+f.dstIp+" on "+best.iface+" (Internet "+f.dstIp+", age, hardware address, ARPA)",true),{},
         {stack:[x.eth(core.name+" "+best.iface+" MAC",target?.mac??"the host's MAC",target?["src"]:["src","dst"]),...x.inner(stack)],read:{eth:["dst"]}});
       return done({outcome:"deliver",deliverText:"Delivered on-prem to "+(target?.name??f.dstIp)+" ("+best.iface+")",arrival});
     }
@@ -232,7 +232,7 @@ const AwsOnprem = (() => {
       [["Route","C "+net(svi.ip)+" is directly connected, "+svi.name]],ck(core.name,"show ip route "+f.dstIp,"Routing entry for "+net(svi.ip)+": directly connected, via "+svi.name),{},
       {stack:[x.eth(core.name+" "+svi.name+" MAC",host.mac,["src"]),...x.inner(stack)],read:{ip:["dst"]}});
     add(core.id,"deliver","Deliver",core.name+": deliver to "+host.name,core.name+" sends the frame on VLAN "+host.vlan+" to "+host.name+" ("+host.mac+").",[["Host",host.name+" · "+host.ip+" · "+host.mac],["VLAN",String(host.vlan)]],
-      ck(core.name,"show ip arp "+f.dstIp,"Internet "+f.dstIp+" … "+host.mac+" ARPA "+svi.name,true),{},{read:{eth:["dst"]}});
+      ck(core.name,"show ip arp "+f.dstIp,"an ARP entry for "+f.dstIp+" on "+svi.name+" (Internet "+f.dstIp+", age, hardware address, ARPA)",true),{},{read:{eth:["dst"]}});
     return done({outcome:"deliver",session:newSession});
   }
 

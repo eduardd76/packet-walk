@@ -60,3 +60,20 @@ test("FW-1 sessions are bound to the zone pair", () => {
   assert.deepEqual([fresh.action, fresh.sessionHit], ["inspect", false]);
   assert.equal(Onprem.firewall(demo, {from: "AWS-DX", to: "INSIDE"}, {...synAck, sport: 51001, dport: 22, flags: "SYN"}, null).action, "drop");
 });
+
+test("the AWS steps with a fake on-prem equal the stitched run's AWS steps", () => {
+  const Lab = require("./model.js");
+  const run = Lab.trace(demo, index, {flavor: "hybrid", source: "srv1", destination: "app1", protocol: "TCP", srcPort: 51000, dstPort: 443});
+  // A hand-built arrival (what any on-prem router would put on VLAN 801) and a hand-written advertise list.
+  const arrival = [
+    {id: "eth", name: "Ethernet", group: "Original packet", fields: [["src", "router MAC"], ["dst", "AWS VIF MAC"]], desc: ["src", "dst"]},
+    {id: "dot1q", name: "802.1Q", group: "Direct Connect VIF", fields: [["VLAN", "801"]]},
+    {id: "ip", name: "IP", group: "Original packet", fields: [["src", "10.10.20.15"], ["dst", "10.20.1.10"], ["protocol", "6 (TCP)"], ["length", "60"], ["flags", "DF"]], approx: ["length"]},
+    {id: "l4", name: "TCP", group: "Original packet", fields: [["ports", "51000 → 443"], ["flags", "SYN"], ["MSS", "1460"]]}];
+  const advertise = [{prefix: "10.10.0.0/16", path: "vif:vif-transit"}, {prefix: "10.20.9.0/24", path: "vif:vif-transit"},
+    {prefix: "10.10.0.0/16", path: "vif:vif-private"}, {prefix: "10.20.9.0/24", path: "vif:vif-private"}, {prefix: "10.10.0.0/16", path: "vpn:vpn-tgw"}];
+  const fake = Cloud.inbound(demo, index, flowDx, {arrival, path: "vif:vif-transit", advertise});
+  const view = (s) => ({id: s.id, at: s.at, label: s.label, title: s.title, detail: s.detail, facts: s.facts, check: s.check, badge: s.badge, drop: s.drop, packet: s.packet});
+  assert.equal(fake.outcome, "deliver");
+  assert.deepEqual(fake.steps.map(view), run.steps.slice(3).map(view));
+});

@@ -194,7 +194,20 @@ const AwsLib = (() => {
     return steps;
   }
 
-  return {x,spi,stacks,faults,vifUp,activeTunnel,pathUp,SOURCES,sourceName,vgwRoutes,vgwSelect,routesOf,vpcRoute,tgwRoutes,tgwRoute,typeName,
+  // Scene node IDs for the transports (pack-wide): the first DX connection is "dx", the Internet "inet", the first VPN on a TGW
+  // "vpn" and the first on a VGW "vpnl"; anything else keeps its config ID.
+  const node={
+    dx:(cfg,connId)=>cfg.dx.connections[0]?.id===connId?"dx":connId,
+    inet:"inet",
+    vpn:(cfg,vpnId)=>{const c=cfg.vpn.connections, t=c.find((v)=>v.attach.tgw), g=c.find((v)=>v.attach.vgw);return t?.id===vpnId?"vpn":g?.id===vpnId?"vpnl":vpnId;},
+  };
+  // The VPC Flow Logs default record (version 2) for a rejected packet on an ENI (R17); packets, bytes, start and end are illustrative.
+  const protoNum={tcp:6,udp:17,icmp:1};
+  const flowLog=(cfg,eni,p)=>"2 "+cfg.account+" "+eni+" "+p.src+" "+p.dst+" "+(p.proto==="icmp"?"0 0":p.sport+" "+p.dport)+" "+protoNum[p.proto]+" 1 "+(p.bytes??60)+" 1764673200 1764673260 REJECT OK (packets, bytes, start and end ≈)";
+  // A TGW flow log record's identifying fields and the loss counter (R18); the counts are illustrative.
+  const tgwFlowLog=(tgw,att,p,counter)=>"tgw-id "+tgw.awsId+" · tgw-attachment-id "+att.awsId+" · srcaddr "+p.src+" · dstaddr "+p.dst+" · "+counter+" 1 (≈ count)";
+
+  return {x,spi,stacks,node,flowLog,tgwFlowLog,faults,vifUp,activeTunnel,pathUp,SOURCES,sourceName,vgwRoutes,vgwSelect,routesOf,vpcRoute,tgwRoutes,tgwRoute,typeName,
     nacl,naclApplies,tgwSubnetNacl,naclRuleText,sg,pathMtu,espSize,covers};
 })();
 
