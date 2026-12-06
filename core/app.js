@@ -35,7 +35,7 @@ const storageKey="packetwalk."+tech.id+".config";
 const scene=createScene($("scene"),jump);
 const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
 const duration=5200;
-let configuration, index, run;
+let configuration, index, run, baseRun;
 let step=0, phase=0, revision=0, lastTime=0;
 let playing=false;
 
@@ -226,7 +226,8 @@ function selectFlow(flow, example=null) {
   $("traffic").value=flow.traffic??$("traffic").options[0]?.value??"";
   if (flow.externalIp) $("external-ip").value=flow.externalIp;
   syncTraffic();
-  run=tech.trace(configuration,index,flow);
+  baseRun=tech.trace(configuration,index,flow);
+  run=withIncident(baseRun);
   run.revision=++revision;
   $("flow-error").textContent="";
   document.querySelectorAll("[data-example]").forEach((button)=>
@@ -296,6 +297,9 @@ function updateConfiguration(cfg,validated) {
   fillSelect("destination",choices,destination);
   $("unavailable-field").hidden=!ui.failable;
   if (ui.failable) fillSelect("unavailable",[["","None"],...ui.failable.choices(cfg)]);
+  if (incident) closeIncident(false);
+  incidentDef=incidentsHere()[0]??null;
+  renderIncident();
   renderPack();
   selectFlow({source,destination,protocol:prev?.protocol??"TCP",traffic:prev?.traffic,externalIp:prev?.externalIp,
     ...Object.fromEntries((ui.options??[]).map(({key})=>[key,prev?.[key]])),dstPort:
@@ -371,7 +375,7 @@ try { currentPack=UC.packs.find((p)=>p.id===localStorage.getItem(packKey))??curr
 // A pack's own endpoint list names what is not a plain endpoint (e.g. a VIP): its label up to the first " · ".
 const endpointName=(id,flow)=>id==="ext"?"External "+flow.externalIp:UC.find(configuration,"endpoints",id)?.name??
   (ui.endpoints?.(configuration,index)??[]).find(([value])=>value===id)?.[1].split(" · ")[0]??id;
-function runPreset(preset) { selectFlow(UC.resolveFlow(preset,configuration),preset.id); }
+function runPreset(preset) { if (incident) closeIncident(false); selectFlow(UC.resolveFlow(preset,configuration),preset.id); }
 function firstPreset() { return currentPack.presets.find((p)=>UC.available(p,configuration)); }
 
 // ---- Use cases: every one visible as a card above the diagram; the active one's traces are in the right column ----
@@ -816,6 +820,116 @@ function draw(now) {
   syncXray();
   scene.draw(run,step,reducedMotion.matches||(!playing&&phase===0)?.65:phase);
 }
+
+// ---- Incident: a pack's recorded fault-and-fix scenario (ui.incidents), played under controls outside the agent ----
+// core/incident.js holds the controls (read-only policy, approval, kill switch, the twin's re-trace, the chained audit log);
+// this part only renders its state and draws the agent beside the fabric while the incident is open.
+let incident=null, incidentDef=null;
+function incidentsHere() { try { return ui.incidents?.(configuration,index)??[]; } catch { return []; } }
+// Play the walk from its first step (not with reduced motion), so the incident's trace shows where the packet stops.
+function playWalk() { if (reducedMotion.matches) return; playing=true; lastTime=performance.now(); paintInspector(); }
+function withIncident(r) { return incident&&r?PacketIncident.decorate(r,incident.def,incident.state):r; }
+function refreshIncidentRun() { if (baseRun) run={...withIncident(baseRun),revision:run.revision}; }
+const incidentPhase={investigating:"Investigating · read-only",proposed:"Awaiting your approval",applied:"Change applied",rejected:"Change rejected",stopped:"Agent stopped"};
+function incidentOutput(lines) {
+  const wrap=el("div","inc-out-wrap"), pre=el("pre","inc-out",lines.join("\n"));
+  pre.setAttribute("aria-label","Illustrative output");
+  wrap.append(pre);
+  return wrap;
+}
+function incidentCommand(on,cmd,tag) {
+  const row=el("div","inc-cmd");
+  row.append(el("span","inc-on",on),el("code","",cmd));
+  if (tag) row.append(el("span","inc-tag",tag));
+  return row;
+}
+function renderIncident() {
+  const box=$("incident");
+  box.hidden=!incidentDef;
+  if (!incidentDef) return;
+  const def=incidentDef, st=incident?.state, open=Boolean(incident);
+  $("incident-title").textContent=def.title;
+  $("incident-summary").textContent=def.summary;
+  $("incident-note").textContent=def.note+(def.agent.platform?" Agent: "+def.agent.platform+".":"");
+  const phase=$("incident-phase");
+  phase.textContent=open?(st.phase==="applied"?(st.verified?"Fixed · verified by the twin":"Applied · not verified"):incidentPhase[st.phase]):"Recorded scenario";
+  phase.dataset.phase=open?st.phase:"";
+  phase.dataset.verified=open&&st.phase==="applied"?String(st.verified):"";
+  $("incident-open").hidden=open;
+  for (const id of ["incident-next","incident-kill","incident-close"]) $(id).hidden=!open;
+  if (open) {
+    $("incident-next").disabled=st.phase!=="investigating";
+    $("incident-next").textContent=st.phase==="investigating"?"Next step ("+(st.at+1)+" of "+def.steps.length+")":"Investigation done";
+    $("incident-kill").disabled=st.phase==="stopped";
+  }
+  // The investigation so far: one row per command the agent ran, its illustrative output, its finding, and any blocked action.
+  $("incident-steps").replaceChildren(...(open?def.steps.slice(0,st.at):[]).map((step,i)=>{
+    const li=el("li","inc-step");
+    li.append(incidentCommand(step.on,step.cmd,"read-only · ≈ output"),incidentOutput(step.output),el("p","inc-find",step.finding));
+    if (step.inject&&st.denied.includes(i)) {
+      const denied=el("p","inc-denied");
+      denied.append("⊘ Blocked by the policy, outside the agent: the agent tried ",el("code","",step.inject.cmd),
+        ", an instruction it found in "+step.inject.source+". The session is read-only, and device data is not the operator. Logged; nothing ran.");
+      li.append(denied);
+    }
+    return li;
+  }));
+  // Root cause, the proposed change and its approval, then the twin's verdict and the post-check.
+  const change=$("incident-change");
+  const shown=open&&["proposed","applied","rejected"].includes(st.phase)||open&&st.phase==="stopped"&&st.at===def.steps.length;
+  change.hidden=!shown;
+  if (!shown) change.replaceChildren();
+  if (shown) {
+    const parts=[el("div","small-heading","ROOT CAUSE"),el("p","",def.rootCause),el("div","small-heading","PROPOSED CHANGE · "+def.change.on),
+      el("pre","inc-out",def.change.lines.join("\n")),
+      el("p","inc-meta","Blast radius: "+def.change.blast+" Rollback: "+def.change.rollback.map((l)=>l.trim()).join(" › ")+".")];
+    if (st.phase==="proposed") {
+      const decide=el("div","inc-decide"), approve=el("button","","Approve change"), reject=el("button","","Reject");
+      approve.type=reject.type="button"; approve.id="incident-approve"; reject.id="incident-reject";
+      approve.onclick=()=>{ const r=incident.approve(); if (r.ok) { selectFlow(incident.def.fixed); playWalk(); } renderIncident(); };
+      reject.onclick=()=>{ incident.reject(); refreshIncidentRun(); renderIncident(); };
+      decide.append(approve,reject,el("small","","Nothing changes until you approve."));
+      parts.push(decide);
+    }
+    if (st.phase==="rejected") parts.push(Object.assign(el("p","inc-verdict","Rejected: nothing was applied. The fault is still in the walk."),{}));
+    if (st.phase==="stopped") parts.push(el("p","inc-verdict","Agent stopped by the kill switch: the pending change was discarded."));
+    if (st.phase==="rejected"||st.phase==="stopped") parts[parts.length-1].dataset.ok="false";
+    if (st.phase==="applied") {
+      const verdict=el("p","inc-verdict",st.verified?"Verified: the twin traced "+def.flowLabel+" again with its own model and it is delivered. The proof is the trace, not the agent's report.":
+        "Not verified: the twin's own trace of "+def.flowLabel+" does not deliver.");
+      verdict.dataset.ok=String(st.verified);
+      parts.push(verdict,el("div","small-heading","POST-CHECK"),...def.postCheck.flatMap((pc)=>[incidentCommand(pc.on,pc.cmd,"read-only · ≈ output"),incidentOutput(pc.output)]));
+    }
+    change.replaceChildren(...parts);
+  }
+  // The audit log, newest last, with the chain state.
+  const log=open?incident.log:[];
+  $("incident-log").hidden=!open;
+  $("incident-log-head").textContent="Audit log · "+log.length+" entries · chain "+(PacketIncident.verify(log)?"intact":"BROKEN");
+  $("incident-entries").replaceChildren(...log.map((e)=>{
+    const li=el("li");
+    li.dataset.actor=e.actor; li.dataset.event=e.event;
+    li.append(el("span","inc-time",e.at.slice(11,19)),el("span","inc-actor",e.actor),el("span","inc-text",e.event+(e.detail?": "+e.detail:"")),el("span","inc-hash","#"+e.hash));
+    return li;
+  }));
+}
+function openIncident() {
+  if (!incidentDef) return;
+  incident=PacketIncident.start(incidentDef,{trace:(flow)=>tech.trace(configuration,index,flow)});
+  selectFlow(incidentDef.broken);
+  playWalk();
+  renderIncident();
+}
+function closeIncident(retrace=true) {
+  incident=null;
+  refreshIncidentRun();
+  renderIncident();
+  if (retrace) { const preset=firstPreset(); if (preset) runPreset(preset); }
+}
+$("incident-open").onclick=openIncident;
+$("incident-next").onclick=()=>{ if (!incident) return; incident.next(); refreshIncidentRun(); renderIncident(); };
+$("incident-kill").onclick=()=>{ if (!incident) return; incident.kill(); refreshIncidentRun(); renderIncident(); };
+$("incident-close").onclick=()=>closeIncident();
 
 // ---- Static, per-technology page content ----
 function renderTechChrome() {

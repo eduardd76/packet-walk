@@ -41,6 +41,8 @@ Owner's choices (6 Dec 2026): all three parts, in one branch with a pull request
 - The flow through the panel: the broken trace plays, the investigation steps follow, then Approve, the change, the fixed trace and the post-check. An audit log records each action with a timestamp, and a kill switch stops the agent and logs it.
 - An agent node, "vExpertAI agent · Edgecore Praxis", is drawn beside the fabric with control links while an incident is open. No trace step is ever on it.
 - The first incident is SONiC-only: a wrong `remote-as` on a leaf's spine peer-group. Other dialects show no incident card.
+- As built (phase 3): the fault is `evpn:<leaf>` in `tech/evpn/model.js` (offered in SONiC mode for leaves that are not MCLAG peers; a multicast VNI makes the walk `unsupported`, not modelled), the incident is data in `tech/evpn/incidents.js` (Leaf-2, `remote-as 65200` instead of `remote-as external`, Dell's validated value), and the controls are `core/incident.js`, pure and tested: a `show`-only allowlist, the planted `clear bgp *` denied, Approve or Reject, Stop agent, the model's re-trace as the proof, and an audit log chained by FNV-1a checksums (tamper-evident in the demo; a deployment writes to append-only, signed storage). The panel sits under the timeline (the sidebar's height is fixed on desktop). The agent node reads "vExpertAI agent · Praxis"; the panel says the Praxis hosting is a concept.
+- Agent safety checklist: covered in the demo: assume compromised, no self-verification, controls outside the model, kill switch, tamper-evident logs. Not shown (processes around a deployment): independent audits, fast incident disclosure, continuous red-teaming.
 
 ## Non-goals
 

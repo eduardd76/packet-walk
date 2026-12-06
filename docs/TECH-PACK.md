@@ -81,6 +81,7 @@ Why classic scripts and not ES modules: `index.html` must work when it is opened
 | `choices(of, cfg)` → `[[id, name]]` | Options for mapping-form fields `{type:"ref", of}` | required if a field uses `ref` |
 | `viewLabel`, `tagline`, `mapperIntro`, `editorIntro` | Text | generic text |
 | `notes` → `[paragraph]`, `links` → `[[text, url]]` | The "Model scope" panel | hidden |
+| `incidents(cfg, index)` → `[incident]` | A fault-and-fix incident under the timeline (the first one returned). An incident is data: `{id, title, summary, note, flowLabel, agent:{label, platform?, xyz?}, broken, fixed, steps:[{on, cmd, output:[line], finding, inject?:{cmd, source}}], rootCause, change:{on, lines, blast, rollback}, postCheck:[{on, cmd, output}]}`. `broken` and `fixed` are flows the pack's own `trace` runs; `on` names a node by its label; outputs are illustrative and shown as ≈. `core/incident.js` plays it under controls outside the agent: only `show` commands run (an `inject` command, an instruction planted in device data, is denied and logged), a change needs the operator's Approve, Stop agent ends the session, the fixed flow is traced again by the model as the only proof, and every action goes into an audit log chained by checksums. While it is open the scene draws the agent (`agent.xyz`) with a control link to each device it queried. Example: `tech/evpn/incidents.js` (Enterprise SONiC only) | hidden |
 
 ### The Switches dialog (`ui.topology`)
 

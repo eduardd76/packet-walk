@@ -163,7 +163,16 @@ const EvpnLab = (() => {
     // Local bias (RFC 8365): BUM from a multihomed host reaches the other member from a VTEP on the same segment.
     const localBias=Boolean(srcEs)&&flood&&!local&&rxAt!==srcAt&&esUp(srcEs).includes(rxAt);
     const leafDown=sameVrf&&!gatewayArp&&(srcDown||dstDown);
-    const outcome=!sameVrf&&!gatewayArp?"unsupported":glean||noPath||leafDown?"unreachable":"deliver";
+    // A leaf whose BGP EVPN sessions are down (flow.unavailableSpine "evpn:<leaf>"): it stays up and still switches between its
+    // own hosts, but it advertises no EVPN route (no Type-2, no Type-3) and receives none. A walk between a single-homed host on
+    // it and a host on another leaf stops at the ingress lookup. Hosts in a pair or on a segment are not modelled with this fault,
+    // nor a VNI that floods through a multicast group (a flooded copy could still reach the leaf): that walk stops as "unsupported".
+    // The app offers the fault in Enterprise SONiC mode, where every VNI uses ingress replication.
+    const evpnDown=typeof down==="string"&&down.startsWith("evpn:")?down.slice(5):undefined;
+    const evpnSrc=Boolean(evpnDown)&&srcAt===evpnDown&&!src.vpc&&!srcEs, evpnDst=Boolean(evpnDown)&&dst.leaf===evpnDown&&!dst.vpc&&!dstEs;
+    const evpnCut=sameVrf&&!gatewayArp&&!leafDown&&!sameLeaf&&(evpnSrc||evpnDst);
+    const evpnMcast=evpnCut&&!(irOf(srcVni)&&irOf(dstVni));
+    const outcome=!sameVrf&&!gatewayArp||evpnMcast?"unsupported":glean||noPath||leafDown||evpnCut?"unreachable":"deliver";
     // Leaf views: vtep is the address the overlay uses (the VIP on a vPC member). rmac on the destination side
     // is the router MAC the remote leaf uses: the advertising member's (for a vPC host, the member it lands on).
     const srcLeaf={...index.leaves.get(srcAt),vtep:vtepOf(srcAt)};
@@ -193,7 +202,9 @@ const EvpnLab = (() => {
     const other=(ep,at)=>dual(ep)&&!besideSrc?dual(ep).filter((id)=>id!==at):[];
     // A segment link that is down (es-link:<leaf>) is drawn as a failed link.
     const esDownLink=(ep,id)=>segOf(ep)&&id===esLink?[{kind:"down",label:segOf(ep).name+" link down"}]:[];
-    const links=[...cfg.links,["web",srcAt],...other(src,srcAt).map((id)=>["web",id,...esDownLink(src,id)]),
+    // The fault's leaf: its uplinks stay up, but the BGP EVPN sessions over them are down.
+    const fabricLinks=evpnDown&&index.leaves.has(evpnDown)?cfg.links.map(([a,b])=>a===evpnDown||b===evpnDown?[a,b,{kind:"down",label:"BGP EVPN down"}]:[a,b]):cfg.links;
+    const links=[...fabricLinks,["web",srcAt],...other(src,srcAt).map((id)=>["web",id,...esDownLink(src,id)]),
       ["app",answeredHere?srcAt:dstAt],...(answeredHere?[]:other(dst,dstAt).map((id)=>["app",id,...esDownLink(dst,id)]))];
     // The vPC peer-link, drawn as a styled, labelled leaf-to-leaf link (a generic scene capability).
     for (const pair of T.noPairs?[]:cfg.vpcPairs??[]) links.push([pair.leaves[0],pair.leaves[1],
@@ -248,7 +259,8 @@ const EvpnLab = (() => {
         srcEs,dstEs,aliasing,esDf,localBias,esVteps,esGone:esGone&&index.leaves.get(esGone),esLink:esGone!==undefined&&esGone===esLink,
         // A segment's members by VTEP IP (the DF candidate order).
         esMembers:(es)=>es.leaves.map((id)=>index.leaves.get(id)).sort((a,b)=>Core.net.ipNumber(a.vtep)-Core.net.ipNumber(b.vtep)),
-        srcDf:localBias?dfOf(srcEs,srcVni.vlan):undefined,dstLearner:dst.leaf};
+        srcDf:localBias?dfOf(srcEs,srcVni.vlan):undefined,dstLearner:dst.leaf,
+        ...(evpnCut?{evpnCut,evpnSrc,evpnMcast,evpnLeaf:index.leaves.get(evpnDown)}:{})};
       for (const s of steps) s.check=D.check(s,ctx);
       const packet=packetsFor(steps,{...ctx,gwMac:cfg.anycastGatewayMac,sameLeaf,protocol,srcPort,dstPort,floodCount:floodList.length,
         arpTarget:gatewayArp?gw(srcVni):dst.ip});
@@ -277,6 +289,25 @@ const EvpnLab = (() => {
         ", so there is no path. A dual-attached host would still be reached through the "+T.survivingMember+".",
         [["Unavailable",gone.name],["Host port",(srcDown?src:dst).port+" (down with its leaf)"]]);
       return result({stopText:gone.name+" is down"});
+    }
+
+    if (evpnCut) {
+      const cut=index.leaves.get(evpnDown), vtep=cut.vtep;
+      const noRoute=bridged?" The frame would be flooded as unknown unicast":" There is no host route to "+dst.ip+" beyond the local subnet, so a glean ARP would be flooded";
+      if (evpnMcast) {
+        const vni=irOf(srcVni)?dstVni:srcVni;
+        inStep("stop","Not modelled","EVPN down with a multicast VNI",
+          cut.name+"’s BGP EVPN sessions are down, so it advertises no EVPN routes and receives none. VNI "+vni.vni+" floods BUM through multicast group "+vni.replication+", not a Type-3 flood list, so a flooded copy could still reach "+(evpnSrc?"other leaves":cut.name)+": the twin models this fault with ingress replication only (Enterprise SONiC mode).",
+          [["EVPN sessions",cut.name+": down"],["BUM for VNI "+vni.vni,"multicast group "+vni.replication],["Verdict","not modelled"]]);
+        return result({stopText:"Not modelled: EVPN down with a multicast VNI"});
+      }
+      inStep("stop","No EVPN",evpnSrc?cut.name+" has no EVPN routes":"No EVPN route to "+dst.name,
+        cut.name+"’s BGP EVPN sessions are down. The leaf is up and still switches between its own hosts, but it advertises no EVPN routes and receives none. "+
+        (evpnSrc?"So "+ingress+" has no Type-2 route for "+dst.name+" ("+dst.mac+", "+dst.ip+") and no Type-3 route from any VTEP: its flood list is empty."+noRoute+" to that empty list: it goes nowhere.":
+          "So "+ingress+" has no Type-2 route for "+dst.name+" ("+dst.mac+", "+dst.ip+") and no Type-3 route from "+cut.name+"’s VTEP "+vtep+": "+cut.name+" is not in the flood list."+noRoute+" to the VTEPs "+ingress+" knows, and none of them is "+cut.name+".")+
+        " The walk stops here: the packet never reaches "+dst.name+".",
+        [["EVPN sessions",cut.name+": down"],["Type-2 for "+dst.name,"none"],["Flood list",evpnSrc?"empty (no Type-3 routes)":cut.name+" ("+vtep+") missing"],["Verdict","unreachable"]]);
+      return result({stopText:"No EVPN route: "+cut.name+"’s BGP EVPN sessions are down"});
     }
 
     if (!sameVrf&&!gatewayArp) {

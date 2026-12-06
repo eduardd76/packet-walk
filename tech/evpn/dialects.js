@@ -143,6 +143,7 @@ const EvpnDialects = (() => {
         return ck(c.local?"show ip arp vrf "+vrf+" "+c.dst.ip:"show ip route vrf "+vrf+" "+c.dst.ip,
           c.local?"A local ARP entry on Vlan"+c.dstVni.vlan+".":"A /32 via "+c.dstLeaf.vtep+", learned from BGP, with segid "+c.vrf.l3vni+" and encap VXLAN.");
       case "stop":
+        if (c.evpnCut) return ck("show bgp l2vpn evpn "+c.dst.ip,(c.evpnMcast?"No EVPN route to or from "+c.evpnLeaf.name+": its BGP EVPN sessions are down. This VNI floods through a multicast group, which the twin does not model with this fault.":c.evpnSrc?"No Type-2 route for "+c.dst.ip+" on this leaf: its BGP EVPN sessions are down, so it has received none.":"No Type-2 route for "+c.dst.ip+": "+c.evpnLeaf.name+"’s BGP EVPN sessions are down, so it advertises none (and no Type-3 route: it is missing from the flood list)."));
         if (c.outcome==="unsupported") return ck("show vrf","The two hosts are in different VRFs.");
         if (c.leafDown) return ck("show nve peers","The pair’s VIP stays Up while one member is up; a host on a single-attached port of the failed member is unreachable.");
         if (c.glean) return ck("show bgp l2vpn evpn "+c.dst.ip,"No Type-2 route for "+c.dst.ip+" yet. When the host answers the glean ARP, its leaf advertises one (show fabric forwarding ip local-host-db vrf "+vrf+" on that leaf shows it first).");
@@ -242,6 +243,7 @@ const EvpnDialects = (() => {
         return ck(c.local?"show arp vrf "+vrf+" "+c.dst.ip:"show ip route vrf "+vrf+" "+c.dst.ip,
           c.local?"A local ARP entry on Vlan"+c.dstVni.vlan+".":"B I "+c.dst.ip+"/32 [200/0] via VTEP "+c.dstLeaf.vtep+", VNI "+c.vrf.l3vni+", router-mac "+colon(c.dstLeaf.rmac)+", local-interface Vxlan1 (B I: learned over iBGP; B E in the usual eBGP Arista design).",!c.local);
       case "stop":
+        if (c.evpnCut) return ck("show bgp evpn route-type mac-ip "+c.dst.ip,(c.evpnMcast?"No EVPN route to or from "+c.evpnLeaf.name+": its BGP EVPN sessions are down. This VNI floods through a multicast group, which the twin does not model with this fault.":c.evpnSrc?"No Type-2 route for "+c.dst.ip+" on this leaf: its BGP EVPN sessions are down, so it has received none.":"No Type-2 route for "+c.dst.ip+": "+c.evpnLeaf.name+"’s BGP EVPN sessions are down, so it advertises none (and no Type-3 route: it is missing from the flood list)."));
         if (c.outcome==="unsupported") return ck("show vrf","The two hosts are in different VRFs.");
         if (c.leafDown) return ck("show mlag","The MLAG state is inactive or the peer is down; the shared VTEP stays reachable through the surviving peer, but a host on a single-attached port of the failed peer is unreachable.",true);
         if (c.glean) return ck("show bgp evpn route-type mac-ip "+c.dst.ip,"No Type-2 route for "+c.dst.ip+" yet. When the host answers the glean ARP, its leaf advertises one (show arp vrf "+vrf+" on that leaf shows it first).");
@@ -385,6 +387,7 @@ const EvpnDialects = (() => {
         return c.local?ck(arpOn(c.dstVni.vlan,c.dst.ip),"A local ARP entry on "+irb(c.dstVni.vlan)+"."):
           ck("show route table "+table+" "+c.dst.ip,c.dst.ip+"/32, protocol EVPN, via "+c.dstLeaf.vtep+" on a vtep.327xx interface (VXLAN, VNI "+c.vrf.l3vni+"; the router MAC "+colon(c.dstLeaf.rmac)+" is in the extensive output).",true);
       case "stop":
+        if (c.evpnCut) return ck("show route table bgp.evpn.0 | match "+c.dst.ip,(c.evpnMcast?"No EVPN route to or from "+c.evpnLeaf.name+": its BGP EVPN sessions are down. This VNI floods through a multicast group, which the twin does not model with this fault.":c.evpnSrc?"No Type-2 route for "+c.dst.ip+" on this leaf: its BGP EVPN sessions are down, so it has received none.":"No Type-2 route for "+c.dst.ip+": "+c.evpnLeaf.name+"’s BGP EVPN sessions are down, so it advertises none (and no Type-3 route: it is missing from the flood list)."),true);
         if (c.outcome==="unsupported") return ck("show route instance","The two hosts are in different routing instances (VRFs).");
         if (c.leafDown) return ck(remote,"The remote VTEPs still listed; a host on a single-homed port of the failed leaf is unreachable.",true);
         if (c.glean) return ck("show route table bgp.evpn.0 | match "+c.dst.ip,"No Type-2 MAC/IP route for "+c.dst.ip+" yet. When the host answers the glean ARP, its leaf advertises one (show evpn arp-table on that leaf shows it first).",true);
@@ -522,6 +525,7 @@ const EvpnDialects = (() => {
         return ck(c.local?"show arp vrf "+vrf:"show ip route "+c.dst.ip+" vrf "+vrf,
           c.local?"A local ARP entry for "+c.dst.ip+" on vlan"+c.dstVni.vlan+".":c.dst.ip+"/32 via "+c.dstLeaf.vtep+", learned from BGP EVPN, over VNI "+c.vrf.l3vni+" (router MAC "+colon(c.dstLeaf.rmac)+").",true);
       case "stop":
+        if (c.evpnCut) return ck("show evpn mac-ip",(c.evpnMcast?"No EVPN route to or from "+c.evpnLeaf.name+": its BGP EVPN sessions are down. This VNI floods through a multicast group, which the twin does not model with this fault.":c.evpnSrc?"No Type-2 route for "+c.dst.ip+" on this leaf: its BGP EVPN sessions are down, so it has received none.":"No Type-2 route for "+c.dst.ip+": "+c.evpnLeaf.name+"’s BGP EVPN sessions are down, so it advertises none (and no Type-3 route: it is missing from the flood list)."),true);
         if (c.outcome==="unsupported") return ck("show vrf","The two hosts are in different VRFs.");
         if (c.leafDown) return ck("show vsx status","The VSX peer is down; the logical VTEP stays reachable through the surviving member, but a host on a single-attached port of the failed member is unreachable.",true);
         if (c.glean) return ck("show evpn mac-ip","No entry for "+c.dst.ip+" yet. When the host answers the glean ARP, its leaf advertises a Type-2 route (show arp vrf "+vrf+" on that leaf shows it first).",true);
@@ -689,6 +693,7 @@ const EvpnDialects = (() => {
         return c.local?ck(srlArp(c.dstVni.vlan),c.dst.ip+" on "+srlIrb(c.dstVni.vlan)+", a dynamic (local) entry.",true):
           ck(srlRoute(vrf,c.dst.ip+"/32"),c.dst.ip+"/32, owner bgp-evpn, next hop a VXLAN tunnel to "+c.dstLeaf.vtep+" with VNI "+c.vrf.l3vni+". "+SRL_BGP+"5 detail shows the Type-5 route behind it, with Router MAC "+c.dstLeaf.rmac+".",true);
       case "stop":
+        if (c.evpnCut) return ck(SRL_BGP+(c.bridged?"2":"5")+" summary",(c.evpnSrc?"No "+(c.bridged?"MAC/IP (Type-2)":"Type-5 /32")+" route for "+c.dst.ip+" on this leaf: its BGP EVPN sessions are down, so it has received none.":"No "+(c.bridged?"MAC/IP (Type-2)":"Type-5 /32")+" route for "+c.dst.ip+": "+c.evpnLeaf.name+"’s BGP EVPN sessions are down, so it advertises none (and no Type-3 route: it is missing from the flood list)."),true);
         if (c.outcome==="unsupported") return ck("show network-instance summary","The two hosts are in different ip-vrfs.");
         if (c.leafDown) return ck(srlTunnels,"The failed leaf’s system0.0 address is no longer listed; a host single-homed to it is unreachable.");
         if (c.glean) return ck(SRL_BGP+"5 summary","No Type-5 /32 for "+c.dst.ip+" yet. When the host answers the glean ARP, its reply is unsolicited on its own leaf, so that leaf learns it (ipv4 arp learn-unsolicited true, required with anycast-gw), adds the ARP entry on "+srlIrb(c.dstVni.vlan)+", makes it a host route and advertises it ("+srlArp(c.dstVni.vlan)+" on that leaf shows it first).",true);
@@ -823,6 +828,7 @@ const EvpnDialects = (() => {
         return c.local?ck("show ip arp vrf "+vrf,c.dst.ip+" is a local entry on Vlan"+c.dstVni.vlan+"."):
           ck("show ip route vrf "+vrf,c.dst.ip+"/32 via "+c.dstLeaf.vtep+", learned from BGP EVPN: the Type-2 MAC/IP route with L3VNI "+c.vrf.l3vni+".");
       case "stop":
+        if (c.evpnCut) return ck(SONIC_EVPN,(c.evpnMcast?"No EVPN route to or from "+c.evpnLeaf.name+": its BGP EVPN sessions are down. This VNI floods through a multicast group, which the twin does not model with this fault.":c.evpnSrc?"No Type-2 route for "+c.dst.ip+" on this leaf: its BGP EVPN sessions are down, so it has received none.":"No Type-2 route for "+c.dst.ip+": "+c.evpnLeaf.name+"’s BGP EVPN sessions are down, so it advertises none (and no Type-3 route: it is missing from the flood list)."));
         if (c.outcome==="unsupported") return ck("show vxlan vrfvnimap","The two hosts are in different VRFs, each with its own L3VNI.");
         if (c.leafDown) return ck("show vxlan tunnel","The failed leaf’s VTEP is gone (an MCLAG pair’s anycast VTEP stays while one peer is up); a host attached only to the failed leaf is unreachable.");
         if (c.glean) return ck(SONIC_EVPN,"No Type-2 MAC/IP route for "+c.dst.ip+" yet. When the host answers the glean ARP, its leaf learns it and advertises one (show ip arp vrf "+vrf+" on that leaf shows it first).");
