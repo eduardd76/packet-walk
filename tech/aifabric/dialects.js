@@ -31,6 +31,33 @@
 // - Adaptive routing "is only supported on the NVIDIA Spectrum-X networking platform"; enabling or disabling it reloads switchd;
 //   "Resilient hashing and adaptive routing are mutually exclusive"; the port decision takes one microsecond (fixed); a custom
 //   profile sets the link-utilization threshold (default 70 %) (ECMP page and NVUE reference above).
+//
+// sonic: Edgecore Enterprise SONiC (Broadcom's distribution, sonic-cli) on Edgecore AIS800-64D (Tomahawk 5, 64×800G). Rulings
+// (fetched 2026-12-06; every command below is from one of these sources or carries ≈):
+// - roce enable {force-defaults} needs a restart and applies the RoCEv2 lossless buffer, WRED/ECN, scheduler and QoS-map defaults
+//   (Supermicro Enterprise Advanced SONiC 4.5 quick start guide pp.55–68). Its output on Dell Enterprise SONiC SN-4.5.1: qos map
+//   dscp-tc ROCE: dscp 24,26 traffic-class 3, dscp 4 traffic-class 4, dscp 48 traffic-class 6, every other DSCP traffic-class 0;
+//   traffic-class 3 queue 3, traffic-class 6 queue 6, traffic-class 0-2,5,7 queue 0; traffic-class 3 priority-group 3; per port
+//   priority-flow-control priority 3 (and 4), queue 3 wred-policy ROCE, scheduler-policy ROCE (queue 6 strict), and the PFC
+//   watchdog: priority-flow-control watchdog on detect-time 200, watchdog action drop, watchdog restore-time 400 (Dell, "AI Fabrics
+//   NVIDIA Spectrum with Dell SONiC, proof of concept"). Supermicro: "PFC is enabled specifically for Traffic Class 3"; CNPs use
+//   DSCP 48 and traffic class 6. WRED: qos wred-policy <name>, green minimum-threshold … maximum-threshold … drop-probability …,
+//   ecn green; Supermicro recommends 500/1500/20 at 400G and above. What the ASIC does above the maximum threshold: not stated (≈).
+// - Show commands: show qos map dscp-tc|tc-queue|tc-pg|pfc-priority-queue, show qos scheduler-policy, show buffer pool (Supermicro);
+//   show queue wred-ecn counters, show qos interface Eth all priority-flow-control statistics, show queue counters, show interface
+//   counters, show queue watermark unicast (Dell PoC); show qos wred-policy (Dell QoS brief); show priority-flow-control watchdog
+//   (Dell Ansible collection). Column names of these outputs are not in the sources (≈).
+// - ECMP: ip load-share hash ipv4 … (Dell KB 000220698), ip load-share hash roce qpn (Dell Ansible sonic_ecmp_load_share; Supermicro
+//   lists "QPN-aware hashing"); show ip route for the next hops. No per-flow hash calculator is documented (≈).
+// - ARS (Adaptive Routing and Switching): ars profile, ars bind profile, ars port-profile + enable, ars bind <port-profile> per
+//   uplink, ars object, route-map … set ars-object, ip protocol any route-map … (Dell QoS brief, Supermicro). Path reassignment
+//   modes fixed, flowlet-quality, flowlet-random, packet-quality, packet-random; idle-time 16–32767 µs (Dell Ansible sonic_ars:
+//   the mode's CLI spelling is not shown, ≈). show ars object default prints "ARS path (re)assignment mode: Per flow-let quality"
+//   and "Idle duration to classify a flow-let in a macro flow: 80 microsecond(s)"; show ars port-quality prints "DLB Quality on
+//   egress ports:" (Supermicro). ARS is attached to routes, not to a traffic class: no source sprays one class only, and none pins
+//   a port to an uplink, so those presets are unavailable.
+// - Ports: interface-naming standard, Eth1/N; a 2×400G breakout names Eth1/N/1 and Eth1/N/2 (Dell PoC). Cut-through and CRC
+//   stomping on Tomahawk 5: not in the sources (≈).
 const AiDialects = (() => {
   // Port names: the lab's Eth1/N (or Ethernet1/N) is swpN on Cumulus Linux; anything else is kept.
   const swp=(p)=>String(p).replace(/^(?:Eth|Ethernet)1\/(\d+)$/,"swp$1");
@@ -83,6 +110,35 @@ const AiDialects = (() => {
       ar:(selective,dscp,port)=>(selective?"On Cumulus Linux, spraying only the RoCE class is the same feature as plain adaptive routing: adaptive routing always acts only on adaptive-routing-eligible packets, RoCEv2 unicast (how the ASIC decides eligibility is not documented, ≈), and other traffic keeps the ECMP hash; there is no separate selective knob. This packet (DSCP "+dscp+", RoCEv2) is eligible. ":"")+
         "Adaptive routing (Spectrum-4; nv set router adaptive-routing state enabled and the same on each uplink, e.g. nv set interface "+port+" router adaptive-routing state enabled: off by default) sends each eligible packet to the less loaded uplink, by queue occupancy and port utilization.",
       notAr:(dscp)=>"Adaptive routing acts only on adaptive-routing-eligible RoCEv2 packets (≈: the eligibility rule is not documented). This packet is in traffic class 0, not the RoCE class, so the twin keeps it on the ECMP hash: ",
+      osName:"Cumulus Linux",
+    },
+    sonic:{
+      osName:"Enterprise SONiC",
+      trust:"DSCP (qos-map dscp-tc ROCE)", trusts:(leaf,dscp,id,g,cls)=>leaf+" classifies by DSCP: its DSCP-to-TC map (qos map dscp-tc ROCE, from roce enable) puts "+dscp+" in "+cls,
+      policyFact:(d)=>["DSCP map","dscp "+d+" traffic-class 3 (the RoCE class)"], fix:"Fix the map",
+      kmin:"minimum-threshold", kmax:"maximum-threshold", wred:"WRED-ECN (ecn green)", wredKey:"WRED", wredMarks:"With ecn green on the WRED policy, the switch marks ECN-capable packets instead of dropping them.",
+      ct:"(≈ for Tomahawk 5)", ctFact:"cut-through (400G → 400G, ≈): CRC stomped", stompNote:"; ≈ on Tomahawk 5, where the cited sources do not document it",
+      class:(g)=>"traffic class "+g, port:(p)=>p, cmdPort:(p)=>p,
+      noDrop:(p)=>"priority-flow-control priority "+p+", priority group "+p+" lossless", cnpClass:"traffic class 6 → queue 6 (strict)",
+      pauseMac:"0180.c200.0001",
+      dflt:"traffic class 0", lossy:(g)=>"traffic class "+g+" → queue "+g+" (lossy, no PFC)", asic:"Tomahawk 5",
+      aboveKmax:"Above the WRED maximum-threshold the twin marks every ECN-capable packet of the queue CE (≈: the cited Enterprise SONiC sources do not say whether the ASIC marks or drops ECN-capable packets there).",
+      pmax:(e)=>"marking probability "+e.pmax+" % at the maximum-threshold (the lab's value; on a WRED policy with ecn green the drop-probability applies as a marking probability to ECN-capable packets, ≈)",
+      oooYes:(n)=>n.name+" places out-of-order packets directly in memory (out-of-order placement, a SuperNIC feature; ≈: the cited Enterprise SONiC sources do not say how it is enabled toward a Broadcom ARS fabric).",
+      oooNo:(n)=>n.name+" ("+n.model+") has out-of-order placement off, so a PSN ahead of the expected one is a sequence error: it discards the packet.",
+      mismatch:(leaf,dscps,dscp,g)=>leaf+"'s DSCP-to-TC map was replaced by hand (dscp "+dscps+" traffic-class 3, the value of some vendors' examples) and meets NICs left at NVIDIA's default "+dscp+": both values are valid, they only have to agree. Here they do not: "+dscp+" falls into traffic class "+g+" → queue "+g+": lossy, no PFC. (roce enable alone maps both 24 and 26 to traffic class 3, so this mistake needs a hand-edited map.)",
+      watchdog:(port)=>"The PFC watchdog (on "+port+": priority-flow-control watchdog on detect-time 200, watchdog action drop and watchdog restore-time 400, the values in Dell's Enterprise SONiC AI-fabric guide; ≈ milliseconds) finds the queue paused past the detect time and, with action drop, drops what is queued and what arrives for it, so the pause does not spread through the fabric. It restores the queue after the restore time once the PAUSE frames stop.",
+      anomaly:"This is the classic AI-fabric anomaly, \"server-facing interfaces congested, with ECN and PFC counts\", traced back to an uplink hash imbalance: the ECN marks are counted here on the uplink, the PFC pause on the server port.",
+      reorderNeed:" The cost moves to the receiving NIC: packets of one QP take different paths and arrive out of order whenever the paths are skewed, so it needs out-of-order placement (a SuperNIC).",
+      mode:{ecmp:"ECMP (5-tuple hash)","high-entropy":"ECMP with the RoCE QP in the hash (ip load-share hash roce qpn)",dlb:"ARS per flowlet (flowlet-quality)",spray:"ARS per packet (packet-quality)"},
+      noLb:["selective-spray","pinning"],
+      // ARS in place of NX-OS DLB (flowlet) and PLB (per packet); the QP number in the ECMP hash in place of the BTH hash.
+      flowlet:{
+        noGap:(us,hashText)=>"ARS per flowlet (Adaptive Routing and Switching; path reassignment mode flowlet-quality, the mode of the default ars object in Supermicro's guide): a new flowlet, and with it a new uplink choice by port quality, starts only after an idle gap longer than the ars object's idle-time ("+us+" µs, the lab's value; Supermicro's default object shows 80 µs). A streaming RDMA elephant rarely pauses that long, so this QP keeps its current uplink (≈: ARS placed the current flowlet by port quality when it began; the twin shows it where the model hash puts it): "+hashText+".",
+        gap:(us,to,from)=>"ARS per flowlet (Adaptive Routing and Switching; path reassignment mode flowlet-quality): this QP has just been idle longer than the ars object's idle-time ("+us+" µs, the lab's value), so this packet starts a new flowlet and the leaf gives it the uplink with the best port quality: "+to+" instead of "+from+". Packets of the old flowlet have drained, so the order is kept.",
+      },
+      bth:(qp,spine)=>"ECMP with the RoCE queue-pair number in the hash (ip load-share hash roce qpn; Supermicro's guide lists QPN-aware hashing): the destination QP "+qp+" joins the 5-tuple, so QPs between the same two NICs spread even when their UDP source ports collide. Result (≈): "+spine+".",
+      ar:(selective,dscp,port)=>"ARS per packet (Adaptive Routing and Switching; path reassignment mode packet-quality, the Dell Enterprise SONiC Ansible module's name for it, ≈ its CLI spelling) sends each packet to the uplink with the best port quality, which the ASIC derives from past, current and future port load (the ars profile's port-load-past, port-load-current and port-load-future). It acts on the routes the ars object is attached to (route-map ars-map with set ars-object, applied by ip protocol any route-map ars-map), here the GPU /31s, over the uplinks with an enabled ars port-profile bound (ars bind on "+port+" and the other uplinks).",
     },
   };
 
@@ -146,6 +202,42 @@ const AiDialects = (() => {
           return ck(dev(s.at)??s.at,"nv show interface","the port");
       }
     },
+    // Enterprise SONiC (sonic-cli). Every command is from a source named at the top of this file; a "why" that names output
+    // columns or rows the sources do not show carries ≈ (approx).
+    sonic(s,c,h) {
+      const {index,sNic,dNic,dLeaf,sLeaf}=c, H=c.cfg.hostQos, {ck,dev}=h;
+      const p31=(ip)=>{const n=ip.split(".").map(Number);n[3]-=n[3]%2;return n.join(".")+"/31";};
+      const pfc=(port,rx)=>ck(dev(s.at),"show qos interface Eth all priority-flow-control statistics","the "+port+" row, priority "+H.pfcPriority+": PFC frames "+(rx?"received":"sent")+" grow: PAUSE "+(rx?"received":"sent")+" on "+port+" (≈ column names)",true);
+      const ecn=(port,why)=>ck(dev(s.at),"show queue wred-ecn counters","queue 3 on "+port+": "+why+" (≈ column names)",true);
+      const queues=(why)=>ck(dev(s.at),"show queue counters",why+" (≈ row names)",true);
+      const up=(leaf,spine)=>index.uplinks.get(leaf).find((u)=>u.spine===spine);
+      const out=s.facts.find(([k])=>k==="Out")?.[1];
+      switch (s.id) {
+        case "classify": return c.crc?ck(dev(s.at),"show interface "+sNic.leafPort,"Input statistics: the error count grows on "+sNic.leafPort+": frames with a bad CRC from "+sNic.name+" (≈ field name)",true)
+          :ck(dev(s.at),"show qos map dscp-tc",s.badge?.text==="lossy class!"?"the map bound on this leaf has no dscp "+c.dscp+" traffic-class 3 line, so "+c.dscp+" lands in traffic class 0"
+            :"the ROCE map from roce enable: DSCP 24 and 26 → traffic class 3, DSCP "+H.cnpDscp+" → traffic class 6");
+        case "lookup": {
+          if (c.local||s.drop) return ck(dev(s.at),"show ip route "+p31(dNic.ip),s.drop?"no route: every path to "+dLeaf.name+" is down":"directly connected via "+dNic.leafPort);
+          const m=c.lbr.mode;
+          if (m==="high-entropy") return ck(dev(s.at),"show running-configuration | grep load-share","ip load-share hash roce qpn: the RoCE queue pair is in the ECMP hash, with the 5-tuple fields (ip load-share hash ipv4 …)");
+          if (m==="dlb") return ck(dev(s.at),"show ars object default","ARS path (re)assignment mode: Per flow-let quality; Idle duration to classify a flow-let in a macro flow: "+c.cfg.loadBalancing.flowletUs+" microsecond(s) (the lab's idle-time; Supermicro's default object shows 80)");
+          if (m==="spray") return ck(dev(s.at),"show ars port-quality","DLB Quality on egress ports: the quality [0-7] of each uplink, "+c.uplink.port+" among them; in packet-quality mode each packet goes to the best one",true);
+          return ck(dev(s.at),"show ip route "+p31(dNic.ip),"one eBGP next hop per spine; which uplink this QP takes is the hardware hash's choice (no per-flow hash command is documented; the twin's own hash is ≈)",true);
+        }
+        case "uplink": return ecn(c.uplink.port,"ECN-marked packets grow on the uplink to "+index.spines.get(c.spine).name);
+        case "transit": return c.held?pfc(up(dLeaf.id,c.spine).spinePort,true)
+          :queues("the "+up(dLeaf.id,c.spine).spinePort+" rows: queue 3 packets grow toward "+dLeaf.name);
+        case "queue": return s.badge?.text==="PFC watchdog: drop"?ck(dev(s.at),"show priority-flow-control watchdog","the watchdog summary; the storm state of "+dNic.leafPort+" queue 3 is ≈ (no per-queue output in the cited sources)",true)
+          :s.drop?queues("the "+dNic.leafPort+" queue 0 row: Drop/pkts grows")
+          :ecn(dNic.leafPort,"ECN-marked packets grow when it marks; show queue watermark unicast shows its buffer use");
+        case "pause": return pfc(c.held?up(dLeaf.id,c.st.from).port:sNic.leafPort,false);
+        case "pause-2": return pfc(up(dLeaf.id,c.spine).spinePort,true);
+        case "pause-3": return pfc(up(sLeaf.id,c.spine).port,true);
+        default:
+          if (s.id.startsWith("cnp")) return queues("the "+(out??"Eth1/1").split(" ")[0]+" queue 6 row: the CNPs leave in traffic class 6 → queue 6, strict priority, ahead of the data");
+          return ck(dev(s.at)??s.at,"show interface counters","the port");
+      }
+    },
   };
 
   // A run in Cumulus Linux form: colon MACs and swpN port names in every text the learner reads, the node labels and the x-ray.
@@ -166,7 +258,17 @@ const AiDialects = (() => {
     return run;
   }
 
-  return {terms,check,util:{swp,swpText,labText,cumulusRun}};
+  // Lab text (state names) the Enterprise SONiC way: Eth1/N stays, the lossy class is traffic class 0, the WRED keywords are spelled out.
+  const sonicText=(t)=>typeof t==="string"?t.replace(/\bclass-default\b/g,"traffic class 0").replace(/\bKmin\b/g,"the minimum-threshold").replace(/\bKmax\b/g,"the maximum-threshold"):t;
+  // A run in Enterprise SONiC form: colon MACs everywhere (the x-ray, node labels), the state name in SONiC words.
+  function sonicRun(run,net) {
+    net.colonRun(run);
+    run.state=sonicText(run.state);
+    for (const n of Object.values(run.nodes)) for (const k of ["port","tag","label"]) if (typeof n[k]==="string") n[k]=net.colonMacs(n[k]);
+    return run;
+  }
+
+  return {terms,check,util:{swp,swpText,labText,cumulusRun,sonicText,sonicRun}};
 })();
 
 if (typeof module!=="undefined") module.exports=AiDialects;
