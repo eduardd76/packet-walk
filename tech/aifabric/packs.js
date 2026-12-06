@@ -147,13 +147,56 @@ const AiPacks = (() => {
         "nv show interface swp9 qos roce counters  ({leaves.su1-r0.name}: {storage.stor1.name} counted as RoCE)"]},
     },
   };
+  // Edgecore Enterprise SONiC (sonic-cli): words, verify commands and the presets with no Enterprise SONiC source (dialects.js has
+  // the rulings and the sources). ≈ marks what the sources do not show (output columns, a CLI spelling).
+  const ARS_BY_ROUTE="Enterprise SONiC attaches ARS to routes (an ars object set by a route-map, applied by ip protocol any route-map …), not to a traffic class: the cited sources show no way to spray only the RoCE class. In a backend where every GPU route carries RoCE, ARS on those routes is the per-packet preset.";
+  const sonic={
+    labels:{"hot-uplink-dlb-nogap":"… ARS per flowlet, no idle gap","hot-uplink-dlb":"… ARS per flowlet after an idle gap","hot-uplink-spray":"… ARS per packet (ConnectX-7)",
+      "spray-supernic":"A·GPU1 → D·GPU1, ARS per packet to a SuperNIC","selective-spray":"A·GPU1 → D·GPU1, spray the RoCE class only","pinning":"A·GPU1 → C·GPU1, a port pinned to one uplink",
+      "high-entropy":"A·GPU1 → C·GPU1, RoCE QP in the hash","dscp-24":"A·GPU5 → B·GPU5, leaf maps only DSCP 24",
+      "incast":"A·GPU5 → D·GPU5, incast above the minimum-threshold","ecn-below":"A·GPU5 → D·GPU5, below the minimum-threshold","ecn-kmax":"A·GPU5 → D·GPU5, above the maximum-threshold","dscp-24-drop":"… and traffic class 0 is full"},
+    unavailable:{"selective-spray":ARS_BY_ROUTE,"pinning":"The cited Enterprise SONiC sources document no pinning of a server port to one uplink."},
+    packs:{
+      rails:{verify:["show ip route 172.16.3.4/31  ({leaves.su1-r3.name}: C·mlx5_3's /31 via each spine, eBGP ECMP; B·mlx5_3's /31 is connected)",
+        "show bgp ipv4 unicast summary  (every rail leaf: one eBGP session per spine)",
+        "nvidia-smi topo -m  ({servers.a.name}: GPU ↔ GPU over NVLink, GPU ↔ NIC on the same PCIe switch)",
+        "NCCL_DEBUG=INFO  (NCCL logs the rings and trees it builds and whether PXN is used; NCCL_PXN_DISABLE=0 is the default)"]},
+      ecn:{summary:"An incast fills the queue toward D·GPU5. Between the WRED minimum- and maximum-threshold (ecn green) the switch marks some packets CE; above the maximum-threshold the twin marks every ECN-capable packet (≈). The receiving NIC sends a CNP to each sender's QP, in the strict CNP queue; each sender cuts its rate.",
+        verify:["show qos wred-policy  (the RoCE policy: green minimum-threshold, maximum-threshold, drop-probability and ecn green; the lab uses 150 KB, 3000 KB and 7, Supermicro recommends 500, 1500 and 20 at 400G)",
+        "show queue wred-ecn counters  ({leaves.su2-r5.name}: queue 3 on Eth1/2, ECN-marked packets ≈)",
+        "cat /sys/class/infiniband/mlx5_5/ports/1/hw_counters/np_cnp_sent  ({servers.d.name}: CNPs sent)",
+        "cat /sys/class/infiniband/mlx5_5/ports/1/hw_counters/rp_cnp_handled  ({servers.a.name} and {servers.b.name}: CNPs handled)"]},
+      lb:{title:"Load balancing: hash collisions and ARS",
+        summary:"Two elephant QPs hash onto the same leaf uplink while the others sit idle: CE on the uplink, PFC back to the server port, a victim flow. ARS per flowlet moves the QP only at an idle gap; ARS per packet removes the collision but needs a receiver with out-of-order placement; the RoCE QP in the hash or a second QP spreads the QPs.",
+        verify:["show ip route 172.16.1.4/31  ({leaves.su1-r1.name}: one eBGP next hop per spine; no per-flow hash command is documented, so the uplink one QP takes is ≈)",
+        "show running-configuration | grep load-share  (ip load-share hash ipv4 … with the 5-tuple fields; ip load-share hash roce qpn adds the RoCE queue pair)",
+        "show ars object default  (ARS path (re)assignment mode and the flowlet idle duration)",
+        "show ars port-quality  (DLB Quality on egress ports: the quality [0-7] of each uplink)",
+        "show ars bind  (where the ARS profile and the port profiles are bound)",
+        "show queue wred-ecn counters  ({leaves.su1-r1.name}: queue 3 on the uplink to {spines.s2.name}, ECN-marked packets ≈)"]},
+      pfc:{verify:["show qos interface Eth all priority-flow-control statistics  (per port and priority: PFC frames sent and received, who pauses whom; ≈ column names)",
+        "show priority-flow-control watchdog  (the watchdog summary)",
+        "show qos map pfc-priority-queue  (pfc-priority 3 → queue 3, the no-drop queue)",
+        "ethtool -S enp6s0f0 | grep prio3_pause  ({servers.a.name}: PAUSE frames received)"]},
+      lossless:{summary:"A DSCP mismatch (one leaf's DSCP-to-TC map replaced by hand with 24, 26 on the NICs) puts RoCE in the lossy traffic class 0: fine until that queue fills, then tail drops. A bad optic corrupts frames: PFC is about congestion and cannot help. RoCE recovers with NAK and go-back-N.",
+        verify:["show qos map dscp-tc  ({leaves.su1-r5.name}: which traffic class DSCP 26 lands in; roce enable maps 24 and 26 to traffic class 3)",
+        "show queue counters  (Eth1/2, queue 0: Drop/pkts ≈)",
+        "show interface Eth1/1  ({leaves.su1-r5.name}: input errors from the bad optic ≈)",
+        "ethtool -S enp6s0f0 | grep rx_crc_errors_phy  ({servers.b.name}: the stomped frames it discarded)"]},
+      failures:{verify:["show bgp ipv4 unicast summary  (the sessions to the spine that is down are not Established)",
+        "show ip route  (3 next hops instead of 4 for every remote /31)",
+        "show queue counters  ({leaves.su1-r0.name}: {storage.stor1.name}'s packets counted in queue 3, the RoCE queue, on the port toward A·GPU0 ≈)"]},
+    },
+  };
+  const overrides={cumulus,sonic};
   const kit=(d)=>{
-    if (d!=="cumulus") return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,entitiesFor});
-    const o=cumulus, dPacks=packs.map((u)=>({...u,...(o.packs[u.id]??{}),presets:u.presets.map((p)=>({...p,label:o.labels[p.id]??p.label}))}));
+    const o=overrides[d];
+    if (!o) return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,entitiesFor});
+    const dPacks=packs.map((u)=>({...u,...(o.packs[u.id]??{}),presets:u.presets.map((p)=>({...p,label:o.labels[p.id]??p.label}))}));
     return Core.useCaseKit({schema,typeLabels,packs:dPacks,available:(p,cfg)=>!o.unavailable[p.id]&&available(p,cfg),resolveFlow,entitiesFor,
       unavailableReason:(p)=>o.unavailable[p.id]});
   };
-  const kits={nxos:kit("nxos"),cumulus:kit("cumulus")};
+  const kits={nxos:kit("nxos"),cumulus:kit("cumulus"),sonic:kit("sonic")};
   return {PORTS,...kits.nxos,forDialect:(d)=>kits[d]??kits.nxos};
 })();
 

@@ -30,7 +30,11 @@ const EvpnDialects = (() => {
   // mac-vrf-<vlan> (EVI = VLAN), vxlan1.<vni>, irb0.<vlan>, and the bridged subinterface <port>.0.
   const srlPort=(p)=>typeof p!=="string"?p:p.replace(/^Eth(?:ernet)?1\/(\d+)/i,"ethernet-1/$1").replace(/^Po(?:rt-?channel)?(\d+)/i,"lag$1");
   const srlNames={macvrf:(vni)=>"mac-vrf-"+vni.vlan,vxif:(vni)=>"vxlan1."+vni,irb:(vlan)=>"irb0."+vlan,sub:(port)=>srlPort(port)+".0"};
-  const Util={subnet,eosPort,eosEsi,esRt,junosPort,colon,cxPort,cxEsi,srlPort,srlNames};
+  // Enterprise SONiC (Management Framework CLI) names: standard interface naming (Eth1/5), PortChannel<n>, and VRF names that
+  // must start with "Vrf" (the lab's TENANT1 is VrfTENANT1 in a command; a lab name that already starts with Vrf is kept).
+  const sonicPort=(p)=>typeof p!=="string"?p:p.replace(/^Ethernet1\/(\d+)/i,"Eth1/$1").replace(/^Po(?:rt-?channel)?\s?(\d+)/i,"PortChannel$1");
+  const sonicVrf=(name)=>typeof name!=="string"||/^Vrf/.test(name)?name:"Vrf"+name;
+  const Util={subnet,eosPort,eosEsi,esRt,junosPort,colon,cxPort,cxEsi,srlPort,srlNames,sonicPort,sonicVrf};
 
   // ---- Words: every vendor-specific phrase the model's step text uses. NX-OS values are today's text. ----
   const NX={
@@ -139,6 +143,7 @@ const EvpnDialects = (() => {
         return ck(c.local?"show ip arp vrf "+vrf+" "+c.dst.ip:"show ip route vrf "+vrf+" "+c.dst.ip,
           c.local?"A local ARP entry on Vlan"+c.dstVni.vlan+".":"A /32 via "+c.dstLeaf.vtep+", learned from BGP, with segid "+c.vrf.l3vni+" and encap VXLAN.");
       case "stop":
+        if (c.evpnCut) return ck("show bgp l2vpn evpn "+c.dst.ip,(c.evpnMcast?"No EVPN route to or from "+c.evpnLeaf.name+": its BGP EVPN sessions are down. This VNI floods through a multicast group, which the twin does not model with this fault.":c.evpnSrc?"No Type-2 route for "+c.dst.ip+" on this leaf: its BGP EVPN sessions are down, so it has received none.":"No Type-2 route for "+c.dst.ip+": "+c.evpnLeaf.name+"’s BGP EVPN sessions are down, so it advertises none (and no Type-3 route: it is missing from the flood list)."));
         if (c.outcome==="unsupported") return ck("show vrf","The two hosts are in different VRFs.");
         if (c.leafDown) return ck("show nve peers","The pair’s VIP stays Up while one member is up; a host on a single-attached port of the failed member is unreachable.");
         if (c.glean) return ck("show bgp l2vpn evpn "+c.dst.ip,"No Type-2 route for "+c.dst.ip+" yet. When the host answers the glean ARP, its leaf advertises one (show fabric forwarding ip local-host-db vrf "+vrf+" on that leaf shows it first).");
@@ -238,6 +243,7 @@ const EvpnDialects = (() => {
         return ck(c.local?"show arp vrf "+vrf+" "+c.dst.ip:"show ip route vrf "+vrf+" "+c.dst.ip,
           c.local?"A local ARP entry on Vlan"+c.dstVni.vlan+".":"B I "+c.dst.ip+"/32 [200/0] via VTEP "+c.dstLeaf.vtep+", VNI "+c.vrf.l3vni+", router-mac "+colon(c.dstLeaf.rmac)+", local-interface Vxlan1 (B I: learned over iBGP; B E in the usual eBGP Arista design).",!c.local);
       case "stop":
+        if (c.evpnCut) return ck("show bgp evpn route-type mac-ip "+c.dst.ip,(c.evpnMcast?"No EVPN route to or from "+c.evpnLeaf.name+": its BGP EVPN sessions are down. This VNI floods through a multicast group, which the twin does not model with this fault.":c.evpnSrc?"No Type-2 route for "+c.dst.ip+" on this leaf: its BGP EVPN sessions are down, so it has received none.":"No Type-2 route for "+c.dst.ip+": "+c.evpnLeaf.name+"’s BGP EVPN sessions are down, so it advertises none (and no Type-3 route: it is missing from the flood list)."));
         if (c.outcome==="unsupported") return ck("show vrf","The two hosts are in different VRFs.");
         if (c.leafDown) return ck("show mlag","The MLAG state is inactive or the peer is down; the shared VTEP stays reachable through the surviving peer, but a host on a single-attached port of the failed peer is unreachable.",true);
         if (c.glean) return ck("show bgp evpn route-type mac-ip "+c.dst.ip,"No Type-2 route for "+c.dst.ip+" yet. When the host answers the glean ARP, its leaf advertises one (show arp vrf "+vrf+" on that leaf shows it first).");
@@ -381,6 +387,7 @@ const EvpnDialects = (() => {
         return c.local?ck(arpOn(c.dstVni.vlan,c.dst.ip),"A local ARP entry on "+irb(c.dstVni.vlan)+"."):
           ck("show route table "+table+" "+c.dst.ip,c.dst.ip+"/32, protocol EVPN, via "+c.dstLeaf.vtep+" on a vtep.327xx interface (VXLAN, VNI "+c.vrf.l3vni+"; the router MAC "+colon(c.dstLeaf.rmac)+" is in the extensive output).",true);
       case "stop":
+        if (c.evpnCut) return ck("show route table bgp.evpn.0 | match "+c.dst.ip,(c.evpnMcast?"No EVPN route to or from "+c.evpnLeaf.name+": its BGP EVPN sessions are down. This VNI floods through a multicast group, which the twin does not model with this fault.":c.evpnSrc?"No Type-2 route for "+c.dst.ip+" on this leaf: its BGP EVPN sessions are down, so it has received none.":"No Type-2 route for "+c.dst.ip+": "+c.evpnLeaf.name+"’s BGP EVPN sessions are down, so it advertises none (and no Type-3 route: it is missing from the flood list)."),true);
         if (c.outcome==="unsupported") return ck("show route instance","The two hosts are in different routing instances (VRFs).");
         if (c.leafDown) return ck(remote,"The remote VTEPs still listed; a host on a single-homed port of the failed leaf is unreachable.",true);
         if (c.glean) return ck("show route table bgp.evpn.0 | match "+c.dst.ip,"No Type-2 MAC/IP route for "+c.dst.ip+" yet. When the host answers the glean ARP, its leaf advertises one (show evpn arp-table on that leaf shows it first).",true);
@@ -518,6 +525,7 @@ const EvpnDialects = (() => {
         return ck(c.local?"show arp vrf "+vrf:"show ip route "+c.dst.ip+" vrf "+vrf,
           c.local?"A local ARP entry for "+c.dst.ip+" on vlan"+c.dstVni.vlan+".":c.dst.ip+"/32 via "+c.dstLeaf.vtep+", learned from BGP EVPN, over VNI "+c.vrf.l3vni+" (router MAC "+colon(c.dstLeaf.rmac)+").",true);
       case "stop":
+        if (c.evpnCut) return ck("show evpn mac-ip",(c.evpnMcast?"No EVPN route to or from "+c.evpnLeaf.name+": its BGP EVPN sessions are down. This VNI floods through a multicast group, which the twin does not model with this fault.":c.evpnSrc?"No Type-2 route for "+c.dst.ip+" on this leaf: its BGP EVPN sessions are down, so it has received none.":"No Type-2 route for "+c.dst.ip+": "+c.evpnLeaf.name+"’s BGP EVPN sessions are down, so it advertises none (and no Type-3 route: it is missing from the flood list)."),true);
         if (c.outcome==="unsupported") return ck("show vrf","The two hosts are in different VRFs.");
         if (c.leafDown) return ck("show vsx status","The VSX peer is down; the logical VTEP stays reachable through the surviving member, but a host on a single-attached port of the failed member is unreachable.",true);
         if (c.glean) return ck("show evpn mac-ip","No entry for "+c.dst.ip+" yet. When the host answers the glean ARP, its leaf advertises a Type-2 route (show arp vrf "+vrf+" on that leaf shows it first).",true);
@@ -685,6 +693,7 @@ const EvpnDialects = (() => {
         return c.local?ck(srlArp(c.dstVni.vlan),c.dst.ip+" on "+srlIrb(c.dstVni.vlan)+", a dynamic (local) entry.",true):
           ck(srlRoute(vrf,c.dst.ip+"/32"),c.dst.ip+"/32, owner bgp-evpn, next hop a VXLAN tunnel to "+c.dstLeaf.vtep+" with VNI "+c.vrf.l3vni+". "+SRL_BGP+"5 detail shows the Type-5 route behind it, with Router MAC "+c.dstLeaf.rmac+".",true);
       case "stop":
+        if (c.evpnCut) return ck(SRL_BGP+(c.bridged?"2":"5")+" summary",(c.evpnSrc?"No "+(c.bridged?"MAC/IP (Type-2)":"Type-5 /32")+" route for "+c.dst.ip+" on this leaf: its BGP EVPN sessions are down, so it has received none.":"No "+(c.bridged?"MAC/IP (Type-2)":"Type-5 /32")+" route for "+c.dst.ip+": "+c.evpnLeaf.name+"’s BGP EVPN sessions are down, so it advertises none (and no Type-3 route: it is missing from the flood list)."),true);
         if (c.outcome==="unsupported") return ck("show network-instance summary","The two hosts are in different ip-vrfs.");
         if (c.leafDown) return ck(srlTunnels,"The failed leaf’s system0.0 address is no longer listed; a host single-homed to it is unreachable.");
         if (c.glean) return ck(SRL_BGP+"5 summary","No Type-5 /32 for "+c.dst.ip+" yet. When the host answers the glean ARP, its reply is unsolicited on its own leaf, so that leaf learns it (ipv4 arp learn-unsolicited true, required with anycast-gw), adds the ARP entry on "+srlIrb(c.dstVni.vlan)+", makes it a host route and advertises it ("+srlArp(c.dstVni.vlan)+" on that leaf shows it first).",true);
@@ -742,12 +751,153 @@ const EvpnDialects = (() => {
     }
   }
 
+  // ---- Edgecore Enterprise SONiC (Broadcom Enterprise SONiC, Management Framework CLI, sonic-cli). Words and commands from the
+  // Supermicro Enterprise Advanced SONiC 4.5 guide, Dell's Enterprise SONiC guides and KB articles, and Celestica's SONiC CLI
+  // reference (docs/design/specs/2026-12-06-edgecore-sonic-design.md); approx where the command is not shown verbatim there.
+  // MCLAG is the lab's shared-VTEP pair: both peers configure the same source-ip on interface vxlan vtep1 (the anycast VTEP)
+  // and each keeps its own primary-ip, the VIP/PIP split of the model. BUM goes by ingress replication only. ----
+  const SONIC={
+    irOnly:true, macText:(m)=>colon(m),
+    groupNote:(vni)=>" The lab’s group "+vni.replication+" is not used: the cited Enterprise SONiC designs replicate BUM at the ingress VTEP, one copy per VTEP that sent a Type-3 (IMET) route.",
+    pair:"MCLAG", member:"MCLAG peer", memberWord:"peer", orphanParen:" (an orphan port)", members:"MCLAG peers", pairOf:(n)=>"MCLAG pair "+n, peerLink:"MCLAG peer-link",
+    peerLinkPort:(p)=>"MCLAG peer-link "+sonicPort(p), portChannel:"MCLAG port-channel", vtepWord:"anycast VTEP",
+    vniMap:(vlan,vni)=>" (map vni "+vni+" vlan "+vlan+" on interface vxlan vtep1)", hashedTo:(pair,names)=>"MCLAG domain "+pair.domain+", "+names,
+    gatewayMacSrc:"the global ip anycast-mac-address",
+    unknownFlood:"Unknown unicast is flooded like BUM traffic, by ingress replication to the VNI’s remote VTEPs. ",
+    macSync:"MCLAG synchronizes MAC tables between the peers over the MCLAG session",
+    vtepPort:(ip)=>"VxLAN DIP: "+ip, pointsTo:(ip)=>"points to the VXLAN tunnel (VxLAN DIP: "+ip+")",
+    survivingMember:"surviving MCLAG peer",
+    dualNote:(dst,pair,pips,ingress)=>" "+dst+" is dual-attached to both peers of MCLAG pair "+pair.name+". Both advertise it with the anycast VTEP "+pair.vip+" as next hop: the source-ip of interface vxlan vtep1, configured the same on both peers (each peer’s primary-ip, "+pips+", is its own). So "+ingress+" sees one next hop and the underlay may deliver to either peer.",
+    orphanNote:(dst,leaf,pair)=>" "+dst+" is on an orphan port of "+leaf+" (not an MCLAG interface). Its route still carries the pair’s anycast VTEP "+pair.vip+" as next hop, so the packet may land on either peer.",
+    nextHopFact:(pair)=>pair.vip+" = anycast VTEP of MCLAG pair "+pair.name+" (the shared source-ip, not a primary-ip)",
+    rmacNote:(leaf,rmac)=>" The twin shows the receiving peer’s own router MAC, here "+leaf+"’s "+rmac+". With primary-ip configured, show bgp l2vpn evpn vni lists Advertise-pip on the L3VNI; which router MAC each route type then carries depends on the release and is not modelled (≈).",
+    srcPairEncap:(ingress,pair,own)=>ingress+" is an MCLAG peer, so the outer source is the pair’s anycast VTEP "+pair.vip+" (the source-ip of vtep1, the same on both peers), not its own primary-ip "+own+". Remote leaves see one VTEP for the pair, and return traffic to it can land on either peer. ",
+    srcPairFact:(own)=>" (anycast VTEP, not primary-ip "+own+")",
+    survivorTransit:(down,egress,pair)=>" "+down+" is down, so only "+egress+" still advertises the anycast VTEP "+pair.vip+" into the underlay, and every packet to it lands there. Remote leaves keep the same next hop: their EVPN routes still point to the anycast VTEP, now advertised by one peer.",
+    ecmpTransit:(pair,names,egress)=>" Both peers of MCLAG pair "+pair.name+" advertise the anycast VTEP "+pair.vip+" into the underlay, so the spine has equal-cost paths to "+names+". The ECMP hash of the outer header picks one; the twin shows "+egress+".",
+    vipReached:"Anycast VTEP reached via",
+    decapOn:(pair)=>"on the anycast VTEP "+pair.vip+" (the source-ip of vtep1, on the loopback both peers share)",
+    peerRmac:(rmac)=>", its MCLAG peer’s router MAC; the twin assumes the peer routes it (≈). ",
+    peerRmacFact:" = MCLAG peer’s router MAC → route (≈)",
+    arpSync:" MCLAG peers keep the same ARP entries (the twin assumes ARP is synchronized between the peers).",
+    peerLinkTitle:(leaf)=>"Cross the MCLAG peer-link to "+leaf,
+    peerLinkWhy:(from,pair)=>"The packet landed on "+from+" because the route’s next hop is the pair’s anycast VTEP "+pair.vip+", and the underlay may deliver it to either peer. ",
+    peerLinkEnd:"This is normal for orphan hosts, which is why the MCLAG peer-link must carry every VNI’s VLAN, including the L3VNI’s.",
+    memberLink:" (its link of the MCLAG port-channel)", upOnOne:" The MCLAG interface is up on this peer only: the port-channel keeps forwarding on the surviving links.",
+    peerLinkLabel:(pair)=>"peer-link "+sonicPort(pair.peerLink??"")+" · VTEP "+pair.vip,
+    orphan:"an orphan port", orphanOn:(leaf)=>"an orphan port on "+leaf,
+    port:sonicPort, supOn:"ARP suppression is on (neigh-suppress on the VLAN)", supOff:"ARP suppression is off (no neigh-suppress on the VLAN)",
+    cache:"ARP table (remote EVPN entry)", cacheTitle:"ARP table (remote EVPN entry)", supLabel:"neigh-suppress", supFact:"neigh-suppress",
+    underlay:"underlay BGP (often unnumbered on the uplinks)",
+    svi:(v)=>"Vlan"+v, sviIf:(v)=>"Vlan"+v+" SVI", sviNamed:(vni)=>vni.name+" SVI",
+    // EVPN multihoming is not in the cited Enterprise SONiC designs: its presets are unavailable; a custom trace to a segment
+    // host still walks, in neutral words marked ≈.
+    esi:(es)=>"ESI "+es.esi, esiFact:(es)=>es.esi+" (lab value, ≈)",
+    dfTimer:"≈ after the DF election timer",
+    esConfig:(es)=>" The lab’s segment on "+sonicPort(es.port)+" is shown as generic EVPN multihoming (≈): the cited Enterprise SONiC designs dual-home hosts with MCLAG.",
+  };
+
+  const SONIC_EVPN="show bgp l2vpn evpn route";
+  const SONIC_ES="(≈: EVPN multihoming is not shown for Enterprise SONiC here)";
+  function sonicCheck(s,c) {
+    const on=c.nodes[s.at]?.label??"Leaf", vrf=sonicVrf(c.vrf.name);
+    const ck=(cmd,why,approx=false)=>({on,cmd,why,approx});
+    const macCmd=(ep)=>"show mac address-table address "+colon(ep.mac);
+    const remoteVni=ck("show vxlan remote vni","Vlan"+c.srcVni.vlan+" (VNI "+c.srcVni.vni+") lists the remote VTEPs it replicates BUM to: each came from that VTEP’s Type-3 (IMET) route.");
+    const vip=c.dstPair?.vip, pairLink=()=>sonicPort((c.dstPair??c.srcPair)?.peerLink??"the peer-link");
+    const vteps=(list)=>list.map((l)=>l.vtep).join(", ");
+    switch (s.id) {
+      case "ingress":
+        if (c.srcEs) return ck("show PortChannel summary",sonicPort(c.srcEs.port)+" is up with its member port on "+on+" "+SONIC_ES+".",true);
+        if (c.src?.vpc) return ck("show mclag brief","Domain "+(c.srcPair?.domain??"")+": Session Status up, Peer Link "+pairLink()+", and MCLAG Interface "+sonicPort(c.src.port)+" up/up.");
+        return ck("show vxlan vlanvnimap","Vlan"+c.srcVni.vlan+" is mapped to VNI "+c.srcVni.vni+" (map vni "+c.srcVni.vni+" vlan "+c.srcVni.vlan+" on vtep1).");
+      case "gateway": return ck("show running-configuration interface Vlan "+c.srcVni.vlan,"interface Vlan"+c.srcVni.vlan+" has ip anycast-address "+c.srcVni.gateway+", the same on every leaf; the shared MAC is the global ip anycast-mac-address.",true);
+      case "lookup":
+        if (c.gatewayArp) return ck("show running-configuration interface Vlan "+c.srcVni.vlan,"The ARP target "+c.srcVni.gateway.split("/")[0]+" is the ip anycast-address of Vlan"+c.srcVni.vlan+", configured identically on every leaf.",true);
+        if (c.suppressed) return ck("show ip arp vrf "+vrf,c.dst.ip+" → "+colon(c.dst.mac)+" on Vlan"+c.srcVni.vlan+", a remote entry (Type R) with egress VxLAN DIP: "+c.dstLeaf.vtep+". It came from a Type-2 MAC/IP route, and with neigh-suppress the leaf answers from it.");
+        if (c.localHit) return ck("show ip arp vrf "+vrf,c.dst.ip+" is a local entry on Vlan"+c.srcVni.vlan+", so the leaf forwards the request to the port instead of replying.",true);
+        if (c.unknown) return ck(macCmd(c.dst),"No entry. That is why the frame is flooded.");
+        if (c.arpFlood) return remoteVni;
+        if (c.glean) return ck("show ip route vrf "+vrf,"Only the "+Util.subnet(c.dstVni.gateway)+" subnet route (connected, Vlan"+c.dstVni.vlan+"). There is no /32 for "+c.dst.ip+" yet.");
+        if (c.aliasing&&c.bridged) return ck("show vxlan remote mac",colon(c.dst.mac)+" resolves to "+c.esVteps.join(" and ")+" "+SONIC_ES+".",true);
+        if (c.aliasing) return ck("show ip route vrf "+vrf,c.dst.ip+"/32 via "+c.esVteps.join(" and via ")+" "+SONIC_ES+".",true);
+        if (c.peerHop&&c.local) return ck(macCmd(c.dst),"The interface is the MCLAG peer-link "+pairLink()+": the MAC was learned on the peer’s orphan port and synchronized.");
+        if (vip&&c.bridged) return ck("show vxlan remote mac",colon(c.dst.mac)+" in Vlan"+c.srcVni.vlan+", RemoteVTEP "+vip+" (the pair’s anycast VTEP), VNI "+c.srcVni.vni+": from the Type-2 routes "+(c.dst.vpc?"both MCLAG peers advertise":"the peer with the orphan port advertises")+".");
+        if (c.bridged) return c.local?ck(macCmd(c.dst),"A local entry: "+colon(c.dst.mac)+", DYNAMIC, on "+sonicPort(c.dst.port)+"."):
+          ck(macCmd(c.dst),colon(c.dst.mac)+" on interface VxLAN DIP: "+c.dstLeaf.vtep+": the MAC came from a BGP EVPN Type-2 route (show vxlan remote mac lists it too).");
+        return c.local?ck("show ip arp vrf "+vrf,c.dst.ip+" is a local entry on Vlan"+c.dstVni.vlan+"."):
+          ck("show ip route vrf "+vrf,c.dst.ip+"/32 via "+c.dstLeaf.vtep+", learned from BGP EVPN: the Type-2 MAC/IP route with L3VNI "+c.vrf.l3vni+".");
+      case "stop":
+        if (c.evpnCut) return ck(SONIC_EVPN,(c.evpnMcast?"No EVPN route to or from "+c.evpnLeaf.name+": its BGP EVPN sessions are down. This VNI floods through a multicast group, which the twin does not model with this fault.":c.evpnSrc?"No Type-2 route for "+c.dst.ip+" on this leaf: its BGP EVPN sessions are down, so it has received none.":"No Type-2 route for "+c.dst.ip+": "+c.evpnLeaf.name+"’s BGP EVPN sessions are down, so it advertises none (and no Type-3 route: it is missing from the flood list)."));
+        if (c.outcome==="unsupported") return ck("show vxlan vrfvnimap","The two hosts are in different VRFs, each with its own L3VNI.");
+        if (c.leafDown) return ck("show vxlan tunnel","The failed leaf’s VTEP is gone (an MCLAG pair’s anycast VTEP stays while one peer is up); a host attached only to the failed leaf is unreachable.");
+        if (c.glean) return ck(SONIC_EVPN,"No Type-2 MAC/IP route for "+c.dst.ip+" yet. When the host answers the glean ARP, its leaf learns it and advertises one (show ip arp vrf "+vrf+" on that leaf shows it first).");
+        return ck("show vxlan tunnel","Check which remote VTEPs are listed, and the uplinks to the spines.");
+      case "encap":
+        if (c.flood) return remoteVni;
+        if (c.aliasing) return ck(SONIC_EVPN,"Ethernet A-D routes for the segment from "+c.esVteps.join(" and ")+" "+SONIC_ES+".",true);
+        if (c.srcPair) return ck("show vxlan interface","vtep1: source-ip "+c.srcPair.vip+" (the anycast VTEP, the outer source) and primary-ip "+c.nodes[s.at].tep+" (this peer’s own address).",true);
+        return ck("show vxlan tunnel",c.bridged?c.dstLeaf.vtep+" is listed: the tunnel came from that VTEP’s EVPN routes.":
+          c.dstLeaf.vtep+" is listed. The router MAC "+colon(c.dstLeaf.rmac)+" (the inner destination MAC for routed packets) comes from the Type-2 route’s Router MAC extended community: "+SONIC_EVPN+".");
+      case "transit":
+        if (vip) return ck("show ip route","The anycast VTEP "+vip+"/32 is advertised by every MCLAG peer that is up: two equal-cost next hops toward both peers, or one while a peer is down.");
+        return ck("show ip route",c.dstLeaf.vtep+"/32, "+c.dstLeaf.name+"’s VTEP loopback, learned through the underlay BGP, often with ECMP paths. The spine uses only this table.");
+      case "decap":
+        if (vip&&!c.flood) return ck("show vxlan interface","vtep1 on "+on+": source-ip "+vip+" (the anycast VTEP) and primary-ip "+c.nodes[s.at].tep+": packets sent to the anycast VTEP are decapsulated here.",true);
+        return c.bridged||c.arp?ck("show vxlan vlanvnimap","VNI "+c.dstVni.vni+" maps back to Vlan"+c.dstVni.vlan+" on this leaf."):
+          ck("show vxlan vrfvnimap","VNI "+c.vrf.l3vni+" maps to "+vrf+": the L3VNI selects the VRF.");
+      case "egress-lookup":
+        if (c.arpFlood) return ck("show Vlan "+c.dstVni.vlan,"The ports in Vlan"+c.dstVni.vlan+": all of them receive the flooded request.",true);
+        if (c.unknown) return ck(macCmd(c.dst),"No entry here either, so the frame is flooded to every port in Vlan"+c.dstVni.vlan+".");
+        if (c.peerHop) return ck(macCmd(c.dst),"The interface is the MCLAG peer-link "+pairLink()+": "+c.dst.name+" is on an orphan port of "+c.outLeaf.name+", and MCLAG synchronized the MAC entry.");
+        return c.bridged?ck(macCmd(c.dst),"A local entry: "+colon(c.dst.mac)+", Vlan"+c.dstVni.vlan+", on "+sonicPort(c.dst.port)+"."):
+          ck("show ip arp vrf "+vrf,c.dst.ip+" is a local entry on Vlan"+c.dstVni.vlan+".");
+      case "deliver":
+        if (c.gatewayArp) return ck("show ip arp vrf "+vrf,"The leaf learned "+c.src.name+" ("+c.src.ip+") from its ARP request.");
+        if (c.suppressed) return ck("show ip arp vrf "+vrf,"The remote (R) entry for "+c.dst.ip+": the source of the reply.");
+        if (c.dst.vpc) return ck("show mclag brief","MCLAG Interface "+sonicPort(c.dst.port)+": up/up on both peers, or up on this peer only while the other is down.");
+        if (c.dstEs) return ck("show PortChannel summary",sonicPort(c.dst.port)+" is up with its member port on "+on+" "+SONIC_ES+".",true);
+        return ck("show interface counters","The output counters of "+sonicPort(c.dst.port)+" go up as packets leave toward "+c.dst.name+".");
+      case "df": return ck(SONIC_EVPN,"Ethernet Segment (Type-4) routes from "+c.esDf.list.map((l)=>l.vtep).join(", ")+": the DF for VLAN "+c.dstVni.vlan+" is "+c.esDf.leaf.vtep+" "+SONIC_ES+".",true);
+      case "local-bias": return ck(SONIC_EVPN,"Per-ES Ethernet A-D routes from "+vteps(c.esMembers(c.srcEs))+": "+c.srcLeaf.vtep+" originates one, so BUM from that VTEP is never sent to "+sonicPort(c.srcEs.port)+" (local bias) "+SONIC_ES+".",true);
+      case "peer-link": return ck("show mclag brief","Peer Link "+pairLink()+" is up. "+sonicPort(c.dst.port)+" on "+on+" is not listed as an MCLAG interface: an orphan port, reached from the peer across the peer-link.");
+      default: return null;
+    }
+  }
+
+  function sonicExternal(s,c) {
+    const on=c.nodes[s.at]?.label??"Leaf", vrf=sonicVrf(c.vrf.name);
+    const ck=(cmd,why,approx=false)=>({on,cmd,why,approx});
+    const sub=c.ext?sonicPort(c.ext.port)+(c.ext.vlan?"."+c.ext.vlan:""):"";
+    switch (s.id) {
+      case "ingress": return c.inbound?ck("show bgp ipv4 unicast vrf "+vrf+" summary","The session to "+c.ext.peer+" is Established in "+vrf+", and the router receives the fabric subnets.",true):
+        ck("show vxlan vlanvnimap","Vlan"+c.host.vni.vlan+" is mapped to VNI "+c.host.vni.vni+".");
+      case "gateway": return ck("show running-configuration interface Vlan "+c.host.vni.vlan,"interface Vlan"+c.host.vni.vlan+" has ip anycast-address "+c.host.vni.gateway+", the same on every leaf.",true);
+      case "lookup":
+        if (c.inbound) return c.local?ck("show ip arp vrf "+vrf,"A local entry for "+c.host.ip+"."):
+          ck("show ip route vrf "+vrf,c.host.ip+"/32 via "+c.compute.vtep+", learned from BGP EVPN: the host’s Type-2 MAC/IP route with L3VNI "+c.vrf.l3vni+".");
+        if (!c.route) return ck("show ip route vrf "+vrf,"No route covers "+c.externalIp+".");
+        return ck("show ip route vrf "+vrf,c.local?"The route "+c.route.text+" via "+c.ext.peer+", learned over "+c.ext.protocol+".":
+          "The route "+c.route.text+" via "+c.border.vtep+", learned from BGP EVPN. "+SONIC_EVPN+" shows the Type-5 route behind it.");
+      case "encap": return ck("show vxlan tunnel",(c.inbound?c.compute:c.border).vtep+" is listed.");
+      case "transit": return ck("show ip route",(c.inbound?c.compute:c.border).vtep+"/32, the VTEP loopback, learned through the underlay BGP.");
+      case "decap": return ck("show vxlan vrfvnimap","VNI "+c.vrf.l3vni+" maps to "+vrf+".");
+      case "egress-lookup": return c.inbound?ck("show ip arp vrf "+vrf,"A local entry for "+c.host.ip+" on Vlan"+c.host.vni.vlan+"."):
+        ck("show ip route vrf "+vrf,"The border leaf’s own route "+c.route.text+" via "+c.ext.peer+" on "+sub+".");
+      case "deliver": return c.inbound?ck("show interface counters","The output counters of "+sonicPort(c.host.port)+" go up toward "+c.host.name+"."):
+        ck("show ip arp vrf "+vrf,"The router "+c.ext.peer+" is resolved on "+sub+".");
+      case "stop": return ck("show ip route vrf "+vrf,"Check which prefixes the VRF has.");
+      default: return null;
+    }
+  }
+
   return {util:Util,
     nxos:{id:"nxos",label:"Cisco NX-OS",terms:NX,check:nxCheck,externalCheck:nxExternal},
     eos:{id:"eos",label:"Arista EOS",terms:EOS,check:eosCheck,externalCheck:eosExternal},
     junos:{id:"junos",label:"Juniper Junos",terms:JUNOS,check:junosCheck,externalCheck:junosExternal},
     aoscx:{id:"aoscx",label:"HPE Aruba AOS-CX",terms:AOSCX,check:aoscxCheck,externalCheck:aoscxExternal},
-    srl:{id:"srl",label:"Nokia SR Linux",terms:SRL,check:srlCheck,externalCheck:srlExternal}};
+    srl:{id:"srl",label:"Nokia SR Linux",terms:SRL,check:srlCheck,externalCheck:srlExternal},
+    sonic:{id:"sonic",label:"Edgecore Enterprise SONiC",terms:SONIC,check:sonicCheck,externalCheck:sonicExternal}};
 })();
 
 if (typeof module!=="undefined") module.exports=EvpnDialects;

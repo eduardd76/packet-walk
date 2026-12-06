@@ -340,12 +340,62 @@ const EvpnPacks = (() => {
         "show tunnel-interface vxlan1 vxlan-interface vxlan1.{vnis.v10.vni} bridge-table unicast-destinations destination *  ({leaves.leaf4.name}: Ethernet Segment Destinations, the ESI → {leaves.leaf1.vtep} and {leaves.leaf2.vtep})",
         "show lag {ethernetSegments.es1.port} lacp-state  ({leaves.leaf1.name}, {leaves.leaf2.name}: one member link each, the same lacp system-id)"]},
   };
+  // ---- Edgecore Enterprise SONiC: the same use cases, Enterprise SONiC words and sonic-cli verify commands. The lab's pair is an
+  // MCLAG pair with an anycast VTEP (the source-ip both peers share); EVPN multihoming is not in the cited Enterprise SONiC
+  // designs, so the ESI use case is unavailable in this mode, with the reason. VRF names in commands get SONiC's Vrf prefix. ----
+  const SONIC_ES_REASON="The cited Enterprise SONiC designs dual-home hosts with MCLAG (see the MCLAG card); EVPN multihoming with an ESI is not modelled for Enterprise SONiC here.";
+  const sonicSchemaLabels={endpoints:{port:"Interface (Eth1/5 or Po10; shown as Eth1/5, PortChannel10)",vpc:"Dual-attached (MCLAG interface)"},
+    vnis:{gateway:"Anycast gateway / prefix (ip anycast-address on interface Vlan<n>)"},
+    leaves:{vtep:"VTEP address (vtep1 source-ip; an MCLAG peer’s own primary-ip)"},
+    externals:{port:"Interface (Eth1/49, standard naming)"},
+    vpcPairs:{domain:"MCLAG domain ID",vip:"Anycast VTEP (the source-ip both MCLAG peers share)",peerLink:"MCLAG peer-link (Po1 is shown as PortChannel1)"},
+    ethernetSegments:{esi:"ESI (10 bytes; not used on Enterprise SONiC here)",port:"Port-channel (not used on Enterprise SONiC here)"}};
+  const sonic={
+    bridging:{verify:["show vxlan tunnel  (both leaves: the other leaf’s VTEP, {leaves.leaf2.vtep}, is listed)",
+      "show vxlan remote mac  ({leaves.leaf1.name}: {endpoints.web2.mac} in Vlan{vnis.v10.vlan}, RemoteVTEP {leaves.leaf2.vtep}, VNI {vnis.v10.vni})",
+      "show mac address-table address {endpoints.web2.mac}  ({leaves.leaf1.name}: on interface VxLAN DIP: {leaves.leaf2.vtep})",
+      "show vxlan vlanvnimap  (either leaf: Vlan{vnis.v10.vlan} mapped to VNI {vnis.v10.vni})"]},
+    routing:{verify:["show ip route vrf {vrfs.t1.name}  ({leaves.leaf1.name}: {endpoints.app1.ip}/32 via {leaves.leaf2.vtep}, learned from BGP EVPN)",
+      "show bgp l2vpn evpn route  ({leaves.leaf1.name}: the Type-2 MAC/IP route for {endpoints.app1.ip}, with L3VNI {vrfs.t1.l3vni} and Router MAC {leaves.leaf2.rmac})",
+      "show vxlan vrfvnimap  (both leaves: {vrfs.t1.name} mapped to VNI {vrfs.t1.l3vni})",
+      "show running-configuration interface Vlan {vnis.v20.vlan}  (every leaf: ip anycast-address {vnis.v20.gateway}; the global ip anycast-mac-address is {anycastGatewayMac})"]},
+    arp:{title:"ARP suppression (neigh-suppress) and flooding",
+      summary:"How an ARP request for a host in the same subnet is handled: answered by the ingress leaf from a remote neighbour entry built from an EVPN MAC/IP route (neigh-suppress on the VLAN), or flooded by ingress replication to the VNI’s remote VTEPs on a miss or when suppression is off.",
+      verify:["show ip arp vrf {vrfs.t1.name}  ({leaves.leaf1.name}: {endpoints.web2.ip} → {endpoints.web2.mac}, Type R, egress VxLAN DIP: {leaves.leaf2.vtep}: the entry the leaf answers from)",
+      "show vxlan remote vni  (either leaf: the remote VTEPs of each VLAN and VNI, the ingress-replication list from Type-3 routes)",
+      "show bgp l2vpn evpn route  (either leaf: one Type-3 (IMET) route per VTEP and VNI)",
+      "show running-configuration interface Vlan {vnis.v10.vlan}  (every leaf: neigh-suppress, the per-VLAN suppression knob)"]},
+    silent:{verify:["show ip route vrf {vrfs.t1.name}  ({leaves.leaf1.name}: only the Vlan{vnis.v20.vlan} subnet until the host is learned)",
+      "show bgp l2vpn evpn route  ({leaves.leaf1.name}: no MAC/IP route for {endpoints.app1.ip}, then the one from its Type-2 route)",
+      "show ip arp vrf {vrfs.t1.name}  ({leaves.leaf2.name}: the host appears once it answers)",
+      "show mac address-table  (both leaves: no entry for the silent MAC)"]},
+    border:{verify:["show bgp ipv4 unicast vrf {vrfs.t1.name} summary  ({leaves.leaf2.name}: {externals.wan.peer} Established)",
+      "show bgp l2vpn evpn route  ({leaves.leaf1.name}: Type-5 routes for the prefixes from {externals.wan.name}, next hop {leaves.leaf2.vtep}, Router MAC {leaves.leaf2.rmac})",
+      "show ip route vrf {vrfs.t1.name}  ({leaves.leaf1.name}: 0.0.0.0/0 via {leaves.leaf2.vtep}, learned from BGP EVPN)",
+      "show ip route vrf {vrfs.t1.name}  ({leaves.leaf2.name}: 0.0.0.0/0 via {externals.wan.peer} on {externals.wan.port}.{externals.wan.vlan}, the eBGP route)"]},
+    vpc:{title:"MCLAG with an anycast VTEP",
+      summary:"Two leaves form an MCLAG pair whose peers configure the same source-ip on interface vxlan vtep1, the anycast VTEP, and keep their own primary-ip. Remote leaves see one next hop for every host behind the pair; traffic to the anycast VTEP lands on either peer, crosses the MCLAG peer-link to reach an orphan host, and still arrives when one peer is down.",
+      labels:{"vpc-dual":"To a host on an MCLAG interface","vpc-orphan":"To an orphan host (peer-link)","vpc-down":"One MCLAG peer down","vpc-from":"From the MCLAG host","vpc-route":"Routed to the MCLAG host"},
+      verify:["show mclag brief  ({leaves.leaf3.name}, {leaves.leaf4.name}: domain {vpcPairs.vpc34.domain}, Session Status up, Peer Link {vpcPairs.vpc34.peerLink}, MCLAG Interface {endpoints.web4.port} up/up)",
+        "show vxlan interface  ({leaves.leaf3.name}: source-ip {vpcPairs.vpc34.vip}, the same on {leaves.leaf4.name}; primary-ip {leaves.leaf3.vtep})",
+        "show vxlan tunnel  ({leaves.leaf1.name}: {vpcPairs.vpc34.vip} for the pair, not {leaves.leaf3.vtep} or {leaves.leaf4.vtep})",
+        "show vxlan remote mac  ({leaves.leaf1.name}: {endpoints.web4.mac}, RemoteVTEP {vpcPairs.vpc34.vip})",
+        "show ip route vrf {vrfs.t1.name}  ({leaves.leaf2.name}: {endpoints.web4.ip}/32 via {vpcPairs.vpc34.vip})",
+        "show mac address-table address {endpoints.web5.mac}  ({leaves.leaf3.name}: on the peer-link {vpcPairs.vpc34.peerLink}; {endpoints.web5.name} is on an orphan port of {leaves.leaf4.name})"]},
+    esi:{title:"EVPN multihoming (not modelled on Enterprise SONiC)",
+      summary:"The cited Enterprise SONiC designs dual-home a host with MCLAG and an anycast VTEP (see the MCLAG card). EVPN multihoming with an ESI is not modelled for Enterprise SONiC here, so these traces are unavailable in this mode; the segment stays in the lab for the other vendor modes.",
+      verify:["show mclag brief  (see the MCLAG card: how the cited Enterprise SONiC designs dual-home a host)"]},
+  };
+  const esPresets=new Set(packs.find((u)=>u.id==="esi").presets.map((p)=>p.id));
+
   // Dialects without shared-VTEP pairs: their vPC presets are unavailable, with a reason.
   const noPairs={junos:{reason:JUNOS_REASON,typeLabel:"Shared-VTEP pair (not used on Junos)"},srl:{reason:SRL_REASON,typeLabel:"Shared-VTEP pair (not used on SR Linux)"}};
+  // Dialects without EVPN multihoming in the twin: their ESI presets are unavailable, with a reason.
+  const noEs={sonic:{reason:SONIC_ES_REASON,typeLabel:"Ethernet segment (not used on Enterprise SONiC)"}};
 
   const kit=(d)=>{
-    if (d!=="eos"&&d!=="junos"&&d!=="aoscx"&&d!=="srl") return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,outsideAddress,entitiesFor});
-    const [labels,over]=d==="eos"?[eosSchemaLabels,eos]:d==="aoscx"?[aoscxSchemaLabels,aoscx]:d==="srl"?[srlSchemaLabels,srl]:[junosSchemaLabels,junos];
+    if (d!=="eos"&&d!=="junos"&&d!=="aoscx"&&d!=="srl"&&d!=="sonic") return Core.useCaseKit({schema,typeLabels,packs,available,resolveFlow,outsideAddress,entitiesFor});
+    const [labels,over]=d==="eos"?[eosSchemaLabels,eos]:d==="aoscx"?[aoscxSchemaLabels,aoscx]:d==="srl"?[srlSchemaLabels,srl]:d==="sonic"?[sonicSchemaLabels,sonic]:[junosSchemaLabels,junos];
     const dSchema=Object.fromEntries(Object.entries(schema).map(([type,fields])=>[type,fields.map((f)=>({...f,label:labels[type]?.[f.key]??f.label}))]));
     const dPacks=packs.map((u)=>{
       const o=over[u.id]??{};
@@ -354,21 +404,27 @@ const EvpnPacks = (() => {
     });
     // Verify lines name ports the vendor's way (EOS: Eth1/5 → Ethernet5; Junos: xe-0/0/5, ae20; AOS-CX: 1/1/5, lag10; SR Linux: ethernet-1/5, lag20; MACs in colon form but on EOS), like the walk itself.
     const Dialects=typeof EvpnDialects!=="undefined"?EvpnDialects:require("./dialects.js");
-    const np=noPairs[d];
-    const dAvailable=np?(preset,cfg)=>!vpcPresets.has(preset.id)&&available(preset,cfg):available;
-    const base=Core.useCaseKit({schema:dSchema,typeLabels:{...typeLabels,vpcPairs:np?np.typeLabel:d==="aoscx"?"VSX pair":"MLAG pair"},packs:dPacks,
+    const np=noPairs[d], ne=noEs[d];
+    const dAvailable=np?(preset,cfg)=>!vpcPresets.has(preset.id)&&available(preset,cfg):
+      ne?(preset,cfg)=>!esPresets.has(preset.id)&&available(preset,cfg):available;
+    const base=Core.useCaseKit({schema:dSchema,typeLabels:{...typeLabels,vpcPairs:np?np.typeLabel:d==="aoscx"?"VSX pair":d==="sonic"?"MCLAG pair":"MLAG pair",...(ne?{ethernetSegments:ne.typeLabel}:{})},packs:dPacks,
       available:dAvailable,resolveFlow,outsideAddress,entitiesFor,
-      ...(np?{unavailableReason:(preset)=>vpcPresets.has(preset.id)?np.reason:undefined}:{})});
-    const portOf={junos:Dialects.util.junosPort,aoscx:Dialects.util.cxPort,srl:Dialects.util.srlPort}[d]??Dialects.util.eosPort, colonMacs=d!=="eos";
+      ...(np?{unavailableReason:(preset)=>vpcPresets.has(preset.id)?np.reason:undefined}:
+        ne?{unavailableReason:(preset)=>esPresets.has(preset.id)?ne.reason:undefined}:{})});
+    const portOf={junos:Dialects.util.junosPort,aoscx:Dialects.util.cxPort,srl:Dialects.util.srlPort,sonic:Dialects.util.sonicPort}[d]??Dialects.util.eosPort, colonMacs=d!=="eos";
     const resolve=(template,cfg)=>base.resolve(template.replace(/\{(\w+\.\w+\.(?:port|peerLink))\}/g,(m)=>{
       const v=base.resolve(m,cfg); return v===m?m:portOf(v);
     }).replace(/\{((?:\w+\.\w+\.(?:mac|rmac))|anycastGatewayMac)\}/g,(m)=>{
       if (!colonMacs) return m;
       const v=base.resolve(m,cfg); return v===m?m:Dialects.util.colon(v);
+    }).replace(/\{(vrfs\.\w+\.name)\}/g,(m)=>{
+      // Enterprise SONiC VRF names start with Vrf: TENANT1 is VrfTENANT1 in a command.
+      if (d!=="sonic") return m;
+      const v=base.resolve(m,cfg); return v===m?m:Dialects.util.sonicVrf(v);
     }),cfg);
     return {...base,resolve};
   };
-  const kits={nxos:kit("nxos"),eos:kit("eos"),junos:kit("junos"),aoscx:kit("aoscx"),srl:kit("srl")};
+  const kits={nxos:kit("nxos"),eos:kit("eos"),junos:kit("junos"),aoscx:kit("aoscx"),srl:kit("srl"),sonic:kit("sonic")};
   return {...kits.nxos,forDialect:(d)=>kits[d]??kits.nxos};
 })();
 

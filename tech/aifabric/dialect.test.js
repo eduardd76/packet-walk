@@ -53,9 +53,9 @@ const NOT_CUMULUS = [/qos-group/, /network-qos/, /pfc-cos/, /show queuing/, /tx-
 // hardware profile spectrum-x turns on in the NIC (the NX-OS verify line and the out-of-order text say so, pinned in the baseline).
 const NOT_NXOS = [/\bswp\d/, /\bnv (show|set)\b/, /tx-queue/, /\bEthernet\d/, /Cumulus/, /NVUE/, /switch priority/, /SN5600/, /cl-ecmpcalc/];
 
-test("the AI Fabric pack has two vendors: Cisco NX-OS and NVIDIA Cumulus Linux", () => {
-  assert.deepEqual(PacketWalk.dialects("aifabric"), [["nxos", "Cisco NX-OS", "Cisco"], ["cumulus", "NVIDIA Cumulus Linux", "NVIDIA"]]);
-  assert.deepEqual(PacketWalk.vendorsOf("aifabric"), ["Cisco", "NVIDIA"]);
+test("the AI Fabric pack has three vendors: Cisco NX-OS, NVIDIA Cumulus Linux and Edgecore Enterprise SONiC", () => {
+  assert.deepEqual(PacketWalk.dialects("aifabric"), [["nxos", "Cisco NX-OS", "Cisco"], ["cumulus", "NVIDIA Cumulus Linux", "NVIDIA"], ["sonic", "Edgecore Enterprise SONiC", "Edgecore"]]);
+  assert.deepEqual(PacketWalk.vendorsOf("aifabric"), ["Cisco", "NVIDIA", "Edgecore"]);
   assert.equal(PacketWalk.techsFor("NVIDIA").map((t) => t.id).join(), "aifabric");
   assert.equal(variant("cumulus").dialect, "cumulus");
 });

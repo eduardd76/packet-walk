@@ -1,6 +1,6 @@
 "use strict";
 // VXLAN EVPN switch editor hooks: the leaf fields, smart defaults for new switches, and the
-// "show nve peers" (NX-OS), "show vxlan vtep" (Arista EOS), "show ethernet-switching vxlan-tunnel-end-point remote" (Junos) and "show interface vxlan vteps" (AOS-CX) and "show tunnel vxlan-tunnel all" (SR Linux) imports. Pure functions, wired into the core's Switches dialog through ui.topology.
+// "show nve peers" (NX-OS), "show vxlan vtep" (Arista EOS), "show ethernet-switching vxlan-tunnel-end-point remote" (Junos) and "show interface vxlan vteps" (AOS-CX), "show tunnel vxlan-tunnel all" (SR Linux) and "show vxlan remote vni" (Enterprise SONiC) imports. Pure functions, wired into the core's Switches dialog through ui.topology.
 const EvpnTopology = (() => {
   const Core = typeof PacketWalk!=="undefined" ? PacketWalk : require("../../core/registry.js");
   const {next}=Core.topology, net=Core.net;
@@ -116,6 +116,23 @@ const EvpnTopology = (() => {
       "show tunnel vxlan-tunnel all has no router MACs: new leaves get the next one in the lab’s pattern. Take the real one from show network-instance default protocols bgp routes evpn route-type 5 detail (Router MAC) and edit it."]);
   }
 
+  // text: Enterprise SONiC "show vxlan remote vni" output (Management Framework CLI), one row per VLAN and remote VTEP:
+  // "<Vlan<n>> <remote VTEP> [<group: internal|external>] <VNI>" under a "Vlan Tunnel Group VNI" header (Dell's DCI guide shows
+  // the Group column). Only rows that start with Vlan<n> and an address count, so other vendors' output is rejected. The local
+  // VTEP is not listed, and there are no router MACs: new leaves get the next one in the lab's pattern.
+  function parseVxlanRemoteVni(text,cfg) {
+    if (typeof text!=="string"||!text.trim()) throw new Error("Paste the output of show vxlan remote vni first.");
+    if (text.length>524288) throw new Error("Paste under 512 KB of switch output.");
+    const peers=new Map();
+    for (const line of text.split(/\r?\n/)) {
+      const m=/^\s*Vlan\d+\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(?:[A-Za-z][\w-]*\s+)?\d+\s*$/.exec(line);
+      if (m&&net.ipNumber(m[1])!==null) peers.set(m[1],{ip:m[1],state:"up"});
+    }
+    if (!peers.size) throw new Error("No remote VTEPs found. Paste rows like \"Vlan10   10.0.0.2   internal   10010\" from show vxlan remote vni (Enterprise SONiC).");
+    return addPeers(peers,cfg,["The leaf you ran the command on is not listed: add it if it is missing. Spines are not in this output, so they stay as they are.",
+      "show vxlan remote vni has no router MACs: new leaves get the next one in the lab’s pattern. Take the real one from show bgp l2vpn evpn route (the Router MAC of a leaf’s routes) and edit it."]);
+  }
+
   function addPeers(peers,cfg,extraNotes) {
     // A vPC/MLAG pair is listed by its shared VTEP, not by its members: never a new leaf.
     const shared=[];
@@ -137,7 +154,7 @@ const EvpnTopology = (() => {
     return {leaves,spines:cfg.spines.map((s)=>({...s})),links,notes};
   }
 
-  return {limits,nextRmac,newLeaf,newSpine,parseNvePeers,parseVxlanVtep,parseRemoteVteps,parseVxlanVteps,parseVxlanTunnels};
+  return {limits,nextRmac,newLeaf,newSpine,parseNvePeers,parseVxlanVtep,parseRemoteVteps,parseVxlanVteps,parseVxlanTunnels,parseVxlanRemoteVni};
 })();
 
 if (typeof module!=="undefined") module.exports=EvpnTopology;

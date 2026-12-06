@@ -137,7 +137,7 @@ const AiLab = (() => {
         ...(down?{unavailableSpine:down}:{}),...(deliverText?{deliverText}:{}),
         ...(legs?{legs:[{label:"Data · RDMA WRITE"},{label:"CNP · back to the senders"},{label:"PFC PAUSE · upstream"}]}:{}),
         pxn,lb:c.lbr?T.mode[c.lbr.mode]??c.lbr.mode:"none (one switch)",sNic,dNic,state:st?.name??(down?S(down)+" down":"none"),dialect};
-      return dialect==="cumulus"?D.util.cumulusRun(run,Core.net):run;
+      return dialect==="cumulus"?D.util.cumulusRun(run,Core.net):dialect==="sonic"?D.util.sonicRun(run,Core.net):run;
     };
     if (sameServer) {
       add(sNic.id,"stop","NVLink","Same server: NVLink, not the fabric",src.name+" and "+dst.name+" sit in the same server: NCCL moves the data over NVLink and NVSwitch, never through a NIC. The backend fabric only carries traffic between servers.",[["Path","NVLink"]]);
@@ -200,9 +200,9 @@ const AiLab = (() => {
       const u=r.uplink, hu=r.hashUplink; spine=u.spine; c.up=up; c.uplink=u;
       const hashText="the model hash (≈; the ASIC's fields, hash and seed differ, the lesson does not: one QP = one 5-tuple = one uplink, and the UDP source port is the entropy) puts "+sNic.ip+" → "+dNic.ip+" UDP "+srcPort+" → 4791 on bucket "+up.indexOf(hu)+" of "+up.length+": "+S(hu.spine)+" (the hardware picks one of the "+Math.round(sLeaf.design.up/index.uplinks.get(sLeaf.id).length)*up.length+" next hops, i.e. one 400G member to that spine; which member is ≈)";
       const why={hash:"ECMP: "+hashText+". Every packet of this QP takes the same uplink.",
-        bth:"ECMP with RoCEv2 BTH fields in the hash ("+R.conf.bth()+"; "+R.rel.bth+"): the destination QP "+hex(dQp)+" joins the 5-tuple, so QPs between the same two NICs spread even when their UDP ports collide. Result (≈): "+S(u.spine)+". Not the PSN: Cisco warns that hashing on it reorders packets.",
-        "flowlet-no-gap":"DLB (flowlet, "+R.rel.dlb+"): a new flowlet, and with it a new uplink choice by load, starts only after an idle gap longer than "+R.flowlet(cfg.loadBalancing.flowletUs)+". A streaming RDMA elephant rarely pauses that long, so this QP keeps its current uplink: "+hashText+".",
-        "flowlet-gap":"DLB (flowlet, "+R.rel.dlb+"): this QP has just been idle longer than "+R.flowlet(cfg.loadBalancing.flowletUs)+", so this packet starts a new flowlet and the leaf picks the least-loaded uplink: "+S(u.spine)+" instead of "+S(hu.spine)+". Packets of the old flowlet have drained, so the order is kept.",
+        bth:T.bth?T.bth(hex(dQp),S(u.spine)):"ECMP with RoCEv2 BTH fields in the hash ("+R.conf.bth()+"; "+R.rel.bth+"): the destination QP "+hex(dQp)+" joins the 5-tuple, so QPs between the same two NICs spread even when their UDP ports collide. Result (≈): "+S(u.spine)+". Not the PSN: Cisco warns that hashing on it reorders packets.",
+        "flowlet-no-gap":T.flowlet?T.flowlet.noGap(cfg.loadBalancing.flowletUs,hashText):"DLB (flowlet, "+R.rel.dlb+"): a new flowlet, and with it a new uplink choice by load, starts only after an idle gap longer than "+R.flowlet(cfg.loadBalancing.flowletUs)+". A streaming RDMA elephant rarely pauses that long, so this QP keeps its current uplink: "+hashText+".",
+        "flowlet-gap":T.flowlet?T.flowlet.gap(cfg.loadBalancing.flowletUs,S(u.spine),S(hu.spine)):"DLB (flowlet, "+R.rel.dlb+"): this QP has just been idle longer than "+R.flowlet(cfg.loadBalancing.flowletUs)+", so this packet starts a new flowlet and the leaf picks the least-loaded uplink: "+S(u.spine)+" instead of "+S(hu.spine)+". Packets of the old flowlet have drained, so the order is kept.",
         spray:T.ar?T.ar(r.selective,dscp,T.port(u.port))+" This one goes to "+S(u.spine)+", while a packet one or two PSNs earlier went via "+S(hu.spine)+"."+
           (hotSt?" With adaptive routing, the hash collision is gone: "+(bg?bg.name.split(" (")[0]+"'s elephant is spread too, ":"")+"so no single uplink stays hot; the hot uplink is an ECMP problem.":"")+T.reorderNeed
           :(r.selective?"Policy-driven DLB (Cisco's name for selective spray; "+R.rel.policy+"; "+R.conf.policy(cfg)+"): the class matching DSCP "+H.roceDscp+" goes per-packet, everything else stays on ECMP. ":"Per-packet load balancing (PLB, "+R.rel.dlb+"; "+R.conf.spray()+"). ")+"Every packet now picks an uplink by load: this one "+S(u.spine)+", while a packet one or two PSNs earlier went via "+S(hu.spine)+"."+
@@ -221,7 +221,7 @@ const AiLab = (() => {
       const lk=add(sLeaf.id,"lookup","Route + LB","Uplink "+T.port(u.port)+" to "+S(u.spine),
         dNic.ip+" is in "+p31(dNic.ip)+" on "+dLeaf.name+", learned over eBGP from the spines ("+up.length+" equal paths"+")."+(down?" "+S(down)+" is down: a dead spine cannot withdraw anything; "+sLeaf.name+" removes it as a next hop when the link goes down (or BFD or the BGP hold timer fires). The hash now runs over "+up.length+" spines instead of "+index.uplinks.get(sLeaf.id).length+", so flows that never used "+S(down)+" can move too (≈ the model hash).":"")+" "+why+
           (collide?" The elephant "+bg.name+" also hashes onto "+S(hotSt.spine)+": two 400G flows into one 400G member while the other members sit idle. Classic view: two big flows in one port-channel member.":"")+
-          (asked!==mode?" The lab's load-balancing mode ("+asked+") has no Cumulus Linux equivalent here: the twin uses the ECMP hash.":"")+
+          (asked!==mode?" The lab's load-balancing mode ("+asked+") has no "+T.osName+" equivalent here: the twin uses the ECMP hash.":"")+
           (qpIdx>1?" This is a second QP of the same connection ("+hex(sQp)+" → "+hex(dQp)+", NCCL_IB_QPS_PER_CONNECTION=2; the default is 1): the NIC gave it its own UDP source port "+srcPort+", so it hashes independently of the first QP.":"")+
           (sLeaf.id===hotSt?.leaf&&!collide&&hotSt&&(mode==="ecmp"||mode==="high-entropy")?" This QP avoids the hot uplink."+(qpIdx>1?" More QPs per connection give the hash more to spread; the NIC, not the operator, picks each QP's port.":""):""),
         facts,collide?{badge:{text:"same uplink as "+bg.name.split(" (")[0],tone:"deny"}}:{});
