@@ -68,9 +68,9 @@ for (const [name, cfg] of [["demo", C.demo], ["no MLAG pairs", (() => { try { C.
 // The pack's own texts (use cases, notes, labels) in each vendor variant.
 const PacketWalk = require("../../core/registry.js");
 require("./pack.js");
-test("the EVPN pack offers Cisco NX-OS, Arista EOS, Juniper Junos, HPE Aruba AOS-CX and Nokia SR Linux, NX-OS first", () => {
-  assert.deepEqual(PacketWalk.dialects("evpn").map(([d]) => d), ["nxos", "eos", "junos", "aoscx", "srl"]);
-  assert.deepEqual(PacketWalk.vendorsOf("evpn"), ["Cisco", "Arista", "Juniper", "HPE Aruba", "Nokia"]);
+test("the EVPN pack offers Cisco NX-OS, Arista EOS, Juniper Junos, HPE Aruba AOS-CX, Nokia SR Linux and Edgecore Enterprise SONiC, NX-OS first", () => {
+  assert.deepEqual(PacketWalk.dialects("evpn").map(([d]) => d), ["nxos", "eos", "junos", "aoscx", "srl", "sonic"]);
+  assert.deepEqual(PacketWalk.vendorsOf("evpn"), ["Cisco", "Arista", "Juniper", "HPE Aruba", "Nokia", "Edgecore"]);
   assert.equal(PacketWalk.tech("evpn").dialect, "nxos");
   assert.equal(PacketWalk.tech("evpn", "eos").trace(C.demo, C.validate(C.demo), {source:"web1", destination:"web2"}).dialect, "eos");
 });

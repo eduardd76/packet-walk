@@ -20,7 +20,7 @@ const fact = (s, key) => s?.facts.find(([k]) => k === key)?.[1];
 
 test("AWS is a vendor; Hybrid VPC is its technology with the Hybrid and Inside-the-VPC flavors", () => {
   assert.ok(PacketWalk.vendors().includes("AWS"));
-  assert.equal(PacketWalk.vendors().length, 10, "nine vendors plus NVIDIA (AI Fabric dialect)");
+  assert.equal(PacketWalk.vendors().length, 11, "nine vendors plus NVIDIA (AI Fabric dialect) and Edgecore (EVPN dialect)");
   assert.deepEqual(PacketWalk.techsFor("AWS").map((t) => [t.id, t.name, t.title]), [["aws", "Hybrid VPC", "AWS hybrid packet walk"]]);
   assert.deepEqual(PacketWalk.flavors("aws"), [["hybrid", "Hybrid (DX · VPN · TGW)"], ["vpc", "Inside the VPC"]]);
   // A flavor's script loads after hybrid.js and before model.js (it registers itself in AwsFlavors).
